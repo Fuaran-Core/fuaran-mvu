@@ -11,7 +11,7 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.2.0 — draft
+## 0.2.0 — released 2026-12-01 as `v0.2.0`
 
 **Class: breaking**, by its dependencies alone. Every `Fuaran.Core.*` package the repository pins moves from 0.44.1
 to 0.46.0, at the one property `FuaranCoreVersion` (Phase 768, `DECISIONS.md` D33). No source file changed and no
