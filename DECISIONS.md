@@ -1624,3 +1624,42 @@ Release.
 Two alternatives lost. **A field on `RootProps` carrying the dispatch** would have held it as surely, but a record
 gaining a field is a breaking change to a released surface, and the cell needs no surface. **A `let mutable` binding**
 is read, not substituted, for the same reason a cell is, but it reads as a value that changes, and this one never does.
+
+## D33 — The Core pin moves to 0.46.0, and the release it takes is breaking (2026-12-01)
+
+A downstream consumer raised to `Fuaran.Core` 0.46.0 found its restore graphs still holding Core 0.44.1, pulled in by
+`Fuaran.MVU` 0.1.1's floor on `Fuaran.Core.AiSurface` and `Fuaran.Core.Function`. Two Core versions in one graph is
+the state D30.10 removed from this repository's own closure, met again one level up. The one property,
+`FuaranCoreVersion`, moves to 0.46.0, and the six packages release at 0.2.0.
+
+1. **The measurement, taken before any change.** With the pin raised and nothing else moved, the solution built with
+   no error and no warning, and every test passed: the Expecto host (200), the React laws and their negative build,
+   and the browser laws on .NET, and the kernel's laws, the differential, the runtime, gate and session laws, the
+   React laws (Debug and Release) and the browser laws under Node. Every project's restore graph holds nine Core
+   packages, each at 0.46.0. So the raise needs no source change, and none was made.
+2. **The one Core change that reaches the gate is inert here.** Core 0.45.0 keys a capability invocation's arguments
+   by qualified hole name where it keyed them by address (Core's Phase 712). `Gate.capabilityOf` names each of its two
+   holes as its address, `args` and `destination`, and `Gate.bindings` binds by that one string, so a name and an
+   address are the same key and the gate decides as it did. The gate laws on both hosts hold it.
+3. **The inherited proofs still stand as stated.** `core-join-is-max` cites `join_is_max`,
+   `policy_join_monotone_in_context` and `with_gate_tightens_in_context` in Core's `proofs/Capability.fst` at
+   v0.43.0. That file moved between v0.44.1 and v0.46.0 (the same Phase 712, over the capability and invocation
+   models), but the passage from the decision type through the third lemma is byte-identical at v0.43.0 and v0.46.0,
+   and the lemmas are parametric over the capability and the invocation. `session-chain-inherited` cites
+   `proofs/Chain.fst`, unchanged between v0.44.1 and v0.46.0. Both rows keep their v0.43.0 citation, which is still
+   true. The proof kit's pin (`proofs/proofs-kit.json`, 0.43.0) is a separate pin, and is unchanged.
+4. **The class is breaking, though no signature moved.** The surface guard renders four of the six packages
+   identically to their published 0.1.1 (or, for the browser package, 0.1.0) assemblies, and the other two have no
+   source change. But `Fuaran.MVU` and `Fuaran.MVU.Session` name Core's types in their own surface, and Core 0.45.0
+   and 0.46.0 are each breaking. A consumer that takes this release takes a breaking Core with it, whether it wanted
+   one or not, and on the `0.x` line that is the definition of a breaking change to this repository's contract. A
+   patch would have let a consumer's floating patch range pull a breaking Core into a graph that had not asked for
+   one. So the version advances the minor, 0.1.1 to 0.2.0, one version for all six packages.
+5. **`Fuaran.ClientEffects` is not raised.** It is its own repository's, at 0.1.0, and references
+   `Fuaran.Core.Wire` 0.44.1 as a floor. The browser package's closure reaches Wire 0.46.0 through `Fuaran.MVU`'s Core
+   references, and a restore takes the higher floor, so the graph still holds one Core version. A later release of the
+   vocabulary that raises its own floor moves `FuaranClientEffectsVersion`, not this property.
+
+**Premises checked at take:** `<Version>` was 0.1.1 with `v0.1.1` tagged and nuget.org serving it, so 0.1.1 was a
+released contract and could not be ridden; it held. `FuaranCoreVersion` was 0.44.1, one property for every Core package
+pinned; it held. Every Core package pinned restores from nuget.org at 0.46.0; it held.

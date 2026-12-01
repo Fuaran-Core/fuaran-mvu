@@ -11,6 +11,28 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.2.0 — draft
+
+**Class: breaking**, by its dependencies alone. Every `Fuaran.Core.*` package the repository pins moves from 0.44.1
+to 0.46.0, at the one property `FuaranCoreVersion` (Phase 768, `DECISIONS.md` D33). No source file changed and no
+public signature of the six packages moved: the surface guard renders `Fuaran.MVU`, `Fuaran.MVU.Kernel`,
+`Fuaran.MVU.React` and `Fuaran.MVU.Browser` identically to the published packages. The class comes from the floor:
+`Fuaran.MVU` and `Fuaran.MVU.Session` name Core's types in their surface (`Fuaran.Core.Actor`, the capability
+registry, the policy gate and decision, the op-stream's records, witness and hash function), and Core 0.45.0 and
+0.46.0 are each a breaking release on the `0.x` line, so taking this version takes a breaking Core with it. Through
+the `0.x` line a breaking class advances the minor.
+
+Every nuspec of the six packages that names a Core package names it at 0.46.0, and each restore graph of the
+repository holds one Core version, 0.46.0. `Fuaran.ClientEffects` stays at 0.1.0: its `Fuaran.Core.Wire` 0.44.1 is a
+floor, which the rest of the browser package's closure lifts to 0.46.0.
+
+**What a consumer does.** Raise its own `Fuaran.Core.*` pins to 0.46.0 with this release, in the same change, so its
+graph holds one Core version; then adapt to Core 0.45.0's and 0.46.0's breaking entries where its own code meets them
+(their release notes name each one and what a consumer writes instead). Nothing changes in how it calls this
+repository's packages. One Core change reaches the gate and is inert here: from 0.45.0 Core keys a capability
+invocation's arguments by qualified hole name rather than address, and every capability the gate registers names
+each hole as its address (`args`, `destination`), so the gate binds and decides exactly as it did.
+
 ## 0.1.1 — released 2026-11-25 as `v0.1.1`
 
 A fix, with no change of contract. The React adapter hands its view one dispatch function for the life of the
