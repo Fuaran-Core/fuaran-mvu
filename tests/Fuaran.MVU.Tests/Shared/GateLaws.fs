@@ -320,6 +320,52 @@ let cases: Case list = [
         run.SendAs(Write 2, agent) |> ignore
         let other = Gate.grant gate run.Runtime.Parked.Head approver 5000L
         expect "another user's grant commits" (run.Runtime.Approve other && run.Model = [ 2 ]))
+    case
+        "t1: an approver's own ceiling is read: one whose registry refuses the step cannot approve it (Phase 778)"
+        (fun expect ->
+            // A foreign source's registry holds no kind at all, so it could never make the agent's save itself.
+            let run = start (Gate.decide gate)
+            run.SendAs(Write 1, agent) |> ignore
+            let byForeign = Gate.grant gate run.Runtime.Parked.Head (Foreign "feed") 5000L
+            expect "presented" (run.Runtime.Approve byForeign)
+
+            expect
+                (sprintf "refused under the approver's ceiling: %A, model %A" run.Runtime.Refusals run.Model)
+                (run.Model = []
+                 && (match run.Runtime.Refusals with
+                     | [ Denied reason ] -> reason.StartsWith "the approver's ceiling refuses the step"
+                     | _ -> false))
+
+            // The same step, decided as a value: an approver whose registry refuses the kind is a denial, and one
+            // whose registry only asks for approval has it lifted by the grant, as the author's is.
+            let parked = proposal agent [ Save 3 ]
+
+            let grantBy (who: Principal) =
+                Some(Grant.mint 1 parked who 5000L gate.Generation)
+
+            expect
+                "a foreign approver is refused"
+                (match
+                    Gate.decide gate {
+                        parked with
+                            Grant = grantBy (Foreign "feed")
+                    }
+                 with
+                 | Deny reason -> reason.StartsWith "the approver's ceiling refuses the step"
+                 | _ -> false)
+
+            expect "a user approver allows" (Gate.decide gate { parked with Grant = grantBy approver } = Allow)
+
+            expect
+                "under further ceilings the approver's is read too"
+                (match
+                    Gate.decideUnder gate [ user ] {
+                        parked with
+                            Grant = grantBy (Foreign "feed")
+                    }
+                 with
+                 | Deny _ -> true
+                 | _ -> false))
     case "t3: a kind's classes are fixed at registration and read from there, never from the call" (fun expect ->
         // The same canonical arguments under two kinds: the class gate reads the kind's registered classes.
         let asSave = proposal agent [ Save 1 ]

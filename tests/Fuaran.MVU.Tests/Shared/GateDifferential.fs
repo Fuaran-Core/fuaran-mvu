@@ -309,6 +309,45 @@ let private decisions (expect: string -> bool -> unit) (seed: int) =
                 modelledUnder)
             (shippedUnder = modelledUnder)
 
+        // Phase 778: the approver's own registry is a ceiling of the approval, so a grant presented by any principal
+        // other than the author decides as the model's two ceilings, the author's and the approver's.
+        match grant with
+        | Some g ->
+            let byWhom = Subject.principals.[rand.Next 4]
+
+            if byWhom <> author then
+                let shippedBy =
+                    Gate.decide built.Gate {
+                        proposal with
+                            Grant = Some { g with Approver = byWhom }
+                    }
+                    |> Bridge.outcomeOf
+
+                let modelledBy =
+                    Authority.outcome_of (
+                        Authority.two_ceilings
+                            Bridge.coreJoin
+                            Subject.kindsM
+                            Subject.hostGateM
+                            (built.RestrictionsM author)
+                            (built.RestrictionsM byWhom)
+                            (policyM request)
+                            ctx
+                            requestM
+                    )
+
+                expect
+                    (sprintf
+                        "seed %d step %d approved by %A for %A: shipped %A, model %A"
+                        seed
+                        i
+                        byWhom
+                        author
+                        shippedBy
+                        modelledBy)
+                    (shippedBy = modelledBy)
+        | None -> ()
+
 /// What the runtime did with one envelope, read from its log.
 let private outcomeOf
     (runtime: Runtime<unit, int, int, int, NoResource, int>)

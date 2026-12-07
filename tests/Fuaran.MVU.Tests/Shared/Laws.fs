@@ -66,6 +66,18 @@ let private drainCases = [
     case "drain: the capacity floor" (fun expect ->
         expect "two slots" (DrainBuffer<int>(0).Capacity = 2)
         expect "grows" (DrainBuffer<int>(-7).Capacity = 2))
+    case "drain: a capacity above the ceiling is refused when the buffer is made, naming the ceiling" (fun expect ->
+        // Phase 778: the array length is an int, so the buffer has a ceiling; a capacity above it is refused before
+        // anything is allocated, rather than failing inside the allocation with a message about something else.
+        for capacity in [ 1073741825; System.Int32.MaxValue ] do
+            let refused =
+                try
+                    DrainBuffer<string>(capacity) |> ignore
+                    "made"
+                with ex ->
+                    ex.Message
+
+            expect (sprintf "capacity %d: %s" capacity refused) (refused.Contains "at most 1073741824"))
 ]
 
 let private ringCases = [
@@ -113,6 +125,18 @@ let private ringCases = [
         expect "holds one" (ring.Push 7)
         expect "refuses the second" (not (ring.Push 8))
         expect "pops it" (ring.Pop() = Some 7))
+    case "ring: a capacity above the ceiling is refused when the ring is made, naming the ceiling" (fun expect ->
+        // Phase 778: `cap + 1` slots overflowed at Int32.MaxValue; a capacity above the ceiling is refused before
+        // anything is allocated.
+        for capacity in [ 1073741825; System.Int32.MaxValue ] do
+            let refused =
+                try
+                    FixedRing<string>(capacity) |> ignore
+                    "made"
+                with ex ->
+                    ex.Message
+
+            expect (sprintf "capacity %d: %s" capacity refused) (refused.Contains "at most 1073741824"))
 ]
 
 /// A deterministic start: a key whose description is odd throws (is held), every other key starts.

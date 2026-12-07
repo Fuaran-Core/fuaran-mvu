@@ -349,9 +349,121 @@ let private stepLog: Case list =
             same expect "Fuel.defaults.Log" Fuel.defaults.Log 1024)
     ]
 
+/// The runtime's other bounds (Phase 778): a drain bound below one is refused when the runtime is made, and the
+/// parked steps and the refusals it holds are bounded by the host's fuel.
+let private bounds: Case list =
+    let effecting =
+        subject
+            (fun msg _ ->
+                match msg with
+                | M n -> [ Do(E n) ]
+                | _ -> [])
+            noWants
+
+    // Make a runtime, or answer the message it was refused with.
+    let made (tweak: Host<Model, Msg, Eff, Res, int list> -> Host<Model, Msg, Eff, Res, int list>) =
+        try
+            let runtime, _, _ = start effecting (Probe()) tweak
+            Ok runtime
+        with ex ->
+            Error ex.Message
+
+    [
+        case "fuel: a drain bound below one is refused when the runtime is made, on a deferred scheduler" (fun expect ->
+            for bound in [ 0; -1 ] do
+                let scheduled = ResizeArray<unit -> unit>()
+
+                match
+                    made (fun h -> {
+                        h with
+                            Fuel = { Fuel.defaults with Drain = bound }
+                            Schedule = scheduled.Add
+                    })
+                with
+                | Error why -> expect (sprintf "bound %d: names the bound: %s" bound why) (why.Contains "Fuel.Drain")
+                | Ok runtime ->
+                    runtime.Dispatch(M 1, user) |> ignore
+                    let mutable ran = 0
+
+                    while scheduled.Count > 0 && ran < 50 do
+                        let continuation = scheduled.[0]
+                        scheduled.RemoveAt 0
+                        continuation ()
+                        ran <- ran + 1
+
+                    expect
+                        (sprintf
+                            "bound %d: made; then %d continuations ran, %d yields, nothing drained: %A"
+                            bound
+                            ran
+                            runtime.Yields
+                            runtime.Model.Seen)
+                        false)
+        case
+            "fuel: a drain bound below one is refused when the runtime is made, on a scheduler that runs at once"
+            (fun expect ->
+                for bound in [ 0; -1 ] do
+                    let mutable depth = 0
+
+                    match
+                        made (fun h -> {
+                            h with
+                                Fuel = { Fuel.defaults with Drain = bound }
+                                // The default scheduler runs the continuation at once; stopped at 50 here, so a
+                                // recursion is counted rather than overflowing the stack.
+                                Schedule =
+                                    fun continuation ->
+                                        if depth < 50 then
+                                            depth <- depth + 1
+                                            continuation ()
+                        })
+                    with
+                    | Error why ->
+                        expect (sprintf "bound %d: names the bound: %s" bound why) (why.Contains "Fuel.Drain")
+                    | Ok runtime ->
+                        runtime.Dispatch(M 1, user) |> ignore
+
+                        expect
+                            (sprintf
+                                "bound %d: made; then the drain re-entered itself %d deep, %d yields, nothing drained: %A"
+                                bound
+                                depth
+                                runtime.Yields
+                                runtime.Model.Seen)
+                            false)
+        case "fuel: the parked steps are bounded at the default fuel, and the step beyond it is refused" (fun expect ->
+            match
+                made (fun h -> {
+                    h with
+                        Decide = fun p -> if p.Effects = [] then Allow else NeedsApproval
+                })
+            with
+            | Error why -> expect why false
+            | Ok runtime ->
+                for n in 1..300 do
+                    runtime.Dispatch(M n, user) |> ignore
+
+                same expect "parked" (List.length runtime.Parked) 256
+                same expect "refused" (List.length runtime.Refusals) 44)
+        case "fuel: the refusals held are bounded at the default fuel" (fun expect ->
+            match
+                made (fun h -> {
+                    h with
+                        Decide = fun p -> if p.Effects = [] then Allow else Deny "no"
+                })
+            with
+            | Error why -> expect why false
+            | Ok runtime ->
+                for n in 1..1100 do
+                    runtime.Dispatch(M n, user) |> ignore
+
+                same expect "refusals held" (List.length runtime.Refusals) 1024)
+    ]
+
 let cases: Case list =
     surface
     @ stepLog
+    @ bounds
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
         case "rule 1-2: a reply is authored from its kind's Answers, never by the performer" (fun expect ->
