@@ -21,7 +21,20 @@ namespace Fuaran.MVU.Kernel
 /// exactly when it holds `Capacity` items, and holds exactly what that queue holds; `refused_push_unchanged`
 /// says a refused push leaves the ring as it was. The differential test runs the extracted model beside
 /// this class on .NET and under Fable.
+///
+/// The model's integers are unbounded and an array's length is an `int`, so the ring has a ceiling the model does
+/// not: a capacity above `MaximumCapacity` is refused when the ring is made, before anything is allocated
+/// (DECISIONS.md D34.3). Below it no index or count this class computes can overflow.
 type FixedRing<'item>(capacity: int) =
+    do
+        if capacity > FixedRing<'item>.MaximumCapacity then
+            invalidArg
+                "capacity"
+                (sprintf
+                    "a FixedRing holds at most %d items; %d were asked for"
+                    FixedRing<'item>.MaximumCapacity
+                    capacity)
+
     let cap = max capacity FixedRing<'item>.MinimumCapacity
     // One spare slot: in the two-head representation the write head never meets the read head while
     // items are unread, so `cap` items need `cap + 1` slots.
@@ -35,6 +48,9 @@ type FixedRing<'item>(capacity: int) =
 
     /// The capacity floor: a ring holds at least one item.
     static member MinimumCapacity: int = 1
+
+    /// The capacity ceiling, 2^30 items: the most a ring may be asked to hold.
+    static member MaximumCapacity: int = 1073741824
 
     /// The most items the ring holds; a push beyond it is refused.
     member _.Capacity = cap

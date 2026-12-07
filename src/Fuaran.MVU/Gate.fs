@@ -333,17 +333,39 @@ module Gate =
         | PolicyDecision.NeedsApproval -> NeedsApproval
         | PolicyDecision.Deny guidance -> Deny guidance.Message
 
-    /// The decision for a step under several ceilings (DECISIONS.md D27.6): the author's registry decides, joined
+    /// The prefix of every denial the approver's own registry gives a presented grant (DECISIONS.md D34.1).
+    [<Literal>]
+    let ApproverCeilingRefuses = "the approver's ceiling refuses the step: "
+
+    /// The decision for a step under several ceilings (DECISIONS.md D27.10): the author's registry decides, joined
     /// with each further principal's — the stricter of them all, which is how an effect a hosted program lowers to
-    /// is decided under the program's author as well as the message's. With no further principal it is `decide`.
+    /// is decided under the program's author as well as the message's. With a grant presented the approver's
+    /// registry is one more ceiling (D34.1): Core lifts its needs-approval for exactly the step, as it does the
+    /// author's, and its denial refuses the approval, prefixed `ApproverCeilingRefuses`. With no further principal
+    /// and no grant it is `decide`.
     let decideUnder (gate: Gate<'effect, 'resource>) (ceilings: Principal list) : Decide<'effect, 'resource> =
         fun proposal ->
-            proposal.Author :: ceilings
-            |> List.map (fun principal -> decideFor gate principal proposal)
+            let approver =
+                match proposal.Grant with
+                | Some grant ->
+                    match decideFor gate grant.Approver proposal with
+                    | PolicyDecision.Deny guidance -> [
+                        PolicyDecision.Deny {
+                            guidance with
+                                Message = ApproverCeilingRefuses + guidance.Message
+                        }
+                      ]
+                    | decision -> [ decision ]
+                | None -> []
+
+            (proposal.Author :: ceilings
+             |> List.map (fun principal -> decideFor gate principal proposal))
+            @ approver
             |> PolicyDecision.all
             |> toDecision
 
-    /// The runtime's `Decide` through Core: `decideFor` through the author's registry.
+    /// The runtime's `Decide` through Core: `decideFor` through the author's registry, and with a grant presented
+    /// the approver's too.
     let decide (gate: Gate<'effect, 'resource>) : Decide<'effect, 'resource> = decideUnder gate []
 
     /// The mount check (DECISIONS.md D27.7): the host covers every kind the component can ask for — every kind

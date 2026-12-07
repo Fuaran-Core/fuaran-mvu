@@ -58,6 +58,11 @@
 /// The item type `a` is any `Type0`; nothing about it is used. The capacity `size` is any integer; the
 /// constructor floors it at `minimum_capacity`. Every theorem assumes the buffer is well-formed (`wf`),
 /// which `create` establishes and every operation preserves. Nothing is admitted or assumed.
+///
+/// The integers here are unbounded; the shipped `DrainBuffer`'s are not (Phase 778, `DECISIONS.md` D34.3). It holds no
+/// array longer than `MaximumCapacity` (2^30) slots: a larger capacity is refused when it is made, and a push that
+/// would need a longer array is refused before anything moves. Every theorem here is about the runs the code
+/// answers; a refusal at the ceiling is outside them, and nothing is added to this model for it.
 module Drain
 
 #set-options "--fuel 0 --ifuel 0"

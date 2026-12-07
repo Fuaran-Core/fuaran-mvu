@@ -8,19 +8,32 @@ namespace Fuaran.MVU
 open System
 open Fuaran.MVU.Kernel
 
-/// The bounds the host sets (DECISIONS.md D26.3, D28.12): the most messages a chain may run through `update`
+/// The bounds the host sets (DECISIONS.md D26.3, D28.12, D34.4): the most messages a chain may run through `update`
 /// before it is refused whole; the most steps a drain processes before it yields — renders, and schedules its own
-/// continuation, dropping nothing; and the most step records `Runtime.Log` keeps, the oldest dropped first and
-/// counted in `Runtime.LogDropped`. A log bound of zero (or less) keeps no log; the sink still receives every record.
-type Fuel = { Chain: int; Drain: int; Log: int }
+/// continuation, dropping nothing — at least one, or the runtime is refused when it is made; the most step records
+/// `Runtime.Log` keeps, the oldest dropped first and counted in `Runtime.LogDropped`; the most steps parked for
+/// approval at once, a step that would park beyond it refused (denied) instead; and the most refusals
+/// `Runtime.Refusals` keeps, the oldest dropped first and counted in `Runtime.RefusalsDropped`. A log or refusal bound
+/// of zero (or less) keeps none, and a parked bound of zero (or less) parks nothing. The sink still receives every
+/// record, and the host's reports every refusal.
+type Fuel = {
+    Chain: int
+    Drain: int
+    Log: int
+    Parked: int
+    Refusals: int
+}
 
 module Fuel =
 
-    /// 256 messages per chain; 1024 steps per drain; the last 1024 step records.
+    /// 256 messages per chain; 1024 steps per drain; the last 1024 step records; 256 parked steps; the last 1024
+    /// refusals.
     let defaults: Fuel = {
         Chain = 256
         Drain = 1024
         Log = 1024
+        Parked = 256
+        Refusals = 1024
     }
 
 /// The queue a host chooses once (DECISIONS.md D25.2): growing, for a single-threaded host and for .NET
@@ -193,6 +206,12 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         boot: 'model * Step<'msg, 'effect> list,
         bootSequence: int64
     ) =
+    do
+        // A drain that may process nothing yields at once and schedules itself again: through a scheduler that runs
+        // the continuation at once that recursion has no end, and through a deferred one nothing ever drains.
+        if host.Fuel.Drain < 1 then
+            invalidArg "host" (sprintf "Fuel.Drain is at least 1; it is %d" host.Fuel.Drain)
+
     let initModel, initSteps = boot
     let mutable model = initModel
     let mutable sequence = bootSequence
@@ -211,16 +230,16 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     let mutable held: Map<ResourceKey, 'resource> = Map.empty
     let mutable parked: ParkedStep<'model, 'msg, 'effect, 'resource> list = []
     let inflight = ResizeArray<Token>()
-    // The step log (DECISIONS.md D28.12): the kernel's fixed ring at the host's `Fuel.Log`, none at a bound of zero.
-    // When it is full the oldest record is dropped and counted; the sink receives every record all the same.
-    let log: FixedRing<StepRecord<'msg>> option =
-        if host.Fuel.Log > 0 then
-            Some(FixedRing host.Fuel.Log)
-        else
-            None
+    // The step log (DECISIONS.md D28.12) and the refusals held (D34.4): each the kernel's fixed ring at its bound,
+    // none at a bound of zero. When one is full its oldest entry is dropped and counted; the sink receives every
+    // record all the same.
+    let ringOf (bound: int) : FixedRing<'entry> option =
+        if bound > 0 then Some(FixedRing bound) else None
 
+    let log: FixedRing<StepRecord<'msg>> option = ringOf host.Fuel.Log
     let mutable logDropped = 0L
-    let refusals = ResizeArray<Refusal<'effect>>()
+    let refusals: FixedRing<Refusal<'effect>> option = ringOf host.Fuel.Refusals
+    let mutable refusalsDropped = 0L
     // Open a drain when an acceptance from outside one (a resource event, a late reply) queued an envelope.
     // Bound once the drain is defined, below.
     let mutable openDrain: unit -> unit = ignore
@@ -231,6 +250,38 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         nextToken <- nextToken + 1
         Token nextToken
 
+    /// Keep `entry` in a ring that drops its oldest entry when full; whether an entry was dropped (every entry is,
+    /// when there is no ring).
+    let keepNewest (ring: FixedRing<'entry> option) (entry: 'entry) : bool =
+        match ring with
+        | Some ring when ring.Push entry -> false
+        | Some ring ->
+            ring.Pop() |> ignore
+            ring.Push entry |> ignore
+            true
+        | None -> true
+
+    /// A ring's entries, oldest first, read by turning it once round: each entry popped is pushed back behind the
+    /// rest, so the ring ends as it began.
+    let entriesOf (ring: FixedRing<'entry> option) : 'entry list =
+        match ring with
+        | None -> []
+        | Some ring ->
+            let held = ResizeArray<'entry>(ring.Count)
+
+            for _ in 1 .. ring.Count do
+                match ring.Pop() with
+                | Some entry ->
+                    held.Add entry
+                    ring.Push entry |> ignore
+                | None -> ()
+
+            List.ofSeq held
+
+    let addRefusal (refusal: Refusal<'effect>) =
+        if keepNewest refusals refusal then
+            refusalsDropped <- refusalsDropped + 1L
+
     let recordWith (grant: Grant option) (step: StepOf<'msg>) (outcome: StepOutcome) =
         let entry = {
             Of = step
@@ -238,13 +289,8 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             Grant = grant
         }
 
-        match log with
-        | Some ring when ring.Push entry -> ()
-        | Some ring ->
-            ring.Pop() |> ignore
-            ring.Push entry |> ignore
+        if keepNewest log entry then
             logDropped <- logDropped + 1L
-        | None -> logDropped <- logDropped + 1L
 
         host.Record entry
 
@@ -305,7 +351,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         host.Render(comp.View model)
 
     let refuseStepWith (grant: Grant option) (step: StepOf<'msg>) (refusal: Refusal<'effect>) =
-        refusals.Add refusal
+        addRefusal refusal
         host.Report(StepRefused(step, refusal))
 
         let reason =
@@ -405,7 +451,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                     openDrain ())
         with ex ->
             let refusal = Refusal.PerformerThrew(effect, ex)
-            refusals.Add refusal
+            addRefusal refusal
             host.Report(Report.PerformerThrew(cause, effect, ex))
 
             match interpreter.Refused refusal with
@@ -480,6 +526,12 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             | Deny reason -> refuseStep step (Denied reason)
             | NeedsApproval ->
                 match step with
+                | Step _ when List.length parked >= host.Fuel.Parked ->
+                    // At the bound the step is refused rather than parked: the steps already waiting stay as they
+                    // are, and nothing waits without bound (DECISIONS.md D34.4).
+                    refuseStep
+                        step
+                        (Denied(sprintf "%d steps already await approval, the most the host allows" parked.Length))
                 | Step envelope ->
                     let id = nextParked
                     nextParked <- nextParked + 1
@@ -529,7 +581,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 ()
 
             for p in parked do
-                refusals.Add Cancelled
+                addRefusal Cancelled
                 host.Report(StepRefused(Step p.Envelope, Cancelled))
                 record (Step p.Envelope) (Refused "cancelled")
 
@@ -645,8 +697,12 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     /// How many envelopes were refused at acceptance.
     member _.RefusedAtAcceptance = refusedAtAcceptance
 
-    /// Every step refusal, in order.
-    member _.Refusals: Refusal<'effect> list = List.ofSeq refusals
+    /// The step refusals, in order: the most recent `Fuel.Refusals` of them (DECISIONS.md D34.4).
+    member _.Refusals: Refusal<'effect> list = entriesOf refusals
+
+    /// How many refusals `Refusals` dropped, oldest first, to stay within `Fuel.Refusals`. Zero means `Refusals` is
+    /// every refusal; the host's reports carry every one all the same.
+    member _.RefusalsDropped: int64 = refusalsDropped
 
     /// Whether the runtime has terminated.
     member _.IsTerminated = terminated
@@ -668,22 +724,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
     /// The step records the log holds, in the order decided: the most recent `Fuel.Log` of them (DECISIONS.md D28.12).
     /// A history the log truncated says so in `LogDropped`; the whole history is the sink's (`Host.Record`).
-    member _.Log: StepRecord<'msg> list =
-        match log with
-        | None -> []
-        | Some ring ->
-            // Read by turning the ring once round: each record popped is pushed back behind the rest, so the ring
-            // ends as it began.
-            let held = ResizeArray<StepRecord<'msg>>(ring.Count)
-
-            for _ in 1 .. ring.Count do
-                match ring.Pop() with
-                | Some entry ->
-                    held.Add entry
-                    ring.Push entry |> ignore
-                | None -> ()
-
-            List.ofSeq held
+    member _.Log: StepRecord<'msg> list = entriesOf log
 
     /// How many step records the log dropped, oldest first, to stay within `Fuel.Log`: every record made and not
     /// held. Zero means `Log` is the whole history.

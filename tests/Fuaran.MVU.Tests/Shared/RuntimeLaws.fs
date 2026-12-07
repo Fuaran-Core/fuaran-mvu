@@ -457,7 +457,95 @@ let private bounds: Case list =
                 for n in 1..1100 do
                     runtime.Dispatch(M n, user) |> ignore
 
-                same expect "refusals held" (List.length runtime.Refusals) 1024)
+                same expect "refusals held" (List.length runtime.Refusals) 1024
+                same expect "refusals dropped" runtime.RefusalsDropped 76L)
+        case
+            "fuel: at the parked bound a step is refused, the waiting steps stay, and a resolved one makes room"
+            (fun expect ->
+                let reports = ResizeArray<Report<Msg, Eff, Res>>()
+
+                match
+                    made (fun h -> {
+                        h with
+                            Decide = fun p -> if p.Effects = [] then Allow else NeedsApproval
+                            Fuel = { Fuel.defaults with Parked = 2 }
+                            Report = reports.Add
+                    })
+                with
+                | Error why -> expect why false
+                | Ok runtime ->
+                    for n in 1..3 do
+                        runtime.Dispatch(M n, user) |> ignore
+
+                    same expect "the first two wait" (runtime.Parked |> List.map (fun p -> p.Envelope.Msg)) [
+                        M 1
+                        M 2
+                    ]
+
+                    same expect "the third is refused" runtime.Refusals [
+                        Denied "2 steps already await approval, the most the host allows"
+                    ]
+
+                    expect
+                        "and reported"
+                        (reports
+                         |> Seq.exists (fun r ->
+                             match r with
+                             | StepRefused(Step e, Denied _) -> e.Msg = M 3
+                             | _ -> false))
+
+                    expect "rejected" (runtime.Reject runtime.Parked.Head.Id)
+                    runtime.Dispatch(M 4, user) |> ignore
+
+                    same
+                        expect
+                        "a resolved step makes room for the next"
+                        (runtime.Parked |> List.map (fun p -> p.Envelope.Msg))
+                        [ M 2; M 4 ])
+        case
+            "fuel: a parked bound of zero parks nothing, and a refusal bound of zero keeps none and counts each"
+            (fun expect ->
+                for bound in [ 0; -1 ] do
+                    match
+                        made (fun h -> {
+                            h with
+                                Decide = fun p -> if p.Effects = [] then Allow else NeedsApproval
+                                Fuel = {
+                                    Fuel.defaults with
+                                        Parked = bound
+                                        Refusals = bound
+                                }
+                        })
+                    with
+                    | Error why -> expect why false
+                    | Ok runtime ->
+                        for n in 1..5 do
+                            runtime.Dispatch(M n, user) |> ignore
+
+                        same expect (sprintf "bound %d: nothing parked" bound) runtime.Parked []
+                        same expect (sprintf "bound %d: nothing held" bound) runtime.Refusals []
+                        same expect (sprintf "bound %d: every refusal counted" bound) runtime.RefusalsDropped 5L)
+        case "fuel: the refusals held are the most recent, oldest first" (fun expect ->
+            let mutable verdict = "a"
+
+            match
+                made (fun h -> {
+                    h with
+                        Decide = fun p -> if p.Effects = [] then Allow else Deny verdict
+                        Fuel = { Fuel.defaults with Refusals = 3 }
+                })
+            with
+            | Error why -> expect why false
+            | Ok runtime ->
+                for n, v in [ 1, "a"; 2, "b"; 3, "c"; 4, "d"; 5, "e" ] do
+                    verdict <- v
+                    runtime.Dispatch(M n, user) |> ignore
+
+                same expect "the last three" runtime.Refusals [ Denied "c"; Denied "d"; Denied "e" ]
+                same expect "two dropped" runtime.RefusalsDropped 2L)
+        case "fuel: the default bounds are stated" (fun expect ->
+            same expect "Fuel.defaults.Parked" Fuel.defaults.Parked 256
+            same expect "Fuel.defaults.Refusals" Fuel.defaults.Refusals 1024)
     ]
 
 let cases: Case list =

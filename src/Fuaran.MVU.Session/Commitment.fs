@@ -68,13 +68,57 @@ module Commitment =
     /// The domain tag every commitment's pre-image starts with.
     let tag = "fuaran-mvu-session/commitment/1"
 
-    /// The commitment to `value` at field `path` of the step recorded at `sequence`, under `key`.
-    let take (key: CommitmentKey) (sequence: int64) (path: string) (value: string) : string =
+    let private mac (key: CommitmentKey) (sequence: int64) (path: string) (value: string) : byte[] =
         Hash.canonicalFields [ tag; string sequence; path; value ]
         |> Hash.utf8Bytes
         |> Hmac.sha256 key.Bytes
-        |> Hmac.hex
 
-    /// Whether `value` is the value committed to at `path` of the step at `sequence`.
+    /// The commitment to `value` at field `path` of the step recorded at `sequence`, under `key`.
+    let take (key: CommitmentKey) (sequence: int64) (path: string) (value: string) : string =
+        mac key sequence path value |> Hmac.hex
+
+    /// A commitment's bytes: exactly 32, written as `take` writes them (lowercase hexadecimal); `None` otherwise.
+    /// What is read here is the commitment presented, never the key or the value.
+    let private bytesOf (commitment: string) : byte[] option =
+        let nibble (c: char) =
+            if c >= '0' && c <= '9' then int c - int '0'
+            elif c >= 'a' && c <= 'f' then int c - int 'a' + 10
+            else -1
+
+        if isNull commitment || commitment.Length <> 64 then
+            None
+        else
+            let nibbles = Array.init 64 (fun i -> nibble commitment.[i])
+
+            if Array.exists (fun n -> n < 0) nibbles then
+                None
+            else
+                Some(Array.init 32 (fun i -> byte ((nibbles.[2 * i] <<< 4) ||| nibbles.[2 * i + 1])))
+
+    /// Whether two MACs of one length are equal, in time that depends on their length alone (DECISIONS.md D34.2):
+    /// the platform's `FixedTimeEquals` on .NET; under Fable, which has no such primitive, every byte is read and
+    /// the differences are accumulated, with no early exit.
+    let private fixedTimeEquals (a: byte[]) (b: byte[]) : bool =
+#if FABLE_COMPILER
+        if a.Length <> b.Length then
+            false
+        else
+            let mutable difference = 0
+
+            for i in 0 .. a.Length - 1 do
+                difference <- difference ||| (int a.[i] ^^^ int b.[i])
+
+            difference = 0
+#else
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.ReadOnlySpan<byte> a,
+            System.ReadOnlySpan<byte> b
+        )
+#endif
+
+    /// Whether `value` is the value committed to at `path` of the step at `sequence`. The MAC is compared as bytes
+    /// in fixed time, so how long the answer takes says nothing of where a presented commitment first differs.
     let opens (key: CommitmentKey) (sequence: int64) (path: string) (value: string) (commitment: string) : bool =
-        take key sequence path value = commitment
+        match bytesOf commitment with
+        | Some presented -> fixedTimeEquals (mac key sequence path value) presented
+        | None -> false

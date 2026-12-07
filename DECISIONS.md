@@ -757,6 +757,10 @@ it is lost (the dry run passes by construction). **A grant check of the runtime'
 approval already refuses the author, reads the approver's ceiling and lifts per invocation; duplicating any of it
 would be a second gate.
 
+Amended 2026-12-07 (Phase 778): Core's approval reads the approver's POLICY, through the registry it is handed, and
+this gate handed it the author's; the approver's own registry was not read. `Gate.decideUnder` now reads it as one
+more ceiling (D34.1).
+
 ### D27.4 — The grant's fields and the digest; `Approve` takes a grant
 
 `Grant { Parked; Request; Approver; ExpiresAt; Generation }`. `Request` is `Proposal.request`: the canonical,
@@ -1663,3 +1667,108 @@ the state D30.10 removed from this repository's own closure, met again one level
 **Premises checked at take:** `<Version>` was 0.1.1 with `v0.1.1` tagged and nuget.org serving it, so 0.1.1 was a
 released contract and could not be ridden; it held. `FuaranCoreVersion` was 0.44.1, one property for every Core package
 pinned; it held. Every Core package pinned restores from nuget.org at 0.46.0; it held.
+
+## D34 — The approver's ceiling, a fixed-time commitment check, the kernel's ceilings and the runtime's bounds (2026-12-07)
+
+A security review of the runtime found four places where a value a host or a caller supplies could carry the runtime
+past what it promises. Phase 778 pins each red, then closes it. Each decision records the alternative that lost.
+
+### D34.1 — A grant is decided under the approver's registry as well as the author's
+
+D27.3 says Core's approval "reads the approver's ceiling", and `Runtime.Approve`'s documentation says so too. It did
+not: `Proposals.approveGuardedIn` decides through the registry it is handed, and `Gate.decideFor` handed it the
+AUTHOR's. Core reads the domain policy for the approver (`Gate.Policy`, through `acting`) and refuses an approver who is
+the author, and nothing else of the approver: an approver whose own registry refuses a kind — a foreign source whose
+registry holds no kind, a principal restricted from a class — could approve a step of that kind. The gate law and the
+differential, with approvers drawn from every principal, were red on the tree before the change.
+
+`Gate.decideUnder` (and so `Gate.decide`) now reads the approver's registry as one more ceiling whenever a grant is
+presented: the step is decided through it by the same `decideFor`, so Core lifts its needs-approval for exactly the
+step, as it does the author's, and its denial refuses the approval, its message prefixed
+`Gate.ApproverCeilingRefuses`. The author's decision comes first in the join, so a denial both share (the policy, the
+grant's expiry or generation, a self-approval) is reported as before. This is D27.10's construction with one more
+principal, so the model needs no new theorem: the differential compares an approval by any principal with
+`Authority.two_ceilings` over the author's and the approver's restrictions, and agrees.
+
+Three alternatives lost. **The approver must be allowed the step unsupervised** (its registry decided with no grant)
+would make every approval impossible under a host gate that asks approval of every principal, which is a legitimate
+host's configuration. **A new `Refusal` case for the approver's denial** would widen the runtime's refusal type for a
+denial the gate already types by its message, and every host's exhaustive match with it. **Reading the approver inside
+`decideFor`** would change what that function means — one principal's registry — for every caller that composes it.
+
+One question is left open, as the rule it implies is a choice and not a defect: an approver whose own
+registry only ASKS approval of a class (an agent under `ApprovalFor`) may approve another principal's step of that
+class, because the grant lifts its needs-approval as it lifts the author's. The context the approver's registry is
+decided under names the author as `Actor`, as every further ceiling's does (D27.10).
+
+### D34.2 — A commitment is compared as bytes, in fixed time, on both hosts
+
+`Commitment.opens` compared the recomputed commitment with the presented one as strings. Ordinal string equality stops
+at the first difference: a probe on .NET measured a difference at the last of 64 characters slower than one at the
+first in seven rounds of seven (by 2 to 7 ns a comparison), which is the position-dependent timing a fixed-time check
+exists to remove. A host that opens commitments for a caller who chooses them would leak, byte by byte, the commitment
+to a guessed value.
+
+`opens` now decodes the presented commitment as `take` writes it (64 lowercase hexadecimal characters; anything else
+does not open, as before) and compares its 32 bytes with the recomputed MAC in fixed time: on .NET by
+`CryptographicOperations.FixedTimeEquals`; under Fable, which has no such primitive, by reading every byte and
+accumulating the differences with no early exit. The split is a `#if FABLE_COMPILER` in `Commitment.fs`, and is the
+reason that file is conditional. The decoding reads only the presented commitment, never the key or the value, so its
+timing tells a caller nothing the caller did not send.
+
+The alternative, **the accumulating loop on both hosts**, lost: on .NET the platform's primitive is the one whose
+fixed time is a promise the runtime keeps against the JIT, and a hand loop has no such promise.
+
+### D34.3 — The kernel's queues refuse a capacity above 2^30
+
+The models (`proofs/FixedRing.fst`, `proofs/Drain.fst`) are over unbounded integers; the code's are 32-bit. Which
+arithmetic can overflow, for a capacity the code accepts:
+
+- `FixedRing`: `cap + 1` slots, at a capacity of `Int32.MaxValue`, wraps negative, and the ring fails inside the
+  allocation with a message about something else. `succ` never overflows (`i < items.Length`), and `Count`'s
+  `wix + items.Length - rix` wraps only past 2^30 slots and wraps back to the right answer.
+- `DrainBuffer`: `live * 2` wraps when 2^30 items are live, and `items.Length * 2` when the array is 2^30 slots. A
+  probe filled a buffer of 2^30 one-byte slots and pushed once more: the compaction test read the wrapped product as
+  room, and the push failed with `IndexOutOfRangeException` (it changed nothing, but it named nothing either).
+
+So each is bounded rather than checked: `MaximumCapacity` is 2^30, a capacity above it is refused when the queue is
+made (`ArgumentException`, naming the ceiling) before anything is allocated, and the drain buffer grows by doubling
+only while the doubled array is within the ceiling, refusing (`InvalidOperationException`) a push that would need a
+longer one, before anything moves. Its compaction test is written `live <= items.Length - live`, the same inequality as
+the model's without the product. Below the ceiling nothing these classes compute can overflow, so no checked
+arithmetic is added; wherever the code answers it answers as its model does, and a refusal at the ceiling is outside
+every theorem, which each model's header now says. The extraction does not move. fuaran-core#717 will replace the ring
+with a proved array ring; this change is kept to the bound.
+
+The alternative, **checked arithmetic throughout**, lost: below the bound it can never fire, and above it the error it
+raises names an overflow rather than the bound.
+
+### D34.4 — The runtime's drain bound, parked steps and refusals are bounded by its fuel
+
+Three of the runtime's quantities had no bound a host could rely on:
+
+1. **`Fuel.Drain` below one.** The drain yields as soon as it has processed `Fuel.Drain` steps, so at zero or less it
+   yields before processing any, and schedules itself again. Through a scheduler that runs the continuation at once —
+   `Host.create`'s default — that is a recursion with no end (the law counted 50 re-entries before stopping it);
+   through a deferred one it is a livelock that never drains (50 continuations, 51 yields, nothing processed). The
+   runtime is now refused when it is made, naming `Fuel.Drain`: there is no meaning of "process at most none" that a
+   host could want.
+2. **Parked steps.** Every step needing approval parked, and nothing bounded how many waited. `Fuel.Parked` (default
+   256) bounds them: a step that would park beyond it is REFUSED — denied, reported and recorded as any refusal, so the
+   component may be told — and the steps already waiting stay as they are. Dropping the oldest instead would cancel a
+   step an approver may be reading; refusing the newest fails closed, and a resolved step makes room. A bound of zero
+   or less parks nothing.
+3. **Refusals held.** `Runtime.Refusals` held every refusal ever made. It is now the kernel's ring at `Fuel.Refusals`
+   (default 1,024), the oldest dropped first and counted in `Runtime.RefusalsDropped`, as the step log is (D28.12),
+   through the same two helpers; every refusal still reaches the host's reports. A bound of zero or less keeps none.
+
+`Fuel` gains `Parked` and `Refusals`, which is a breaking change to a record (a full literal stops compiling); every
+host in this repository builds its fuel from `Fuel.defaults`, which carries both. The step machine's model
+(`proofs/StepMachine.fst`) parks without a bound; at the defaults no rule test or differential reaches the bound, and a
+refusal at it is outside that model, as a refused acceptance is.
+
+**Premises checked at take**, at 65fde0b: the approver's registry was never read (held, red); the comparison was
+string equality (held), and the file is compiled by Fable too (sharpened: the fix is conditional); `FixedRing` and
+`DrainBuffer` are the kernel's, not the runtime's (sharpened), and the overflows above are the reachable ones; a drain
+bound below one is both a recursion and a livelock, by the scheduler (decided by test); `refusals` and `parked` were
+unbounded (held, red).

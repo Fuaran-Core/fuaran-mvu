@@ -16,7 +16,21 @@ namespace Fuaran.MVU.Kernel
 /// empty; `run_append` says a run that stops and resumes is the same run, so nothing is dropped across a
 /// yield; `cleared_outside_window` says every slot outside the unread window is clear. The differential
 /// test runs the extracted model beside this class on .NET and under Fable.
+///
+/// The model's integers are unbounded and an array's length is an `int`, so the buffer has a ceiling the model does
+/// not (DECISIONS.md D34.3): it never holds an array longer than `MaximumCapacity` slots. A capacity above it is
+/// refused when the buffer is made, and a push that would need a longer array is refused, before anything moves.
+/// Wherever the buffer answers it answers as its model does; below the ceiling no cursor or length can overflow.
 type DrainBuffer<'item>(capacity: int) =
+    do
+        if capacity > DrainBuffer<'item>.MaximumCapacity then
+            invalidArg
+                "capacity"
+                (sprintf
+                    "a DrainBuffer holds at most %d items; %d were asked for"
+                    DrainBuffer<'item>.MaximumCapacity
+                    capacity)
+
     let mutable items: 'item array =
         Array.zeroCreate (max capacity DrainBuffer<'item>.MinimumCapacity)
 
@@ -34,6 +48,9 @@ type DrainBuffer<'item>(capacity: int) =
     /// room to decide between moving and growing.
     static member MinimumCapacity: int = 2
 
+    /// The capacity ceiling, 2^30 slots: the longest array the buffer holds.
+    static member MaximumCapacity: int = 1073741824
+
     /// The items pushed and not yet popped.
     member _.Count = write - read
 
@@ -43,16 +60,24 @@ type DrainBuffer<'item>(capacity: int) =
     /// The slots the backing array holds now; it grows and never shrinks.
     member _.Capacity = items.Length
 
-    /// Append an item. Never refused: the buffer grows.
+    /// Append an item. The buffer grows, doubling, up to `MaximumCapacity` slots; a push that would need an array
+    /// longer than that is refused with an exception and changes nothing.
     member _.Push(item: 'item) =
         if write = items.Length then
             let live = write - read
 
             let target =
-                if live * 2 <= items.Length then
+                if live <= items.Length - live then
                     items
-                else
+                elif items.Length <= DrainBuffer<'item>.MaximumCapacity / 2 then
                     Array.zeroCreate (items.Length * 2)
+                else
+                    invalidOp (
+                        sprintf
+                            "a DrainBuffer holds at most %d items; growing past %d slots is refused"
+                            DrainBuffer<'item>.MaximumCapacity
+                            items.Length
+                    )
 
             Array.blit items read target 0 live
 

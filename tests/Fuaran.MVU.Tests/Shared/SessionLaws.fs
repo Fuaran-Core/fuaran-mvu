@@ -744,6 +744,37 @@ let cases: Case list = [
              | Ok _ -> false)
 
         expect "the key prints nothing of itself" (not (contains "3" (string key)))
+
+    case "t5: a commitment opens only as `take` wrote it, compared as bytes (Phase 778)"
+    <| fun expect ->
+        let path = Paths.message "text"
+        let c = Commitment.take key 7L path "value"
+
+        let flip (i: int) =
+            let swapped = if c.[i] = '0' then '1' else '0'
+            c.Substring(0, i) + string swapped + c.Substring(i + 1)
+
+        expect "its own commitment opens" (Commitment.opens key 7L path "value" c)
+        expect "another value does not" (not (Commitment.opens key 7L path "other" c))
+        expect "another sequence does not" (not (Commitment.opens key 8L path "value" c))
+
+        for i in [ 0; 31; 63 ] do
+            expect
+                (sprintf "one character changed at %d does not" i)
+                (not (Commitment.opens key 7L path "value" (flip i)))
+
+        for presented in
+            [
+                c.ToUpperInvariant()
+                c.Substring 1
+                c + "0"
+                ""
+                String.replicate 64 "g"
+                null
+            ] do
+            expect
+                (sprintf "a malformed commitment %A does not" presented)
+                (not (Commitment.opens key 7L path "value" presented))
 ]
 
 #if !FABLE_COMPILER

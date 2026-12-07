@@ -15,7 +15,31 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 
 **Class: breaking.** Opened by Phase 778 (`DECISIONS.md` D34), which changes what `Fuaran.MVU` decides and holds:
 0.2.0 is released as `v0.2.0`, so a change to the packed surface cannot ride it, and through the `0.x` line a
-breaking class advances the minor.
+breaking class advances the minor. Each change below closes a finding of a security review.
+
+- **`Fuaran.MVU` — `Fuel` gains `Parked` and `Refusals`** (breaking: a record gaining fields stops a full literal
+  compiling; `Fuel.defaults` carries both, 256 and 1,024). At the parked bound a step that needs approval is refused
+  (`Denied`, reported and recorded) and the steps already waiting stay; `Runtime.Refusals` keeps the most recent
+  `Fuel.Refusals` refusals and counts the rest in the new `Runtime.RefusalsDropped`; a bound of zero or less parks,
+  or keeps, nothing (D34.4).
+- **`Fuaran.MVU` — a `Fuel.Drain` below one is refused** when the runtime is made (`ArgumentException`, naming
+  `Fuel.Drain`). It used to recurse without end through a scheduler that runs at once, or never drain through a
+  deferred one (D34.4).
+- **`Fuaran.MVU` — a grant is decided under the approver's registry too.** `Gate.decide` and `Gate.decideUnder` read
+  the approver's registry as one more ceiling; a step the approver's registry refuses is denied, its message prefixed
+  by the new literal `Gate.ApproverCeilingRefuses` (D34.1). A behaviour change: an approval that committed may now be
+  refused.
+- **`Fuaran.MVU.Kernel` — `FixedRing` and `DrainBuffer` gain `MaximumCapacity`** (2^30). A capacity above it is
+  refused when the queue is made (`ArgumentException`), and a `DrainBuffer` push that would need an array longer than
+  it is refused (`InvalidOperationException`); `DrainBuffer.Push` is no longer "never refused" (D34.3). Both used to
+  fail inside the allocation or the index past this size, naming nothing.
+- **`Fuaran.MVU.Session` — `Commitment.opens` compares in fixed time**, as bytes. Its answers are unchanged: a
+  commitment opens only as `take` wrote it (D34.2).
+
+**What a consumer does.** A host that builds `Fuel` by full literal adds `Parked` and `Refusals` (or starts from
+`Fuel.defaults`); a host that reads `Runtime.Refusals` as the whole history reads `RefusalsDropped` beside it, or its
+reports; a host whose approvers act through restricted registries expects their approvals of steps those registries
+refuse to be denied. Nothing else moves.
 
 ## 0.2.0 — released 2026-12-01 as `v0.2.0`
 
