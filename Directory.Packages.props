@@ -11,8 +11,9 @@
     <FuaranClientEffectsVersion>0.1.0</FuaranClientEffectsVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The kernel references FSharp.Core and nothing else. -->
-    <PackageVersion Include="FSharp.Core" Version="10.1.300" />
+    <!-- The kernel references FSharp.Core and nothing else. The version is <FSharpCoreVersion> in
+         Directory.Build.props, which the proof oracle is held to as well. -->
+    <PackageVersion Include="FSharp.Core" Version="$(FSharpCoreVersion)" />
     <!-- The runtime's gate (Phase 648): Core's capability registry, policy gate and grant, and the guarded
          submission and approval over the AI surface. The kernel references neither. -->
     <PackageVersion Include="Fuaran.Core.Function" Version="$(FuaranCoreVersion)" />

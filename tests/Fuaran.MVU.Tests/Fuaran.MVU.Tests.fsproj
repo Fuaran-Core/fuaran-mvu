@@ -29,6 +29,8 @@
     <Compile Include="Shared/GateLaws.fs" />
     <Compile Include="Shared/SessionLaws.fs" />
     <Compile Include="Ladder.fs" />
+    <!-- .NET only: the packages as they ship, read from artifacts/pack/, which run.ps1's pack stage writes. -->
+    <Compile Include="PackageTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

@@ -13,16 +13,17 @@
                   and the derived Fable stand-in out of it).
       3. build    dotnet build Fuaran.MVU.slnx: the kernel, the three test projects, and the oracle project
                   the prover generated.
-      4. tests    the Expecto suite on .NET (the laws, the differential against the extracted models, the
-                  claims ladder held to the tree); then the React adapter's
+      4. pack     dotnet pack of the six packages into artifacts/pack/, which the package tests read.
+      5. tests    the Expecto suite on .NET (the laws, the differential against the extracted models, the
+                  claims ladder held to the tree, the packages as they ship); then the React adapter's
                   laws on .NET (tests/Fuaran.MVU.React.Tests), and its negative build, which must FAIL: a
                   governed-surface admission of a component whose view is an element view; then the browser
                   package's laws on .NET (tests/Fuaran.MVU.Browser.Tests).
-      5. proofs   the proof leg, pwsh ./proofs/check.ps1: the pinned kit verifies the three models from a cold
+      6. proofs   the proof leg, pwsh ./proofs/check.ps1: the pinned kit verifies the three models from a cold
                   cache, holds the committed oracle to a fresh extraction, builds it, runs the Fable oracle
                   under Node and the .NET host's Proofs.Oracle and Proofs.Ladder families. One run per model by
                   default; -ProofRuns 3 -Strict is the recorded form.
-      6. fable    the kernel under Fable: tests/Fuaran.MVU.Tests/Node transpiled with the repository's `fable`
+      7. fable    the kernel under Fable: tests/Fuaran.MVU.Tests/Node transpiled with the repository's `fable`
                   tool and run under Node, the laws and the differential both; then the React adapter's laws
                   (tests/Fuaran.MVU.React.Tests) under Node, transpiled in Debug and again in Release (a
                   production build's configuration), and the check that a production (Release)
@@ -40,19 +41,19 @@
     Skip stage 3. The later stages then build what they need themselves.
 
 .PARAMETER SkipTests
-    Skip stage 4.
+    Skip stages 4 and 5.
 
 .PARAMETER SkipProofs
-    Skip stage 5.
-
-.PARAMETER SkipFable
     Skip stage 6.
 
+.PARAMETER SkipFable
+    Skip stage 7.
+
 .PARAMETER ProofRuns
-    Cold-cache verifications of every model in stage 5. One by default; three for a recorded run.
+    Cold-cache verifications of every model in stage 6. One by default; three for a recorded run.
 
 .PARAMETER Strict
-    Stage 5's recorded form: an incomplete budget declaration is red.
+    Stage 6's recorded form: an incomplete budget declaration is red.
 
 .PARAMETER KitAsset
     The proof kit's release asset as a local file, for a machine without the release (the sha256 is verified
@@ -85,6 +86,11 @@ function Stop-OnFailure([string] $Name) {
     Write-Host "PASS - $Name" -ForegroundColor Green
 }
 
+# node, or nothing: the stages that need it say so and fail.
+function Get-Node {
+    Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
 # 1. tools
 Write-Stage "tools"
 $global:LASTEXITCODE = 0
@@ -113,7 +119,28 @@ else {
     Stop-OnFailure "build"
 }
 
-# 4. tests
+# 4. pack: the six packages, which the package tests read from artifacts/pack/ (the directory git ignores).
+if ($SkipTests) {
+    Write-Skip "pack" "-SkipTests"
+}
+else {
+    Write-Stage "pack"
+    $packOut = Join-Path "artifacts" "pack"
+    foreach ($package in @("Fuaran.MVU.Kernel", "Fuaran.MVU", "Fuaran.MVU.Testing", "Fuaran.MVU.Session", "Fuaran.MVU.React", "Fuaran.MVU.Browser")) {
+        $project = Join-Path "src" $package "$package.fsproj"
+        $global:LASTEXITCODE = 0
+        # The configuration the build stage built (Debug): the package tests read the nuspec and the entries, not the code.
+        if ($SkipBuild) {
+            dotnet pack $project -c Debug -o $packOut --nologo
+        }
+        else {
+            dotnet pack $project -c Debug -o $packOut --nologo --no-build
+        }
+        Stop-OnFailure "pack ($package)"
+    }
+}
+
+# 5. tests
 if ($SkipTests) {
     Write-Skip "tests" "-SkipTests"
 }
@@ -171,7 +198,7 @@ else {
     Stop-OnFailure "tests (Fuaran.MVU.Browser.Tests)"
 }
 
-# 5. proofs
+# 6. proofs
 if ($SkipProofs) {
     Write-Skip "proofs" "-SkipProofs"
 }
@@ -185,7 +212,7 @@ else {
     Stop-OnFailure "proofs"
 }
 
-# 6. fable
+# 7. fable
 if ($SkipFable) {
     Write-Skip "fable" "-SkipFable"
 }
@@ -197,7 +224,7 @@ else {
     dotnet fable (Join-Path $nodeProject "Fuaran.MVU.Tests.Node.fsproj") -o $nodeOut --noCache
     Stop-OnFailure "fable (transpile tests/Fuaran.MVU.Tests/Node)"
 
-    $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $node = Get-Node
     if ($null -eq $node) {
         Write-Host "FAIL - fable: the Node runner needs node, and there is no node on PATH" -ForegroundColor Red
         $global:LASTEXITCODE = 1

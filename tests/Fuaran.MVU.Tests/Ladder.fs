@@ -17,7 +17,7 @@ open System.Text.RegularExpressions
 open Fuaran.MVU.Tests.Check
 
 /// The repository root: the nearest ancestor of the test assembly holding `proofs.json` and the solution.
-let private repoRoot =
+let repoRoot =
     let rec up (dir: DirectoryInfo) =
         if isNull dir then
             failwith "the repository root (proofs.json beside Fuaran.MVU.slnx) is not an ancestor of the test assembly"

@@ -26,6 +26,7 @@ let private tests =
         ofCases "SessionLaws" (SessionLaws.cases @ SessionLaws.dotnetCases)
         ofCases "Proofs.Oracle" (Differential.cases @ StepDifferential.cases @ GateDifferential.cases)
         ofCases "Proofs.Ladder" Ladder.cases
+        ofCases "Packages" PackageTests.cases
     ]
 
 /// The proof leg's host step runs `--filter <family>`. Expecto's own `--filter` matches a full test path,

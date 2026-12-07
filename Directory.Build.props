@@ -4,6 +4,15 @@
          proof oracle: proofs/oracle/Custard.fsproj is written by the prover and held byte for byte, so it
          carries its own FSharp.Core reference and nothing here may inject into it. -->
     <ManagePackageVersionsCentrally Condition="'$(MSBuildProjectName)' != 'Custard'">true</ManagePackageVersionsCentrally>
+    <!-- The one FSharp.Core version of this repository: Directory.Packages.props pins it for the projects written
+         here, and the line below holds the oracle's own implicit reference to it. Without that line the oracle takes
+         the FSharp.Core of whichever SDK builds it, and the test host that references the oracle is carried up with
+         it, so the differential runs on an FSharp.Core no package ships with; a host that also pins FSharp.Core
+         itself has the restore refuse it as a package downgrade. The generated project file is not touched. -->
+    <FSharpCoreVersion>10.1.300</FSharpCoreVersion>
+    <FSharpCoreImplicitPackageVersion Condition="'$(MSBuildProjectName)' == 'Custard'">$(FSharpCoreVersion)</FSharpCoreImplicitPackageVersion>
+    <!-- The oracle is a test input, never a package: packing the solution produces nothing for it. -->
+    <IsPackable Condition="'$(MSBuildProjectName)' == 'Custard'">false</IsPackable>
     <!-- Warnings are errors in the code this repository writes. The generated oracle is exempt: its matches
          are total by proof, not by syntax, and the proof leg itself drops FS0025 from its #nowarn line so an
          incomplete match is seen there rather than hidden. -->
@@ -27,9 +36,10 @@
     <FuaranRestorePath>public</FuaranRestorePath>
   </PropertyGroup>
   <!-- Fable source distribution: a packable project ships its source and project file under fable/ in the
-       package, so a Fable-compiled consumer compiles the package from source beside the lib/ assembly. -->
+       package, so a Fable-compiled consumer compiles the package from source beside the lib/ assembly. The path is
+       written with a forward slash: a backslash packed on Linux is no separator, and the entries came out wrong. -->
   <ItemGroup Condition="'$(IsPackable)' == 'true' And '$(MSBuildProjectExtension)' == '.fsproj' And '$(MSBuildProjectName)' != 'Custard'">
-    <Content Include="$(MSBuildProjectFile)" PackagePath="fable\" />
-    <Content Include="*.fs" PackagePath="fable\" />
+    <Content Include="$(MSBuildProjectFile)" PackagePath="fable/" />
+    <Content Include="*.fs" PackagePath="fable/" />
   </ItemGroup>
 </Project>
