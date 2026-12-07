@@ -12,7 +12,8 @@ open Fuaran.MVU
 module BrowserHost =
 
     /// A report as a sentence for the developer, or `None` for one that is the runtime working as designed: a yield,
-    /// and an envelope refused at acceptance (a late answer from a revoked source, a dispatch after termination).
+    /// and an envelope refused at acceptance (a late answer from a revoked source, a dispatch after termination). An
+    /// answer of a kind its kind does not declare is a performer's defect, and is worded.
     let describe (report: Report<'msg, 'effect, 'resource>) : string option =
         match report with
         | Report.PerformerThrew(cause, effect, ex) ->
@@ -23,6 +24,8 @@ module BrowserHost =
             Some(sprintf "Fuaran.MVU: the resource %A at %A could not start: %s" resource key ex.Message)
         | StopThrew(key, ex) -> Some(sprintf "Fuaran.MVU: stopping the resource at %A threw: %s" key ex.Message)
         | ResourcesThrew ex -> Some(sprintf "Fuaran.MVU: the component's resources threw: %s" ex.Message)
+        | EnvelopeNotAccepted(ReplyUndeclared(kind, reply), _, _) ->
+            Some(sprintf "Fuaran.MVU: a performer of %s handed over a %s, which the kind does not declare" kind reply)
         | EnvelopeNotAccepted _
         | Yielded _ -> None
 

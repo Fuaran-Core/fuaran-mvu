@@ -37,6 +37,10 @@ type Res = R of int
 
 let private key (k: int) = ResourceKey.constant (string k)
 
+/// The message kind every probe answer and event is handed over as, and the one each registered kind declares.
+[<Literal>]
+let private Replied = "reply"
+
 let private registered: EffectKind list = [
     {
         Id = "first-party"
@@ -44,7 +48,7 @@ let private registered: EffectKind list = [
         Classes = Set.empty
         Determinism = Set.empty
         Answers = FirstParty
-        Replies = []
+        Replies = [ Replied ]
     }
     {
         Id = "model-call"
@@ -52,6 +56,14 @@ let private registered: EffectKind list = [
         Classes = Set.empty
         Determinism = Set.empty
         Answers = Untrusted "model"
+        Replies = [ Replied ]
+    }
+    {
+        Id = "silent"
+        Shape = Call
+        Classes = Set.empty
+        Determinism = Set.empty
+        Answers = FirstParty
         Replies = []
     }
 ]
@@ -62,25 +74,32 @@ let private invocation (kind: string) : Invocation = {
     Destination = Local
 }
 
-/// A probe: the interpreter records every call in `Log`, performs effects as the test says, and lets the
-/// test emit through started instances or throw from a start.
+/// A probe: the interpreter records every call in `Log` and every placement it is handed in `Placements`, performs
+/// effects as the test says, and lets the test emit through started instances (under `Replied`) or throw from a start.
 type Probe(?answer: int -> Performance<Msg>, ?startThrows: int -> bool, ?kindOf: int -> string) =
     let log = ResizeArray<string>()
-    let emitters = ResizeArray<int * (Msg -> unit)>()
+    let placements = ResizeArray<int * Placement>()
+    let emitters = ResizeArray<int * Deliver<Msg>>()
     let mutable drainEnded: (unit -> unit) = ignore
 
     member _.Log: string list = List.ofSeq log
 
+    /// Every effect `E n` handed over, as `n` with the placement it was handed, in order.
+    member _.Placements: (int * Placement) list = List.ofSeq placements
+
     member _.Clear() = log.Clear()
 
-    member _.Emit(k: int, msg: Msg) =
+    /// Emit through the last instance started for key `k`, as the message kind `reply`.
+    member _.EmitAs(k: int, reply: string, msg: Msg) =
         match Seq.tryFindBack (fun (rk, _) -> rk = k) emitters with
-        | Some(_, emit) -> emit msg
+        | Some(_, emit) -> emit reply msg
         | None -> invalidOp "no instance for that key was started"
+
+    member this.Emit(k: int, msg: Msg) = this.EmitAs(k, Replied, msg)
 
     member _.LastEmitter(k: int) : Msg -> unit =
         match Seq.tryFindBack (fun (rk, _) -> rk = k) emitters with
-        | Some(_, emit) -> emit
+        | Some(_, emit) -> emit Replied
         | None -> invalidOp "no instance for that key was started"
 
     member _.OnDrainEnded(f: unit -> unit) = drainEnded <- f
@@ -96,11 +115,12 @@ type Probe(?answer: int -> Performance<Msg>, ?startThrows: int -> bool, ?kindOf:
                         | Boom -> "first-party"
                     )
                 Perform =
-                    fun () ->
+                    fun placement ->
                         match e with
                         | Boom -> failwith "the performer threw"
                         | E n ->
                             log.Add(sprintf "perform %d" n)
+                            placements.Add((n, placement))
 
                             match answer with
                             | Some f -> f n
@@ -214,31 +234,36 @@ let private surface: Case list = [
         (fun expect ->
             let handled: Handled<int> = {
                 Invocation = invocation "first-party"
-                Perform = fun () -> Fuaran.MVU.Reply(fun deliver -> deliver 7)
+                Perform = fun placement -> Fuaran.MVU.Reply(fun deliver -> deliver "seven" (7 + placement.Position))
             }
 
-            let delivered = ResizeArray<string>()
+            let delivered = ResizeArray<string * string>()
 
-            match (Handled.mapMsg string handled).Perform() with
-            | Fuaran.MVU.Reply run -> run delivered.Add
+            match (Handled.mapMsg string handled).Perform { Sequence = 4L; Position = 0 } with
+            | Fuaran.MVU.Reply run -> run (fun kind msg -> delivered.Add((kind, msg)))
             | Signal _ -> ()
 
-            expect "the reply is mapped" (List.ofSeq delivered = [ "7" ])
+            expect
+                "the reply is mapped, under its kind, and the placement reaches the child"
+                (List.ofSeq delivered = [ "seven", "7" ])
 
             let started: Started<int> = {
                 Invocation = invocation "first-party"
                 Start =
                     fun emit ->
-                        emit 8
+                        emit "eight" 8
 
                         { new IDisposable with
                             member _.Dispose() = ()
                         }
             }
 
-            let emitted = ResizeArray<string>()
-            (Started.mapMsg string started).Start emitted.Add |> ignore
-            expect "the event is mapped" (List.ofSeq emitted = [ "8" ])
+            let emitted = ResizeArray<string * string>()
+
+            (Started.mapMsg string started).Start(fun kind msg -> emitted.Add((kind, msg)))
+            |> ignore
+
+            expect "the event is mapped, under its kind" (List.ofSeq emitted = [ "eight", "8" ])
             expect "the invocation is kept" ((Handled.mapMsg string handled).Invocation = handled.Invocation))
     case
         "surface: ResourceKey.named and prefix build paths; Principal.actorId is injective with a prefix per case"
@@ -548,10 +573,209 @@ let private bounds: Case list =
             same expect "Fuel.defaults.Refusals" Fuel.defaults.Refusals 1024)
     ]
 
+/// The kind's `Replies` is enforced at acceptance (Phase 789, DECISIONS.md D35): an answer, or a resource event, of a
+/// message kind its kind does not declare is refused, reported with the typed refusal and never dispatched.
+let private replies: Case list =
+    let replyAs (reply: string) =
+        Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver reply (Reply n))))
+
+    let echo =
+        subject
+            (fun msg _ ->
+                match msg with
+                | M n -> [ Do(E n) ]
+                | _ -> [])
+            noWants
+
+    let undeclared (reports: ResizeArray<Report<Msg, Eff, Res>>) =
+        reports
+        |> Seq.choose (fun r ->
+            match r with
+            | EnvelopeNotAccepted(ReplyUndeclared(kind, reply), author, source) -> Some(kind, reply, author, source)
+            | _ -> None)
+        |> List.ofSeq
+
+    [
+        case "Replies: an answer of a message kind its kind declares is accepted and decided" (fun expect ->
+            let runtime, _, reports = start echo (replyAs Replied) id
+            runtime.Dispatch(M 1, user) |> ignore
+            same expect "the reply reached update" runtime.Model.Seen [ 1; 1001 ]
+            expect "nothing refused" (runtime.RefusedAtAcceptance = 0 && (undeclared reports).IsEmpty))
+        case
+            "Replies: an answer of a message kind its kind does not declare is refused at acceptance, reported, never dispatched, and spends the answer"
+            (fun expect ->
+                let mutable answer: Deliver<Msg> option = None
+
+                let probe =
+                    Probe(answer = (fun _ -> Fuaran.MVU.Reply(fun deliver -> answer <- Some deliver)))
+
+                let runtime, _, reports = start echo probe id
+                runtime.Dispatch(M 1, user) |> ignore
+                let sequence = runtime.Sequence
+                answer.Value "other" (Reply 1)
+                same expect "update never saw it" runtime.Model.Seen [ 1 ]
+                same expect "no envelope was accepted for it" runtime.Sequence sequence
+                expect "counted at acceptance" (runtime.RefusedAtAcceptance = 1)
+
+                same expect "the refusal names the kind, the reply, the author and the effect" (undeclared reports) [
+                    "first-party", "other", Host, Answer("first-party", 0)
+                ]
+
+                answer.Value Replied (Reply 1)
+                same expect "the one answer was spent: a second, well-labelled, is revoked" runtime.Model.Seen [ 1 ]
+                expect "refused as revoked" (runtime.RefusedAtAcceptance = 2))
+        case "Replies: a kind that declares no reply refuses every answer" (fun expect ->
+            let probe =
+                Probe(
+                    answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n))),
+                    kindOf = (fun _ -> "silent")
+                )
+
+            let runtime, _, reports = start echo probe id
+            runtime.Dispatch(M 1, user) |> ignore
+            same expect "update never saw it" runtime.Model.Seen [ 1 ]
+            same expect "refused" (undeclared reports |> List.map (fun (k, r, _, _) -> k, r)) [ "silent", Replied ])
+        case
+            "Replies: a resource event of a message kind its kind does not declare is refused; the instance stays live"
+            (fun expect ->
+                let probe = Probe()
+
+                let comp =
+                    subject (fun _ _ -> []) (fun msg m ->
+                        match msg with
+                        | M 1 -> [ 1, 0 ]
+                        | _ -> m.Wants)
+
+                let runtime, _, reports = start comp probe id
+                runtime.Dispatch(M 1, user) |> ignore
+                probe.EmitAs(1, "other", M 5)
+                same expect "update never saw it" runtime.Model.Seen [ 1 ]
+
+                same
+                    expect
+                    "the refusal names the kind and the reply"
+                    (undeclared reports |> List.map (fun (k, r, _, _) -> k, r))
+                    [ "first-party", "other" ]
+
+                probe.Emit(1, M 6)
+                same expect "a declared event from the same instance is accepted" runtime.Model.Seen [ 1; 6 ])
+    ]
+
+/// A performer is handed its placement (Phase 789, DECISIONS.md D35): the sequence number of the step that emitted
+/// the effect and its position among that step's effects; the effect's answer names the same placement.
+let private placements: Case list = [
+    case "placement: each effect is handed its step's sequence number and its position in emission order" (fun expect ->
+        let probe = Probe(answer = (fun _ -> Signal ignore))
+
+        let comp =
+            subject
+                (fun msg _ ->
+                    match msg with
+                    | M 1 -> [ Do(E 10); Then(M 2); Do(E 11) ]
+                    | M 2 -> [ Do(E 12) ]
+                    | M 3 -> [ Do(E 13) ]
+                    | _ -> [])
+                noWants
+
+        let runtime, _, _ = start comp probe id
+        runtime.Dispatch(M 1, user) |> ignore
+        let first = runtime.Sequence
+        runtime.Dispatch(M 3, user) |> ignore
+        let second = runtime.Sequence
+        expect "two steps, two sequence numbers" (second > first)
+
+        same expect "the follow-up's effect is the step's third, after the step's own two" probe.Placements [
+            10, { Sequence = first; Position = 0 }
+            11, { Sequence = first; Position = 1 }
+            12, { Sequence = first; Position = 2 }
+            13, { Sequence = second; Position = 0 }
+        ])
+    case "placement: an answer names its effect's placement, as its source's position and its cause" (fun expect ->
+        let probe =
+            Probe(
+                answer =
+                    (fun n ->
+                        Fuaran.MVU.Reply(fun deliver ->
+                            if n = 11 then
+                                deliver Replied (Reply n)))
+            )
+
+        let comp =
+            subject
+                (fun msg _ ->
+                    match msg with
+                    | M 1 -> [ Do(E 10); Do(E 11) ]
+                    | _ -> [])
+                noWants
+
+        let runtime, _, _ = start comp probe id
+        runtime.Dispatch(M 1, user) |> ignore
+        let placed = probe.Placements |> List.find (fun (n, _) -> n = 11) |> snd
+
+        let answers =
+            runtime.Log
+            |> List.choose (fun record ->
+                match record.Of with
+                | Step envelope when envelope.Msg = Reply 11 -> Some(envelope.Source, envelope.Cause)
+                | _ -> None)
+
+        same expect "the answer's source and cause" answers [
+            Answer("first-party", placed.Position), Some placed.Sequence
+        ])
+    case
+        "placement: a resumed boot hands an effect sent again the placement it was first emitted under, and a fresh one the boot's"
+        (fun expect ->
+            let probe =
+                Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n))))
+
+            let views = ResizeArray<int list>()
+            let comp = subject (fun _ _ -> []) noWants
+            let original = { Sequence = 3L; Position = 2 }
+
+            let runtime =
+                Runtime.Resume(
+                    comp,
+                    probe.Interpreter,
+                    Host.create (fun () -> 1L) 1UL views.Add,
+                    empty,
+                    [
+                        ResumedStep.Fresh(Then(M 7))
+                        ResumedStep.Again(original, E 20)
+                        ResumedStep.Fresh(Do(E 21))
+                    ],
+                    9L
+                )
+
+            runtime.Start()
+
+            same
+                expect
+                "the effect sent again keeps its placement; the fresh one is the boot's second effect"
+                probe.Placements
+                [ 20, original; 21, { Sequence = 10L; Position = 1 } ]
+
+            let causes =
+                runtime.Log
+                |> List.choose (fun record ->
+                    match record.Of with
+                    | Step envelope ->
+                        match envelope.Msg with
+                        | Reply n -> Some(n, envelope.Source, envelope.Cause)
+                        | _ -> None
+                    | BootStep _ -> None)
+
+            same expect "each answer names the placement its effect was handed" causes [
+                20, Answer("first-party", 2), Some 3L
+                21, Answer("first-party", 1), Some 10L
+            ])
+]
+
 let cases: Case list =
     surface
     @ stepLog
     @ bounds
+    @ replies
+    @ placements
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
         case "rule 1-2: a reply is authored from its kind's Answers, never by the performer" (fun expect ->
@@ -559,7 +783,7 @@ let cases: Case list =
 
             let probe =
                 Probe(
-                    answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver (Reply n))),
+                    answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n))),
                     kindOf = (fun n -> if n = 1 then "model-call" else "first-party")
                 )
 
@@ -1158,7 +1382,7 @@ let cases: Case list =
                                         Start =
                                             fun emit ->
                                                 let handle = started.Start emit
-                                                emit (M 50)
+                                                emit Replied (M 50)
                                                 handle
                                 }
                 }
@@ -1356,7 +1580,10 @@ let cases: Case list =
             "rule 24: teardown stops every resource, cancels every parked step, refuses what was in flight, and hands the final model to the host"
             (fun expect ->
                 let probe =
-                    Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> if n = 3 then () else deliver (Reply n))))
+                    Probe(
+                        answer =
+                            (fun n -> Fuaran.MVU.Reply(fun deliver -> if n = 3 then () else deliver Replied (Reply n)))
+                    )
 
                 let mutable final: Model option = None
                 let mutable gate = Allow
@@ -1398,12 +1625,15 @@ let cases: Case list =
                 expect "the final model handed to the host" (final = Some runtime.Model))
         case "rule 25: after termination nothing is accepted, performed, started or rendered" (fun expect ->
             let probe =
-                Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> if n = 2 then () else deliver (Reply n))))
+                Probe(
+                    answer =
+                        (fun n -> Fuaran.MVU.Reply(fun deliver -> if n = 2 then () else deliver Replied (Reply n)))
+                )
 
             let mutable late: (Msg -> unit) option = None
 
             let probe =
-                Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> late <- Some deliver)))
+                Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> late <- Some(deliver Replied))))
 
             let comp =
                 subject

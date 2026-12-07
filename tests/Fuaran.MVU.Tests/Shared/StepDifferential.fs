@@ -151,7 +151,7 @@ let private run (expect: string -> bool -> unit) (seed: int) =
                     Args = None
                     Destination = Local
                 }
-                Perform = fun () -> Signal(fun () -> handed.Add e)
+                Perform = fun _ -> Signal(fun () -> handed.Add e)
             }
         Resource =
             fun key _ -> {
@@ -162,7 +162,7 @@ let private run (expect: string -> bool -> unit) (seed: int) =
                 }
                 Start =
                     fun emit ->
-                        pendingEmitters.Add((key, emit))
+                        pendingEmitters.Add((key, emit "test"))
 
                         { new System.IDisposable with
                             member _.Dispose() = ()

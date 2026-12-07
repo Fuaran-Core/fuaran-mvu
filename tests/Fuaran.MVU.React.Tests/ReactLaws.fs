@@ -327,7 +327,7 @@ let private interpreter (timing: Timing) (send: (Msg -> unit) ref) : Interpreter
                     Destination = Local
                 }
                 Perform =
-                    fun () ->
+                    fun _ ->
                         Performance.Signal(fun () ->
                             for _ in 1..n do
                                 send.Value Inc)

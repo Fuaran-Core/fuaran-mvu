@@ -60,6 +60,19 @@ module Performers =
                 delivered <- true
                 deliver msg
 
+    /// The message kind a standard answer is, as its kind's `Replies` declares it (`Standard.kinds`): its case name.
+    let private replyOf (value: StandardAnswer) : string =
+        match value with
+        | Confirmed _ -> "Confirmed"
+        | FileBody _ -> "FileBody"
+        | Stored _ -> "Stored"
+        | Elapsed _ -> "Elapsed"
+        | Ticked _ -> "Ticked"
+
+    /// Hand a standard answer over in the application's message type, under the message kind it is.
+    let private answering (deliver: Deliver<'msg>) (answer: StandardAnswer -> 'msg) (value: StandardAnswer) =
+        deliver (replyOf value) (answer value)
+
     /// Refuse a URL whose scheme runs script (`javascript:`), which a navigation or a download would execute in the
     /// page. The refusal throws, so the runtime reports the performer and goes on with the step's next effect.
     let private refuseScript (what: string) (url: string) =
@@ -103,7 +116,8 @@ module Performers =
         (encoding: string)
         : Performance<'msg> =
         Reply(fun deliver ->
-            let deliver = once (fun body -> deliver (answer (FileBody(nodeId, encoding, body))))
+            let deliver =
+                once (fun body -> answering deliver answer (FileBody(nodeId, encoding, body)))
 
             if not (List.contains encoding ClientEffect.readEncodings) then
                 deliver (Error UnknownEncoding)
@@ -117,11 +131,11 @@ module Performers =
 
     /// Confirm: one answer, the reader's yes or no, carrying the confirmation's token back.
     let confirm (dom: Dom) (answer: StandardAnswer -> 'msg) (prompt: string) (token: string) : Performance<'msg> =
-        Reply(fun deliver -> deliver (answer (Confirmed(token, dom.Confirm prompt))))
+        Reply(fun deliver -> answering deliver answer (Confirmed(token, dom.Confirm prompt)))
 
     /// Storage read: one answer, what the key holds.
     let readStorage (dom: Dom) (answer: StandardAnswer -> 'msg) (area: StorageArea) (key: string) : Performance<'msg> =
-        Reply(fun deliver -> deliver (answer (Stored(area, key, dom.StorageGet area key))))
+        Reply(fun deliver -> answering deliver answer (Stored(area, key, dom.StorageGet area key)))
 
     /// Storage write. No answer.
     let writeStorage (dom: Dom) (area: StorageArea) (key: string) (value: string) : Performance<'msg> =
@@ -134,15 +148,15 @@ module Performers =
     /// The one-shot timer: one answer, after the delay.
     let after (dom: Dom) (answer: StandardAnswer -> 'msg) (label: string) (milliseconds: int) : Performance<'msg> =
         Reply(fun deliver ->
-            let deliver = once deliver
-            dom.Delay milliseconds (fun () -> deliver (answer (Elapsed label))))
+            let deliver = once (answering deliver answer)
+            dom.Delay milliseconds (fun () -> deliver (Elapsed label)))
 
     /// The interpreter's line for a standard effect: its invocation and its performer, from one function so the two
     /// cannot disagree.
     let handle (dom: Dom) (answer: StandardAnswer -> 'msg) (effect: StandardEffect) : Handled<'msg> = {
         Invocation = Standard.invocation effect
         Perform =
-            fun () ->
+            fun _ ->
                 match effect with
                 | Client(WriteToClipboard text) -> writeToClipboard dom text
                 | Client(Navigate(route, target)) -> navigate dom route target
@@ -170,7 +184,7 @@ module Performers =
 
         {
             Invocation = Standard.resourceInvocation key resource
-            Start = fun emit -> dom.Repeat milliseconds (fun () -> emit (answer (Ticked label)))
+            Start = fun emit -> dom.Repeat milliseconds (fun () -> answering emit answer (Ticked label))
         }
 
 /// The standard vocabulary as an interpreter (DECISIONS.md D30.6, and the design's §26 question 10).

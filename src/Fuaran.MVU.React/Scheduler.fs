@@ -62,15 +62,19 @@ module AfterPaint =
     [<Literal>]
     let Kind = "fuaran.mvu.react/after-paint"
 
+    /// The message kind the one answer is handed over as, whatever the application's message: the kind declares it.
+    [<Literal>]
+    let Painted = "Painted"
+
     /// The kind, for the host's interpreter to register: a call whose one answer is the application's own message,
-    /// so the host authors it.
+    /// so the host authors it, handed over as `Painted`.
     let kind: EffectKind = {
         Id = Kind
         Shape = Call
         Classes = Set.empty
         Determinism = Set.empty
         Answers = FirstParty
-        Replies = []
+        Replies = [ Painted ]
     }
 
     /// The interpreter's line for the kind: the invocation, and a performer that answers `answer` once, after the next
@@ -82,12 +86,12 @@ module AfterPaint =
             Destination = Local
         }
         Perform =
-            fun () ->
+            fun _ ->
                 Reply(fun deliver ->
                     let mutable answered = false
 
                     timing.AfterPaint(fun () ->
                         if not answered then
                             answered <- true
-                            deliver answer))
+                            deliver Painted answer))
     }

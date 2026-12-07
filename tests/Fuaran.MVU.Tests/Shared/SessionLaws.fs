@@ -136,13 +136,17 @@ let codec: MessageCodec<Msg> = {
             | other -> Error("not a message: " + other)
 }
 
+/// The message kind every scripted answer and event is handed over as, and the one each kind declares.
+[<Literal>]
+let Replied = "reply"
+
 let private kind (id: string) (shape: Shape) : EffectKind = {
     Id = id
     Shape = shape
     Classes = Set.empty
     Determinism = Set.empty
     Answers = FirstParty
-    Replies = []
+    Replies = [ Replied ]
 }
 
 let kinds = [
@@ -182,7 +186,7 @@ let failing: Interpreter<Msg, Effect, Resource> =
         kinds
         (fun effect -> {
             Invocation = describe effect
-            Perform = fun () -> failwith "a replay asked an effect to be performed"
+            Perform = fun _ -> failwith "a replay asked an effect to be performed"
         })
         (fun _ _ -> {
             Invocation = tickerInvocation
@@ -193,6 +197,7 @@ let failing: Interpreter<Msg, Effect, Resource> =
 /// and the emitters it was handed.
 type Live() =
     let performed = ResizeArray<Effect>()
+    let placements = ResizeArray<Placement * Effect>()
     let outstanding = ResizeArray<Effect * (Msg -> unit)>()
     let started = ResizeArray<ResourceKey>()
     let emitters = ResizeArray<Msg -> unit>()
@@ -204,19 +209,20 @@ type Live() =
                 (fun effect -> {
                     Invocation = describe effect
                     Perform =
-                        fun () ->
+                        fun placement ->
                             performed.Add effect
+                            placements.Add((placement, effect))
 
                             match effect with
                             | Note _ -> Signal ignore
-                            | _ -> Reply(fun deliver -> outstanding.Add((effect, deliver)))
+                            | _ -> Reply(fun deliver -> outstanding.Add((effect, deliver Replied)))
                 })
                 (fun key _ -> {
                     Invocation = tickerInvocation
                     Start =
                         fun emit ->
                             started.Add key
-                            emitters.Add emit
+                            emitters.Add(emit Replied)
 
                             { new IDisposable with
                                 member _.Dispose() = ()
@@ -235,6 +241,9 @@ type Live() =
     member _.Interpreter: Interpreter<Msg, Effect, Resource> = interpreter
 
     member _.Performed = List.ofSeq performed
+
+    /// Every effect performed with the placement it was handed, in order.
+    member _.Placements = List.ofSeq placements
     member _.Started = List.ofSeq started
 
     /// Answer the outstanding reply for `effect` with `msg`.
@@ -316,6 +325,10 @@ let records (session: Session<Msg>) : OpRecord<Entry> list =
 let bytesOf (rs: OpRecord<Entry> list) : string = Jsonl.write LogStream.witness rs
 
 let private noReveal: WithheldField -> string option = fun _ -> None
+
+/// An expectation that names what it saw.
+let private same (expect: string -> bool -> unit) (label: string) (actual: 'a) (expected: 'a) =
+    expect (sprintf "%s: got %A" label actual) (actual = expected)
 
 let private replayed (opts: SessionOptions<Msg>) reveal rs =
     Log.replay journal () failing opts reveal rs
@@ -677,6 +690,89 @@ let cases: Case list = [
 
                 expect "nothing is outstanding once everything was answered" again.Outstanding.IsEmpty
             | Error(i, f) -> expect (sprintf "the whole log stopped at %d: %A" i f) false
+
+    case
+        "t4: an effect sent again on restore is handed the placement it was first emitted under, its answer names it, and a restore of the restored log keeps it (Phase 789)"
+    <| fun expect ->
+        let store = Store.inMemory ()
+        let runtime, session, live = start options store
+        runtime.Dispatch(Add "x", User "alice") |> ignore
+        let xId, _, _ = List.head runtime.Model.Notes
+
+        let placedFirst =
+            live.Placements |> List.find (fun (_, e) -> e = Save(xId, "x")) |> fst
+
+        let idempotent =
+            match Log.declareIdempotent failing [ "save" ] with
+            | Ok ids -> ids
+            | Error e -> failwithf "%A" e
+
+        let restoreOptions: RestoreOptions<Msg, Effect> = {
+            Idempotent = idempotent
+            Interrupted = fun _ -> Some(Interrupted "other")
+        }
+
+        let key (p: Placement) = p.Sequence, p.Position
+
+        /// Fold the store's whole log and restore it into a fresh live host, started.
+        let restore () =
+            match replayed options noReveal (records (openSession options store)) with
+            | Error(i, f) -> failwithf "stopped at %d: %A" i f
+            | Ok folded ->
+                let again = Live()
+
+                let restored =
+                    Log.restore
+                        journal
+                        ()
+                        again.Interpreter
+                        (hostFor ignore)
+                        restoreOptions
+                        (openSession options store)
+                        folded
+
+                restored.Start()
+                folded, again, restored
+
+        let folded1, live2, restored1 = restore ()
+
+        expect
+            "the save is outstanding under the placement it was first handed"
+            (folded1.Outstanding.ContainsKey(key placedFirst))
+
+        expect "the restore boots past the log" (restored1.Sequence > placedFirst.Sequence)
+
+        same expect "the save sent again is handed its first placement" live2.Placements [ placedFirst, Save(xId, "x") ]
+
+        // The restored process stops before the save is answered; a second restore folds the longer log.
+        let folded2, live3, restored2 = restore ()
+
+        expect
+            "the save is still outstanding under its first placement, and under no other"
+            (folded2.Outstanding
+             |> Map.filter (fun _ e -> e = Save(xId, "x"))
+             |> Map.toList
+             |> List.map fst = [ key placedFirst ])
+
+        same expect "the second restore hands it the same placement" live3.Placements [ placedFirst, Save(xId, "x") ]
+
+        live3.Answer(Save(xId, "x"), Saved xId)
+
+        let answered =
+            records (openSession options store)
+            |> steps
+            |> List.choose (fun e ->
+                match e.Source with
+                | EntrySource.Answer(_, effect) -> Some(effect, e.Cause)
+                | _ -> None)
+
+        same expect "the answer names the first placement" answered [ placedFirst.Position, Some placedFirst.Sequence ]
+
+        match replayed options noReveal (records (openSession options store)) with
+        | Ok folded3 ->
+            expect "answered, it is outstanding no more" (not (folded3.Outstanding.ContainsKey(key placedFirst)))
+            expect "the whole log replays to the twice-restored model" (folded3.Model = restored2.Model)
+        | Error(i, f) -> expect (sprintf "the whole log stopped at %d: %A" i f) false
 
     case "t4: a step left parked when the session stopped is cancelled on restore, and the component is told"
     <| fun expect ->

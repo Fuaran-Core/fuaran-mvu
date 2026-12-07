@@ -386,7 +386,7 @@ let private presentations (expect: string -> bool -> unit) (seed: int) =
         Effect =
             fun e -> {
                 Invocation = Subject.invocationOf (Subject.decode e)
-                Perform = fun () -> Signal ignore
+                Perform = fun _ -> Signal ignore
             }
         Resource = fun _ _ -> failwith "no resource is wanted"
         Refused = fun _ -> None

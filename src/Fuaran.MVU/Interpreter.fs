@@ -37,7 +37,9 @@ type EffectKind = {
     Determinism: Set<DeterminismSource>
     /// Whose content an answer is.
     Answers: Trust
-    /// The message kinds a reply may produce.
+    /// The message kinds an answer may be: a call's reply, or an event of a resource started under the kind. A
+    /// performer names the kind of each message it hands over, and the runtime refuses, at acceptance, a message
+    /// whose kind this list does not name (`NotAccepted.ReplyUndeclared`). An empty list declares no answer at all.
     Replies: string list
 }
 
@@ -54,24 +56,35 @@ type Invocation = {
     Destination: Destination
 }
 
+/// Where a committed effect sits: the sequence number of the step that emitted it, and its position among that
+/// step's effects in emission order, from zero. No two effects of a session share a placement, and a restore that
+/// sends an outstanding effect again hands it the placement it was first emitted under, so a performer can make a
+/// key from it that is the same on every attempt (DECISIONS.md D35).
+type Placement = { Sequence: int64; Position: int }
+
+/// How a performer hands a message over: with the message kind it is, which the runtime checks against the
+/// `Replies` of the kind it answers for, and the message itself.
+type Deliver<'msg> = string -> 'msg -> unit
+
 /// How a performed effect answers: exactly one message, delivered through the callback it is handed, or
 /// none. An answer is a new message, accepted and decided on its own; a performer never answers into the
 /// step that emitted it.
 type Performance<'msg> =
-    | Reply of (('msg -> unit) -> unit)
+    | Reply of (Deliver<'msg> -> unit)
     | Signal of (unit -> unit)
 
 /// An effect, interpreted: its invocation and its performer, from one function so the two cannot disagree.
+/// `Perform` is handed the effect's placement when the committed step hands it over.
 type Handled<'msg> = {
     Invocation: Invocation
-    Perform: unit -> Performance<'msg>
+    Perform: Placement -> Performance<'msg>
 }
 
 /// A resource, interpreted: its invocation and how to start it. `Start` is handed the emitter for its
-/// instance and returns what stops it.
+/// instance, which takes each event with its message kind, and returns what stops it.
 type Started<'msg> = {
     Invocation: Invocation
-    Start: ('msg -> unit) -> IDisposable
+    Start: Deliver<'msg> -> IDisposable
 }
 
 module Handled =
@@ -80,9 +93,9 @@ module Handled =
     let mapMsg (f: 'a -> 'b) (handled: Handled<'a>) : Handled<'b> = {
         Invocation = handled.Invocation
         Perform =
-            fun () ->
-                match handled.Perform() with
-                | Reply perform -> Reply(fun deliver -> perform (fun msg -> deliver (f msg)))
+            fun placement ->
+                match handled.Perform placement with
+                | Reply perform -> Reply(fun deliver -> perform (fun kind msg -> deliver kind (f msg)))
                 | Signal perform -> Signal perform
     }
 
@@ -91,7 +104,7 @@ module Started =
     /// A child's started resource in the parent's message type.
     let mapMsg (f: 'a -> 'b) (started: Started<'a>) : Started<'b> = {
         Invocation = started.Invocation
-        Start = fun emit -> started.Start(fun msg -> emit (f msg))
+        Start = fun emit -> started.Start(fun kind msg -> emit kind (f msg))
     }
 
 /// Why a step was refused, handed to the interpreter's `Refused`, which may give the component a message.
@@ -122,6 +135,10 @@ type NotAccepted =
     | Revoked
     /// The bounded queue is full.
     | QueueFull
+    /// A performer handed over a message of a kind that the `Replies` of the kind it answers for does not list:
+    /// that kind's id, and the message kind the performer named. The message is never dispatched; an effect's one
+    /// answer is spent.
+    | ReplyUndeclared of kind: string * reply: string
 
 /// The host's interpreter: the kinds it registers, one function per effect and per resource returning the
 /// invocation and the performer, and the three hooks.

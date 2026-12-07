@@ -63,7 +63,8 @@ type Source =
     /// Dispatched from outside: a control, a host event, a test.
     | External
     /// The one answer of a performed effect: its kind, and the effect's position in the emission order of the
-    /// step that emitted it (the envelope's `Cause`), so a record can say which effect of a step was answered.
+    /// step that emitted it (the envelope's `Cause`), so a record can say which effect of a step was answered. The
+    /// two are the effect's `Placement`, the same for an effect a restore sent again as when it was first emitted.
     | Answer of kind: string * effect: int
     /// An event from a resource instance: its key and the instance's liveness token.
     | FromResource of key: ResourceKey * instance: int

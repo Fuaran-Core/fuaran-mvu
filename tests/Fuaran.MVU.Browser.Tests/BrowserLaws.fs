@@ -348,6 +348,11 @@ let cases: Case list = [
                     function
                     | Choice1Of2(Client(Confirm _)) -> Outstanding
                     | _ -> NoAnswer
+                // A confirmation's answer is handed over as the message kind its kind declares.
+                ReplyKind =
+                    function
+                    | Answered(Confirmed _) -> "Confirmed"
+                    | _ -> HarnessOptions.TestReply
         }
 
         let h = Harness.startWith options comp ()
@@ -391,7 +396,7 @@ let cases: Case list = [
                             Destination = Local
                         }
                         Perform =
-                            fun () ->
+                            fun _ ->
                                 Signal(fun () ->
                                     match effect with
                                     | Choice2Of2 what -> saved.Add what

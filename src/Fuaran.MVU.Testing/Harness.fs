@@ -14,14 +14,18 @@ type Answer<'msg> =
     | NoAnswer
 
 /// What a harness is built with. Every member has a default (`HarnessOptions.defaults`): one registered
-/// kind `test` whose answers are first-party, every effect and resource described under it, every effect
-/// outstanding until the test answers it, the allow-all decision, a clock that advances by one on each read
-/// from 1000, seed one, the default fuel.
+/// kind `test` whose answers are first-party and declared as the message kind `test`, every effect and resource
+/// described under it, every effect outstanding until the test answers it, every answer and event handed over as
+/// the message kind `test`, the allow-all decision, a clock that advances by one on each read from 1000, seed one,
+/// the default fuel.
 type HarnessOptions<'msg, 'effect, 'resource> = {
     Kinds: EffectKind list
     Describe: 'effect -> Invocation
     DescribeResource: ResourceKey -> 'resource -> Invocation
     Answers: 'effect -> Answer<'msg>
+    /// The message kind an answer or an event is handed over as: the runtime refuses one its kind's `Replies` does
+    /// not declare, as it would a real performer's.
+    ReplyKind: 'msg -> string
     Decide: Decide<'effect, 'resource>
     Clock: unit -> int64
     Seed: uint64
@@ -30,6 +34,10 @@ type HarnessOptions<'msg, 'effect, 'resource> = {
 
 module HarnessOptions =
 
+    /// The message kind every answer and event is handed over as unless the test says otherwise.
+    [<Literal>]
+    let TestReply = "test"
+
     /// The kind every effect and resource is described under unless the test says otherwise.
     let testKind: EffectKind = {
         Id = "test"
@@ -37,7 +45,7 @@ module HarnessOptions =
         Classes = Set.empty
         Determinism = Set.empty
         Answers = FirstParty
-        Replies = []
+        Replies = [ TestReply ]
     }
 
     let private testInvocation: Invocation = {
@@ -59,6 +67,7 @@ module HarnessOptions =
         Describe = fun _ -> testInvocation
         DescribeResource = fun _ _ -> testInvocation
         Answers = fun _ -> Outstanding
+        ReplyKind = fun _ -> TestReply
         Decide = Decide.allowAll
         Clock = countingClock ()
         Seed = 1UL
@@ -78,6 +87,7 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         options: HarnessOptions<'msg, 'effect, 'resource>
     ) =
     let performed = ResizeArray<'effect>()
+    let placements = ResizeArray<Placement * 'effect>()
     let outstanding = ResizeArray<'effect * ('msg -> unit)>()
     let started = ResizeArray<'resource>()
     let stopped = ResizeArray<'resource>()
@@ -92,12 +102,15 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             fun effect -> {
                 Invocation = options.Describe effect
                 Perform =
-                    fun () ->
+                    fun placement ->
                         performed.Add effect
+                        placements.Add((placement, effect))
 
                         match options.Answers effect with
-                        | Immediate msg -> Reply(fun deliver -> deliver msg)
-                        | Outstanding -> Reply(fun deliver -> outstanding.Add((effect, deliver)))
+                        | Immediate msg -> Reply(fun deliver -> deliver (options.ReplyKind msg) msg)
+                        | Outstanding ->
+                            Reply(fun deliver ->
+                                outstanding.Add((effect, (fun msg -> deliver (options.ReplyKind msg) msg))))
                         | NoAnswer -> Signal ignore
             }
         Resource =
@@ -106,7 +119,7 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 Start =
                     fun emit ->
                         started.Add resource
-                        emitters.Add((key, resource, emit))
+                        emitters.Add((key, resource, (fun msg -> emit (options.ReplyKind msg) msg)))
 
                         { new IDisposable with
                             member _.Dispose() =
@@ -154,8 +167,13 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     /// Every effect handed to the interpreter, in order.
     member _.Performed: 'effect list = List.ofSeq performed
 
+    /// Every effect handed to the interpreter with the placement it was handed, in order.
+    member _.Placements: (Placement * 'effect) list = List.ofSeq placements
+
     /// Forget the effects performed so far.
-    member _.ClearPerformed() = performed.Clear()
+    member _.ClearPerformed() =
+        performed.Clear()
+        placements.Clear()
 
     /// The effects answered neither at once nor yet by the test, oldest first.
     member _.Outstanding: 'effect list = [ for effect, _ in outstanding -> effect ]

@@ -39,7 +39,8 @@ let private kind (id: string) (classes: string list) (answers: Trust) : EffectKi
     Classes = Set.ofList classes
     Determinism = Set.empty
     Answers = answers
-    Replies = []
+    // Every answer the harness hands over is of the message kind `HarnessOptions.TestReply`.
+    Replies = [ HarnessOptions.TestReply ]
 }
 
 /// The three kinds: a model call whose answers are the agent's, a save of class `writes`, a send of class `egress`.

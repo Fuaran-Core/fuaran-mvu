@@ -243,8 +243,9 @@ type Session<'msg> private (options: SessionOptions<'msg>, store: Store, existin
     member internal _.Resuming(plan: Settlement<'msg> list) = pending <- Some plan
 
 /// The state a replay folds to (DECISIONS.md D28.4): the model, the effects of call-shaped kinds that committed steps
-/// emitted and no recorded answer answers (by the step's sequence and the effect's position), the steps parked and
-/// not yet resolved (by sequence, with the parked id) and the last sequence a recorded step carried.
+/// emitted and no recorded answer answers (by the effect's placement: the sequence of the step that first emitted it
+/// and its position there, kept when a restore sends it again), the steps parked and not yet resolved (by sequence,
+/// with the parked id) and the last sequence a recorded step carried.
 type Folded<'model, 'effect> = {
     Model: 'model
     Outstanding: Map<int64 * int, 'effect>
@@ -378,6 +379,7 @@ module Log =
                         | Some EntryBoot.Init ->
                             Ok(
                                 state,
+                                0,
                                 Chain.continueFrom comp.Update e.Stamp unbounded 0 state.Model (snd (comp.Init flags))
                             )
                         | Some(EntryBoot.Resumed settled) ->
@@ -393,17 +395,11 @@ module Log =
 
                                     match s with
                                     | Settled.Resent(cause, effect) ->
+                                        // Sent again, not answered: it stays outstanding under the placement it was
+                                        // first emitted under, which the resumed runtime hands its performer.
                                         match Map.tryFind (cause, effect) st.Outstanding with
                                         | None -> Error(ReplayFault.NotOutstanding(cause, effect))
-                                        | Some eff ->
-                                            settle
-                                                (i + 1)
-                                                {
-                                                    st with
-                                                        Outstanding = Map.remove (cause, effect) st.Outstanding
-                                                }
-                                                (Do eff :: acc)
-                                                rest
+                                        | Some eff -> settle (i + 1) st (Do eff :: acc) rest
                                     | Settled.Interrupted(cause, effect, a) ->
                                         if not (Map.containsKey (cause, effect) st.Outstanding) then
                                             Error(ReplayFault.NotOutstanding(cause, effect))
@@ -430,21 +426,32 @@ module Log =
                                                 (List.rev steps @ acc)
                                                 rest)
 
+                            let resent =
+                                settled
+                                |> List.filter (fun s ->
+                                    match s with
+                                    | Settled.Resent _ -> true
+                                    | _ -> false)
+                                |> List.length
+
                             settle 0 state [] settled
                             |> Result.map (fun (st, steps) ->
-                                st, Chain.continueFrom comp.Update e.Stamp unbounded 0 st.Model steps)
+                                st, resent, Chain.continueFrom comp.Update e.Stamp unbounded 0 st.Model steps)
                         | None ->
                             read sequence Paths.message e.Message
                             |> Result.map (fun msg ->
-                                state, Chain.compute comp.Update e.Stamp unbounded state.Model msg)
+                                state, 0, Chain.compute comp.Update e.Stamp unbounded state.Model msg)
 
                     chainFrom
-                    |> Result.bind (fun (state, outcome) ->
+                    |> Result.bind (fun (state, resent, outcome) ->
                         match outcome with
                         | Computed chain ->
+                            // A chain records its boot steps' effects first: the first `resent` are the effects sent
+                            // again, outstanding already under their own placements.
                             let outstanding =
                                 chain.Effects
                                 |> List.indexed
+                                |> List.skip resent
                                 |> List.fold
                                     (fun acc (position, effect) ->
                                         if owesAnswer interpreter effect then
@@ -512,7 +519,7 @@ module Log =
     /// Restore (DECISIONS.md D28.5): a runtime resumed from a replayed log. It boots from the folded model at the
     /// sequence after the log's last, attached to `session` so the log continues; its boot step lists the
     /// resources again (the runtime starts what the model wants), sends again every outstanding effect of an
-    /// idempotent kind, gives the component `Interrupted` for every other outstanding effect, and gives it the
+    /// idempotent kind under the placement it was first emitted under (DECISIONS.md D35), gives the component `Interrupted` for every other outstanding effect, and gives it the
     /// interpreter's `Refused Cancelled` message for every step left parked. A log with no boot restores as a
     /// fresh runtime. The runtime is returned unstarted: the host calls `Start`.
     let restore
@@ -529,22 +536,34 @@ module Log =
         if folded.Last < 0L then
             Runtime(comp, interpreter, host, flags)
         else
+            let fresh (answer: 'msg option) =
+                answer |> Option.map (Then >> ResumedStep.Fresh) |> Option.toList
+
             let effects =
                 folded.Outstanding
                 |> Map.toList
                 |> List.map (fun ((cause, position), effect) ->
                     if options.Idempotent.Contains (interpreter.Effect effect).Invocation.Kind then
-                        Resend(cause, position), [ Do effect ]
+                        Resend(cause, position),
+                        [
+                            ResumedStep.Again(
+                                {
+                                    Sequence = cause
+                                    Position = position
+                                },
+                                effect
+                            )
+                        ]
                     else
                         let answer = options.Interrupted effect
-                        Interrupt(cause, position, answer), (answer |> Option.map Then |> Option.toList))
+                        Interrupt(cause, position, answer), fresh answer)
 
             let parked =
                 folded.Parked
                 |> Map.toList
                 |> List.map (fun (sequence, _) ->
                     let answer = interpreter.Refused Cancelled
-                    Cancel(sequence, answer), (answer |> Option.map Then |> Option.toList))
+                    Cancel(sequence, answer), fresh answer)
 
             let plan = effects @ parked
             session.Resuming(List.map fst plan)

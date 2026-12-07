@@ -68,6 +68,13 @@ module Queue =
         | Growing buffer -> buffer.IsEmpty
         | Bounded ring -> ring.IsEmpty
 
+/// One boot step of a resumed runtime (`Runtime.Resume`): an outstanding effect a restore sends again, under the
+/// placement it was first emitted under, or a step the boot takes afresh.
+[<RequireQualifiedAccess>]
+type ResumedStep<'msg, 'effect> =
+    | Again of Placement * 'effect
+    | Fresh of Step<'msg, 'effect>
+
 /// What a step was: the boot step carrying `Init`'s steps under the boot stamp, or an accepted envelope.
 type StepOf<'msg> =
     | BootStep of Stamp
@@ -204,7 +211,10 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         interpreter: Interpreter<'msg, 'effect, 'resource>,
         host: Host<'model, 'msg, 'effect, 'resource, 'view>,
         boot: 'model * Step<'msg, 'effect> list,
-        bootSequence: int64
+        bootSequence: int64,
+        // The placement each of the boot steps' effects keeps, in their order: `Some` for an effect a restore sends
+        // again, which keeps the one it was first emitted under; `None` for one the boot emits afresh.
+        bootPlacements: Placement option list
     ) =
     do
         // A drain that may process nothing yields at once and schedules itself again: through a scheduler that runs
@@ -213,6 +223,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             invalidArg "host" (sprintf "Fuel.Drain is at least 1; it is %d" host.Fuel.Drain)
 
     let initModel, initSteps = boot
+    let resent = Array.ofList bootPlacements
     let mutable model = initModel
     let mutable sequence = bootSequence
     let mutable nextToken = 0
@@ -306,14 +317,23 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             | FromModel(model, version, id) -> Agent(model, version, id)
         | None -> Host
 
-    /// Acceptance (rule 3): not terminated, the source's token live, room in the queue. The clock is read
-    /// once, here, and the stamp is fixed. The producer is told the outcome.
-    let accept
+    /// Whether the kind `kind` declares `reply` among its `Replies`; the refusal when it does not. A kind the
+    /// interpreter does not register declares nothing.
+    let undeclared (kind: string) (reply: string) : NotAccepted option =
+        match Interpreter.tryKind kind interpreter with
+        | Some k when List.contains reply k.Replies -> None
+        | _ -> Some(ReplyUndeclared(kind, reply))
+
+    /// Acceptance (rule 3): not terminated, the source's token live, the message of a kind its source declares
+    /// (`undeclared`, for an answer), room in the queue. The clock is read once, here, and the stamp is fixed. The
+    /// producer is told the outcome.
+    let acceptChecked
         (token: Token)
         (msg: 'msg)
         (author: Principal)
         (source: Source)
         (cause: int64 option)
+        (refusal: NotAccepted option)
         : Result<int64, NotAccepted> =
         let refuse why =
             refusedAtAcceptance <- refusedAtAcceptance + 1
@@ -324,6 +344,8 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             refuse Terminated
         elif not (isNull token) && not token.Live then
             refuse Revoked
+        elif refusal.IsSome then
+            refuse refusal.Value
         else
             let seq = sequence + 1L
 
@@ -345,6 +367,10 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 Ok seq
             else
                 refuse QueueFull
+
+    /// Acceptance of a message that is no answer: from outside, or authored by the runtime.
+    let accept (token: Token) (msg: 'msg) (author: Principal) (source: Source) (cause: int64 option) =
+        acceptChecked token msg author source cause None
 
     let render () =
         renders <- renders + 1
@@ -373,9 +399,12 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
     let refuseStep (step: StepOf<'msg>) (refusal: Refusal<'effect>) = refuseStepWith None step refusal
 
-    /// Deliver a message from a resource instance: accepted only while its token is live.
-    let deliverFrom (key: ResourceKey) (token: Token) (kind: string) (msg: 'msg) =
-        accept token msg (authorOf kind) (FromResource(key, token.Id)) None |> ignore
+    /// Deliver a message from a resource instance: accepted only while its token is live, and only of a message
+    /// kind its kind declares.
+    let deliverFrom (key: ResourceKey) (token: Token) (kind: string) (reply: string) (msg: 'msg) =
+        acceptChecked token msg (authorOf kind) (FromResource(key, token.Id)) None (undeclared kind reply)
+        |> ignore
+
         openDrain ()
 
     /// Stop an instance: revoke its token, then dispose it under its own guard (rule 18).
@@ -396,7 +425,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             let started = interpreter.Resource key resource
 
             let handle =
-                started.Start(fun msg -> deliverFrom key token started.Invocation.Kind msg)
+                started.Start(fun reply msg -> deliverFrom key token started.Invocation.Kind reply msg)
 
             Some { Token = token; Handle = handle }
         with ex ->
@@ -431,21 +460,42 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             | Some wanted -> Some wanted, ResourceDiff.plan running held wanted
             | None -> None, emptyPlan
 
-    /// Hand one committed effect to its performer, once (rule 8). A reply is accepted as a new envelope,
-    /// authored from its kind, through a one-shot token, and names the effect's position in the step's emission
-    /// order; a performer that throws is reported.
-    let perform (cause: int64) (position: int) (handled: Handled<'msg>) (effect: 'effect) =
+    /// The placement of the effect at `position` of a committed step: the step's sequence number and the position,
+    /// unless the step is a resumed boot and the effect one its restore sends again, which keeps its own.
+    let placementOf (step: StepOf<'msg>) (position: int) : Placement =
+        let fresh = {
+            Sequence = StepOf.sequence step
+            Position = position
+        }
+
+        match step with
+        | BootStep _ when position < resent.Length -> Option.defaultValue fresh resent.[position]
+        | _ -> fresh
+
+    /// Hand one committed effect to its performer, once (rule 8), with its placement. A reply is accepted as a new
+    /// envelope, authored from its kind, through a one-shot token, only of a message kind its kind declares; it names
+    /// the effect's placement (its position as the source, the step that emitted it as the cause). A performer that
+    /// throws is reported, under `cause`, the step that handed the effect over.
+    let perform (cause: int64) (placement: Placement) (handled: Handled<'msg>) (effect: 'effect) =
         let kind = handled.Invocation.Kind
 
         try
-            match handled.Perform() with
+            match handled.Perform placement with
             | Signal run -> run ()
             | Reply run ->
                 let token = newToken ()
                 inflight.Add token
 
-                run (fun msg ->
-                    accept token msg (authorOf kind) (Answer(kind, position)) (Some cause) |> ignore
+                run (fun reply msg ->
+                    acceptChecked
+                        token
+                        msg
+                        (authorOf kind)
+                        (Answer(kind, placement.Position))
+                        (Some placement.Sequence)
+                        (undeclared kind reply)
+                    |> ignore
+
                     token.Revoke()
                     inflight.Remove token |> ignore
                     openDrain ())
@@ -482,7 +532,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         | None -> ()
 
         effects
-        |> List.iteri (fun position (handled, effect) -> perform cause position handled effect)
+        |> List.iteri (fun position (handled, effect) -> perform cause (placementOf step position) handled effect)
 
     /// Describe a chain's effects and the plan's starts through the interpreter; refuse the step on a kind
     /// the interpreter has not registered, whose reply could not be authored (rule 2).
@@ -668,22 +718,40 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             host: Host<'model, 'msg, 'effect, 'resource, 'view>,
             flags: 'flags
         ) =
-        Runtime(comp, interpreter, host, comp.Init flags, 0L)
+        Runtime(comp, interpreter, host, comp.Init flags, 0L, [])
 
-    /// A runtime resumed from a restored session (DECISIONS.md D28): it boots from `model` with `steps` as its boot
+    /// A runtime resumed from a restored session (DECISIONS.md D28): it boots from `model` with `boot` as its boot
     /// steps (what a restore asks for: effects sent again, messages for the component) instead of `Init`, and its
     /// boot is stamped at sequence `after + 1`, where `after` is the last sequence the restored log recorded, so
-    /// every stamp and every fresh id after the restore is derived from a sequence no earlier step used.
+    /// every stamp and every fresh id after the restore is derived from a sequence no earlier step used. An effect
+    /// sent `Again` is handed to its performer, and its answer accepted, under the placement it was first emitted
+    /// under; every other effect of the boot takes the boot's (DECISIONS.md D35).
     static member Resume
         (
             comp: Component<'flags, 'model, 'msg, 'effect, 'resource, 'view>,
             interpreter: Interpreter<'msg, 'effect, 'resource>,
             host: Host<'model, 'msg, 'effect, 'resource, 'view>,
             model: 'model,
-            steps: Step<'msg, 'effect> list,
+            boot: ResumedStep<'msg, 'effect> list,
             after: int64
         ) : Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view> =
-        Runtime(comp, interpreter, host, (model, steps), after + 1L)
+        let steps =
+            boot
+            |> List.map (fun item ->
+                match item with
+                | ResumedStep.Again(_, effect) -> Do effect
+                | ResumedStep.Fresh step -> step)
+
+        // One entry per effect of the boot steps, in their order: a chain records those effects first, in that order.
+        let placements =
+            boot
+            |> List.choose (fun item ->
+                match item with
+                | ResumedStep.Again(placement, _) -> Some(Some placement)
+                | ResumedStep.Fresh(Do _) -> Some None
+                | ResumedStep.Fresh(Then _) -> None)
+
+        Runtime(comp, interpreter, host, (model, steps), after + 1L, placements)
 
     /// The current model.
     member _.Model = model
