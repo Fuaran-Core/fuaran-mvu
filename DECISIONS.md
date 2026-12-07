@@ -1845,7 +1845,7 @@ itself. Both mechanisms offered were measured and refused. `Fuaran.MVU`'s gate u
 `StateAwareGuardedWitness` from `Fuaran.Core.AiSurface`, which the package must therefore reference. A dependency range
 with an open ceiling does not help: a library packed with `[0.46.0, 1.0.0)` on the AI surface, consumed beside a newer
 Core function package, resolved the AI surface at the range's floor, 0.46.0, because restore takes the lowest version a
-range admits. The remedy is to raise `FuaranCoreVersion` itself, which this phase does not do; it is left open.
+range admits. The remedy is to raise `FuaranCoreVersion` itself, which D35.6 does.
 
 Each package's Fable sources are packed under `fable/`, written with forward slashes, so a package built on one system
 lists the same entries as one built on another; a package test reads each package's entries.
@@ -1854,3 +1854,20 @@ lists the same entries as one built on another; a package test reads each packag
 nothing (held); the oracle's FSharp.Core floats with the SDK (held for the oracle; sharpened: the test host floats with
 it and nothing warns); the AI surface is used by the gate (held), so it cannot be dropped, and a floating floor does not
 lift it (refuted by measurement).
+
+### D35.6 — The Core pin moves to 0.47.1
+
+The measurement in D35.5 leaves one route to a consumer on a newer Core holding one Core version: raise the pin. So
+`FuaranCoreVersion` moves from 0.46.0 to 0.47.1, the newest Core on nuget.org and the version the RPC packages are on.
+No source file changed. Between v0.46.0 and v0.47.1 Core's source changes are in its column, conformance-vector,
+interface-definition, content-address and text-profile code, and its public-surface baselines moved for the column
+package alone; the build, every law and the differential pass on 0.47.1 unchanged. The two Core proof
+files the ladder cites at v0.43.0 (`proofs/Capability.fst` and `proofs/Chain.fst`) did not change between v0.46.0 and
+v0.47.1, so both rows keep their citation, as D33 kept them. Every nuspec that names a Core package names it at 0.47.1,
+and every restore graph in the repository holds Core at that one version; the package test that reads the nuspecs
+holds each Core dependency to the property.
+
+The raise fixes the version for a consumer on 0.47.1 only. A dependency's version is a floor, so a consumer on a
+later Core that does not pin `Fuaran.Core.AiSurface` and `Fuaran.Core.Function` itself is still handed 0.47.1 through
+this package. Keeping one Core version on a moving Core therefore means raising this property with each Core release
+a consumer takes, which is the version rule's cohort raise; an open range would not do it (D35.5).

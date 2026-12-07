@@ -68,8 +68,14 @@ or to what it hands back, is breaking.
   `Replies` was empty, so under enforcement its one answer would be refused).
 - **Build — the proof oracle's FSharp.Core is pinned** to the repository's `FSharpCoreVersion` (10.1.300), the version
   `Directory.Packages.props` pins for every package, so a newer SDK does not float the test host's FSharp.Core; the
-  oracle project is not packable. Each package's Fable sources are packed under `fable/` with forward slashes. The
-  packages' dependencies are unchanged.
+  oracle project is not packable. Each package's Fable sources are packed under `fable/` with forward slashes.
+- **Every package — the Core pin moves from 0.46.0 to 0.47.1**, at the one property `FuaranCoreVersion` (D35.6). Every
+  nuspec of the six packages that names a `Fuaran.Core.*` package names it at 0.47.1, and each restore graph of the
+  repository holds one Core version, 0.47.1. No source file changed: what this repository uses of Core is the same at
+  both versions. A Core dependency is a floor, so a consumer on Core 0.47.1 holds one Core version without a pin of
+  its own, and a consumer on a LATER Core still needs this package raised: restore takes the lowest version a
+  dependency admits, and a consumer that does not pin `Fuaran.Core.AiSurface` itself is handed 0.47.1 beside its newer
+  Core.
 
 **What a consumer does.** A host that builds `Fuel` by full literal adds `Parked` and `Refusals` (or starts from
 `Fuel.defaults`); a host that reads `Runtime.Refusals` as the whole history reads `RefusalsDropped` beside it, or its
@@ -78,7 +84,9 @@ refuse to be denied. From Phase 789: an interpreter declares in each kind's `Rep
 performers hand over; a performer takes its `Placement` (`fun placement -> …`, or `fun _ -> …` where it needs none)
 and names the kind of each message it delivers or emits (`deliver "Kind" msg`); a performer that keyed idempotency on
 its own count of steps may key it on the placement, which a restore keeps; a caller of `Runtime.Resume` wraps its
-boot steps in `ResumedStep`; a harness whose messages are not all one kind sets `ReplyKind`. Nothing else moves.
+boot steps in `ResumedStep`; a harness whose messages are not all one kind sets `ReplyKind`; a consumer raises its own
+`Fuaran.Core.*` pins to 0.47.1 with this release, or, on a later Core, pins `Fuaran.Core.AiSurface` and
+`Fuaran.Core.Function` at its own Core version until this package is raised to it. Nothing else moves.
 
 ## 0.2.0 — released 2026-12-01 as `v0.2.0`
 
