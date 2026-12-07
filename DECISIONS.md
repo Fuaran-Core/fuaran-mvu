@@ -1772,3 +1772,85 @@ string equality (held), and the file is compiled by Fable too (sharpened: the fi
 `DrainBuffer` are the kernel's, not the runtime's (sharpened), and the overflows above are the reachable ones; a drain
 bound below one is both a recursion and a livelock, by the scheduler (decided by test); `refusals` and `parked` were
 unbounded (held, red).
+
+## D35 — The kind's replies are enforced, a performer is handed its placement, and the oracle's FSharp.Core is held (2026-12-07)
+
+An effect kind declared the message kinds its performers may hand over (`EffectKind.Replies`), and nothing read the
+declaration; a performer was handed nothing about the step it served, so a performer that needed a stable identity for
+an effect counted steps itself, and that count did not survive a restore. Phase 789 closes both, and holds the proof
+oracle's FSharp.Core to the version the packages ship. Each decision records the alternative that lost.
+
+### D35.1 — A performer names each message's kind, and the runtime refuses one its kind does not declare
+
+The check sits where a message enters the runtime, at acceptance, so it is made once for every performer. To make it
+the runtime needs the message's kind, and the application's message type is the host's, often wrapping a child's:
+an interpreter-level function from message to kind cannot see through the wrapper to the kind a performer meant. So the
+performer names it: `Deliver<'msg> = string -> 'msg -> unit`, the message kind first, is what `Performance.Reply` and
+`Started.Start` are handed. A message whose kind the effect kind's `Replies` does not name is refused as
+`NotAccepted.ReplyUndeclared(kind, reply)`, reported through the host's `EnvelopeNotAccepted` and never dispatched; it
+is checked after termination and revocation, so a revoked instance is refused as revoked whatever it names.
+
+The check covers a resource's events as well as a call's answers: a declaration enforced for one and not the other
+would be half a rule, and a performer library that checks its own replies can then drop its check for both. A refused
+answer spends the effect's one answer, as an accepted one does: a performer that answered wrongly does not get a second
+attempt at the same effect, and the step's record stays the one the runtime saw. A refused event leaves the instance
+live, since a stream's next event may be well-formed. An empty `Replies` declares no answer at all, so a kind that
+answered while declaring nothing — `AfterPaint`'s, until now — declares the kind it hands over.
+
+The alternatives that lost: **a function from message to kind on the interpreter**, for the wrapper above; **checking
+in each performer**, which is the duplication the declaration exists to remove; and **reporting without refusing**,
+which leaves the declaration advisory.
+
+### D35.2 — A performer is handed its step's sequence number and its effect's position
+
+`Handled.Perform` takes a `Placement = { Sequence: int64; Position: int }`: the sequence number of the step that
+emitted the effect, and the effect's position in that step's emission order (the order a chain's effects are handed
+over, D26). The pair identifies an effect within a session, and an answer names it: it is accepted with
+`Source.Answer(kind, Position)` and `Sequence` as its cause, so the record of an answer points at its effect. A
+performer that keys idempotency on the placement needs no count of its own. A performer's signature is part of the
+contract, so the change is breaking and rides the 0.3.0 draft, which already carries that class.
+
+The alternative, **handing a performer an opaque id**, lost: the runtime already holds both numbers, an answer already
+records the position, and an opaque id would need its own record to survive a restore.
+
+### D35.3 — A restore hands an effect sent again the placement it was first emitted under
+
+A restore sends an idempotent effect again (D28). It now hands that effect the placement the log recorded for it — the
+step that emitted it and its position — not the placement of the boot that sends it again: `Runtime.Resume` takes
+`ResumedStep.Again(placement, effect)` beside `ResumedStep.Fresh step`, and the boot's own effects are placed as any
+boot's are. The replay keeps a re-sent effect outstanding under its first key, so a restore of a restored log hands it
+the same placement again. The boot's order of steps is kept as the log gives it, because the chain records a boot's
+effects first, in order, and the follow-ups depend on the steps' positions.
+
+### D35.4 — Neither property is on the proved rung
+
+`proofs/StepMachine.fst` has no performer, no reply delivery, no message kinds and no reply tokens: a step's effects
+are handed over as values and an answer arrives as an envelope like any other. The refusal and the placement are
+therefore tested (the ladder's `runtime-replies-and-placement` and `session-restore-keeps-placement`, on both hosts)
+and named in `step-machine-boundary`; the model is not extended, since modelling performers would add a layer it was
+cut without, for two properties the rule tests state directly.
+
+### D35.5 — The oracle's FSharp.Core is held to the packages' pin; the Core floor is not floated
+
+The proof oracle project takes its FSharp.Core from the SDK unless told otherwise, and so does the test host that
+references it, which has no FSharp.Core reference of its own. Under a simulated newer SDK (`FSCorePackageVersion`
+10.1.404) both floated, and restore and build both passed with no downgrade warning: nothing refused it. The oracle now
+takes `FSharpCoreImplicitPackageVersion` from the repository's `FSharpCoreVersion`, the same property
+`Directory.Packages.props` pins for the packages, so the differential runs on the FSharp.Core the packages ship; a test
+reads the test host's FSharp.Core and compares it with the pin, and is red when the oracle's line is removed under the
+newer SDK. The oracle is not packable.
+
+The phase also asked that a consumer on a newer Core be able to hold one Core version without pinning the AI surface
+itself. Both mechanisms offered were measured and refused. `Fuaran.MVU`'s gate uses `Proposals` and
+`StateAwareGuardedWitness` from `Fuaran.Core.AiSurface`, which the package must therefore reference. A dependency range
+with an open ceiling does not help: a library packed with `[0.46.0, 1.0.0)` on the AI surface, consumed beside a newer
+Core function package, resolved the AI surface at the range's floor, 0.46.0, because restore takes the lowest version a
+range admits. The remedy is to raise `FuaranCoreVersion` itself, which this phase does not do; it is left open.
+
+Each package's Fable sources are packed under `fable/`, written with forward slashes, so a package built on one system
+lists the same entries as one built on another; a package test reads each package's entries.
+
+**Premises checked at take**, at 910348d: `Replies` was declared and read nowhere (held); a performer was handed
+nothing (held); the oracle's FSharp.Core floats with the SDK (held for the oracle; sharpened: the test host floats with
+it and nothing warns); the AI surface is used by the gate (held), so it cannot be dropped, and a floating floor does not
+lift it (refuted by measurement).

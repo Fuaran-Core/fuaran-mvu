@@ -36,10 +36,49 @@ breaking class advances the minor. Each change below closes a finding of a secur
 - **`Fuaran.MVU.Session` — `Commitment.opens` compares in fixed time**, as bytes. Its answers are unchanged: a
   commitment opens only as `take` wrote it (D34.2).
 
+Phase 789 (`DECISIONS.md` D35) rides the same draft: every change below is breaking, which the draft already carries,
+so the number does not move. A performer's signature is part of the contract: a change to what a performer is handed,
+or to what it hands back, is breaking.
+
+- **`Fuaran.MVU` — the kind's `Replies` is enforced.** A message a performer hands over is now named with its message
+  kind, and the runtime refuses, at acceptance, one whose kind its effect kind's `Replies` does not declare: the new
+  case `NotAccepted.ReplyUndeclared of kind * reply`, reported through `EnvelopeNotAccepted` and never dispatched. The
+  check covers a call's answers and a resource's events alike, and a refused answer spends the effect's one answer.
+  An empty `Replies` declares no answer at all (D35.1).
+- **`Fuaran.MVU` — a performer is handed its placement.** The new record `Placement = { Sequence: int64; Position:
+  int }`: the sequence number of the step that emitted the effect, and the effect's position in that step's emission
+  order. `Handled.Perform` is `Placement -> Performance<'msg>` (was `unit -> Performance<'msg>`). An answer is accepted
+  with `Source.Answer(kind, placement.Position)` and `placement.Sequence` as its cause (D35.2).
+- **`Fuaran.MVU` — a performer names what it hands over.** The new alias `Deliver<'msg> = string -> 'msg -> unit`, the
+  message kind first. `Performance.Reply` takes `Deliver<'msg> -> unit` and `Started.Start` takes `Deliver<'msg> ->
+  IDisposable` (each was `('msg -> unit)`); `Handled.mapMsg` and `Started.mapMsg` carry the kind through (D35.1).
+- **`Fuaran.MVU` — `Runtime.Resume` takes `ResumedStep<'msg, 'effect> list`** for its boot, in place of a step list:
+  `ResumedStep.Again(placement, effect)` sends an effect again under the placement it was first emitted under, and
+  `ResumedStep.Fresh step` is a step of the resumed boot's own, placed as the boot places it (D35.3).
+- **`Fuaran.MVU.Session` — a restore keeps an effect's placement.** `Log.restore` hands an effect it sends again the
+  step and the position the log recorded for it, and a replay keeps a re-sent effect at its first key, so a restore of
+  a restored log hands it the same placement again (D35.3).
+- **`Fuaran.MVU.Testing` — `HarnessOptions` gains `ReplyKind: 'msg -> string`** (breaking: a record gaining a field),
+  defaulting to the new literal `HarnessOptions.TestReply`, which the harness's test kind declares in its `Replies`.
+  The harness gains `Placements`, each effect with the placement it was handed, which `ClearPerformed` clears too.
+- **`Fuaran.MVU.Browser` — each standard performer names its answer** by the `StandardAnswer` case it hands over
+  (`Confirmed`, `FileBody`, `Stored`, …), which the standard kinds declare; a host's report names a `ReplyUndeclared`
+  refusal in a sentence.
+- **`Fuaran.MVU.React` — `AfterPaint.kind` declares its answer** as the new literal `AfterPaint.Painted` (its
+  `Replies` was empty, so under enforcement its one answer would be refused).
+- **Build — the proof oracle's FSharp.Core is pinned** to the repository's `FSharpCoreVersion` (10.1.300), the version
+  `Directory.Packages.props` pins for every package, so a newer SDK does not float the test host's FSharp.Core; the
+  oracle project is not packable. Each package's Fable sources are packed under `fable/` with forward slashes. The
+  packages' dependencies are unchanged.
+
 **What a consumer does.** A host that builds `Fuel` by full literal adds `Parked` and `Refusals` (or starts from
 `Fuel.defaults`); a host that reads `Runtime.Refusals` as the whole history reads `RefusalsDropped` beside it, or its
 reports; a host whose approvers act through restricted registries expects their approvals of steps those registries
-refuse to be denied. Nothing else moves.
+refuse to be denied. From Phase 789: an interpreter declares in each kind's `Replies` every message kind its
+performers hand over; a performer takes its `Placement` (`fun placement -> …`, or `fun _ -> …` where it needs none)
+and names the kind of each message it delivers or emits (`deliver "Kind" msg`); a performer that keyed idempotency on
+its own count of steps may key it on the placement, which a restore keeps; a caller of `Runtime.Resume` wraps its
+boot steps in `ResumedStep`; a harness whose messages are not all one kind sets `ReplyKind`. Nothing else moves.
 
 ## 0.2.0 — released 2026-12-01 as `v0.2.0`
 

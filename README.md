@@ -60,6 +60,26 @@ A test runs the same component on the harness: `let run = Harness.start counter 
 `run.Performed`, `run.Answer`, `run.Model`. A component's `Update` reads a stamp the runtime fixed when it
 accepted the message; a test supplies one with `Stamp.forTest`.
 
+### A kind, its performer and its replies
+
+A kind declares the message kinds its answers may be, and a performer names the kind of each message it hands over;
+the runtime refuses, at acceptance, a message its kind does not declare (`NotAccepted.ReplyUndeclared`). A performer is
+handed its placement: the sequence number of the step that emitted the effect and the effect's position in it, the
+same on every attempt, a restore's included, so it can key idempotency on it.
+
+```fsharp
+let saveKind =
+    { Id = "notes/save"; Shape = Call; Classes = set [ "writes" ]; Determinism = Set.empty
+      Answers = FirstParty; Replies = [ "Saved" ] }
+
+let effect (Save note) : Handled<Msg> =
+    { Invocation = { Kind = "notes/save"; Args = Some note.Id; Destination = Local }
+      Perform =
+        fun placement ->
+            let key = sprintf "%d/%d" placement.Sequence placement.Position     // stable across a restore
+            Reply(fun deliver -> store.Save(key, note, fun () -> deliver "Saved" (Saved note.Id))) }
+```
+
 ### A registry per principal, and a grant
 
 The gate registers the host's kinds once in Core's capability registry, tightens it per principal, and decides
@@ -112,7 +132,7 @@ let folded = Log.replay app () interpreter options reveal records |> Result.defa
 let idempotent = Log.declareIdempotent interpreter [ "save" ] |> Result.defaultWith (failwithf "%A")
 let restored =
     Log.restore app () interpreter host { Idempotent = idempotent; Interrupted = fun e -> Some(Interrupted e) } session folded
-restored.Start()   // re-sends each outstanding save; every other outstanding effect is answered `Interrupted`
+restored.Start()   // re-sends each outstanding save under its first placement; every other is answered `Interrupted`
 ```
 
 ### Mounting in React

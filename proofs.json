@@ -956,7 +956,7 @@
     {
       "id": "step-machine-boundary",
       "level": "policy",
-      "statement": "What the step machine's model does not cover and the rule tests do: the boot (paint, then Init's steps as the host's step, then the drain), the identity skip, Resources throwing, a start that throws (held and reported through Lost), the interpreter's DrainEnded hook, envelopes accepted synchronously inside a step, the rejection of a parked step, the approval's lookup of the parked step by the grant and its single use (the decision an approval is held to, the stale check and the grant's expiry and generation are the gate's model's, gate-grant-covers-one-step), and the stamp and the seed function. Each is named here so its absence from the proved rows is read as a boundary, not a claim that failed.",
+      "statement": "What the step machine's model does not cover and the rule tests do: the boot (paint, then Init's steps as the host's step, then the drain), the identity skip, Resources throwing, a start that throws (held and reported through Lost), the interpreter's DrainEnded hook, envelopes accepted synchronously inside a step, the rejection of a parked step, the approval's lookup of the parked step by the grant and its single use (the decision an approval is held to, the stale check and the grant's expiry and generation are the gate's model's, gate-grant-covers-one-step), the stamp and the seed function, and, from fuaran-core#789, the check of a reply's message kind against its kind's Replies at acceptance (an answer or a resource event of a kind not declared is refused as ReplyUndeclared) and the placement a performer is handed (its step's sequence number and its position, kept across a restore). The model has no performer, no reply delivery, no message kinds and no reply tokens, so neither is on the proved rung. Each is named here so its absence from the proved rows is read as a boundary, not a claim that failed.",
       "boundary": "A boundary statement.",
       "phase": "fuaran-core#647",
       "evidence": {
@@ -985,6 +985,38 @@
           "t5: a withheld field replays through the host's vault, and only to the value its commitment opens to",
           "t5: the disclosure function is handed every field: the message's, an answer's kind, a resource key, a reason and a grant's request",
           "t5: the commitment's HMAC-SHA-256 meets RFC 4231, and a short key is refused"
+        ]
+      }
+    },
+    {
+      "id": "runtime-replies-and-placement",
+      "level": "tested",
+      "statement": "The kind's Replies is enforced where a performer hands a message over: an answer or a resource event of a message kind its kind declares is accepted, one of a kind not declared is refused at acceptance as ReplyUndeclared, reported and never dispatched, and a refused answer spends the effect's answer; a kind that declares no reply refuses every answer. A performer is handed its placement: the sequence number of the step that emitted the effect and the effect's position in emission order, which an answer names as its source's position and its cause; a resumed boot hands an effect sent again the placement it was first emitted under. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "Tests over chosen inputs with a probing interpreter. The step machine's model has no performers, reply delivery or message kinds (step-machine-boundary), so neither property is proved.",
+      "phase": "fuaran-core#789",
+      "evidence": {
+        "family": "Suite:RuntimeLaws.cases",
+        "cases": [
+          "Replies: an answer of a message kind its kind declares is accepted and decided",
+          "Replies: an answer of a message kind its kind does not declare is refused at acceptance, reported, never dispatched, and spends the answer",
+          "Replies: a kind that declares no reply refuses every answer",
+          "Replies: a resource event of a message kind its kind does not declare is refused; the instance stays live",
+          "placement: each effect is handed its step's sequence number and its position in emission order",
+          "placement: an answer names its effect's placement, as its source's position and its cause",
+          "placement: a resumed boot hands an effect sent again the placement it was first emitted under, and a fresh one the boot's"
+        ]
+      }
+    },
+    {
+      "id": "session-restore-keeps-placement",
+      "level": "tested",
+      "statement": "A restore hands an effect it sends again the placement it was first emitted under, from the log's own record of the step and the position; its answer names that placement, and a restore of the restored log hands it the same placement again. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "Tests over chosen inputs and one component. A performer that keys its own idempotency on the placement relies on this row; the key a performer derives is the performer's construction.",
+      "phase": "fuaran-core#789",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "t4: an effect sent again on restore is handed the placement it was first emitted under, its answer names it, and a restore of the restored log keeps it (Phase 789)"
         ]
       }
     },

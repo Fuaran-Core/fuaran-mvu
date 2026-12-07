@@ -56,8 +56,11 @@ tested), the guidance text, the destination as a field, the runtime's lookup of 
 last section and the ladder's `gate-grant-covers-one-step` boundary.
 What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a held
 start, the `DrainEnded` hook, envelopes accepted synchronously inside a step, approval and rejection of
-parked steps, and the stamp — is the ladder's `step-machine-boundary` row, and each is a case of the
-`RuntimeLaws` family. Every model sets `--fuel 0 --ifuel
+parked steps, the stamp, the check of a reply's message kind against its kind's `Replies` (a refusal as
+`ReplyUndeclared`) and the placement a performer is handed — is the ladder's `step-machine-boundary` row, and
+each is a case of the `RuntimeLaws` family. The model has no performer, no reply delivery, no message kinds and
+no reply tokens, so the last two are tested, not proved (`runtime-replies-and-placement`, and
+`session-restore-keeps-placement` for the placement kept across a restore). Every model sets `--fuel 0 --ifuel
 0` and raises them per section. The theorems and what each requires are in the models' headers and in
 the ladder's rows; the headers also say what each model was adapted from (the ToolUp Analytics
 open-source SDK's ring models) and what is new.
