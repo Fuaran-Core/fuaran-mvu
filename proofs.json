@@ -7,7 +7,7 @@
       "id": "drain-fifo",
       "level": "proved",
       "statement": "Over ANY sequence of pushes and pops, a well-formed drain buffer produces exactly the outputs the reference first-in first-out queue produces from the buffer's unread contents, and ends well-formed holding exactly what that queue holds: every pushed item is popped exactly once, in push order, nothing is lost and nothing is invented, through every compaction and every growth. The abstraction is `unread`, the slots from the read cursor up to the write cursor.",
-      "boundary": "Requires `wf`, which `create` establishes and every operation preserves. Says nothing about the host that calls the buffer: one operation at a time is the host's premise (host-serialises-the-queues). The item type is abstract; nothing about items is used.",
+      "boundary": "Requires `wf`, which `create` establishes and every operation preserves. Says nothing about the host that calls the buffer: one operation at a time is the host's premise (host-serialises-the-queues). The item type is abstract; nothing about items is used. The model's integers are unbounded and the shipped `DrainBuffer`'s are not: it refuses a capacity above `MaximumCapacity` (2^30) when it is made (tested) and a push that would grow its array past that (DECISIONS.md D34.3), and a refusal at that ceiling is outside this theorem.",
       "phase": "fuaran-core#646",
       "evidence": {
         "theorem": "drain_is_queue",
@@ -102,7 +102,7 @@
       "id": "ring-push-refused-iff-full",
       "level": "proved",
       "statement": "A push on a well-formed ring is refused if and only if the ring holds exactly `capacity` items.",
-      "boundary": "Requires `wf`. `capacity` is the configured capacity (the slot count less the spare slot), floored at one by `create`.",
+      "boundary": "Requires `wf`. `capacity` is the configured capacity (the slot count less the spare slot), floored at one by `create`. The model's capacity is unbounded; the shipped `FixedRing` refuses a capacity above `MaximumCapacity` (2^30) when it is made, before anything is allocated (tested, DECISIONS.md D34.3), so this theorem is about the rings the code makes.",
       "phase": "fuaran-core#646",
       "evidence": {
         "theorem": "push_refused_iff_full",
@@ -545,7 +545,7 @@
       "id": "machine-yield-drops-nothing",
       "level": "proved",
       "statement": "The drain's loop over `fuel1 + fuel2` steps is the loop over `fuel1` and, if that yielded, the loop over `fuel2` from the state it left: the same final state and the same verdict. The state between the two IS the backlog the yield carries, and `order_inv` says it holds exactly the accepted envelopes not yet processed, in order.",
-      "boundary": "Unconditional on the state. That the host runs the scheduled continuation is the host's (tested, rule 14).",
+      "boundary": "Unconditional on the state. That the host runs the scheduled continuation is the host's (tested, rule 14). The model's drain bound is any natural; the shipped runtime refuses a `Fuel.Drain` below one when it is made (tested, DECISIONS.md D34.4), so a drain that yields before processing anything never runs.",
       "phase": "fuaran-core#647",
       "evidence": {
         "theorem": "yield_drops_nothing",
@@ -575,7 +575,7 @@
       "id": "machine-full-queue-refuses",
       "level": "proved",
       "statement": "On a bounded host an envelope offered to a queue holding `capacity` envelopes is refused and changes nothing; on a growing host no envelope is refused for room.",
-      "boundary": "Requires a running machine and a live source. The producer being told is the shipped runtime's return value (tested, rule 3).",
+      "boundary": "Requires a running machine and a live source. The producer being told is the shipped runtime's return value (tested, rule 3). The shipped queues have a ceiling the model does not (DECISIONS.md D34.3): a bounded host's ring refuses a capacity above 2^30 when it is made (tested), and a growing host's drain buffer refuses, with an exception rather than a refused acceptance, a push that would grow it past 2^30 slots (no test reaches it).",
       "phase": "fuaran-core#647",
       "evidence": {
         "theorem": "full_queue_refuses",
@@ -590,7 +590,7 @@
       "id": "machine-invariants-from-initial",
       "level": "proved",
       "statement": "The initial state satisfies the order, token and termination invariants, and every dispatch (accept then drain), every drain and every termination preserves all three: so every theorem that assumes one holds of every state the machine reaches.",
-      "boundary": "Approval and rejection of a parked step, and the boot step, are the shipped runtime's (tested, rules 9 and 15).",
+      "boundary": "Approval and rejection of a parked step, and the boot step, are the shipped runtime's (tested, rules 9 and 15). The model's parked and refused lists are unbounded; the shipped runtime refuses (denies) a step that would park beyond `Fuel.Parked` and keeps only the most recent `Fuel.Refusals` refusals in `Runtime.Refusals`, counting the rest in `Runtime.RefusalsDropped` (both tested, DECISIONS.md D34.4), and neither bound is in the model.",
       "phase": "fuaran-core#647",
       "evidence": {
         "theorem": "initial_inv",
