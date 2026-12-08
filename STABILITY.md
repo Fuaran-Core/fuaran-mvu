@@ -11,6 +11,16 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.3.1 — draft
+
+Untagged and unpublished. A fix, with no change of contract: no public signature moved.
+
+- **`Fuaran.MVU.Browser` — the `Fuaran.ClientEffects` dependency is 0.1.1.** `Fuaran.ClientEffects` 0.1.0 names its
+  Fable sources `fable//<name>` in the package; restore extracts them into `fable/` all the same, and this
+  repository's Fable leg has compiled against 0.1.0 on Windows and Linux. 0.1.1 names them `fable/<name>`, with the
+  same public surface and wire form. The floor moves so that the package a consumer restores is the well-formed one;
+  nothing a consumer compiles changes.
+
 ## 0.3.0 — released 2026-12-07 as `v0.3.0`
 
 **Class: breaking.** Opened by Phase 778 (`DECISIONS.md` D34), which changes what `Fuaran.MVU` decides and holds:

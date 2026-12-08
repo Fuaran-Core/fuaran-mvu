@@ -21,7 +21,7 @@
     <WarnOn>3390;$(WarnOn)</WarnOn>
     <!-- The version every package in this repository ships at. STABILITY.md heads each version, says whether it
          is a draft slot or released, and records what it holds. -->
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Authors>Andrew J. Willshire</Authors>
     <Company>Diametrical Ltd</Company>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
