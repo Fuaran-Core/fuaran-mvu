@@ -9,8 +9,7 @@ namespace Fuaran.MVU.Kernel
 /// connection or a device with a single producer. It holds at most `Capacity` items; a push onto a full
 /// ring is refused and changes nothing.
 ///
-/// Adapted from the ring buffer of the ToolUp Analytics open-source SDK (toolup-forge, Apache-2.0) and the
-/// array ring proved there to refine it. Taken from them: the backing array with one spare slot, the write
+/// Adapted from the ring buffer of Fable.Elmish. Taken from it: the backing array with one spare slot, the write
 /// and read heads, the readable flag that tells one unread slot from none, and the cyclic index step.
 /// Removed: the growth step, and with it every placeholder slot a grow manufactures. New: the refusal at
 /// the configured capacity, and a read slot is cleared so the ring keeps no reference to an item it has

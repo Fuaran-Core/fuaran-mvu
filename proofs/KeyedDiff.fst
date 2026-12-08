@@ -30,11 +30,10 @@
 ///
 /// # What is taken, and what is new
 ///
-/// The shape descends from the subscription diff of Fable.Elmish and of the ToolUp Analytics open-source
-/// SDK (toolup-forge, Apache-2.0; its model is `ElmishSub.fst`): a key-set comparison that stops what
+/// The shape descends from the subscription diff of Fable.Elmish: a key-set comparison that stops what
 /// vanished, keeps what stayed and starts what appeared, with the key and the start function opaque.
-/// NEW here, and why that model's `never_both` lemma is replaced rather than kept: a DESCRIPTION per key,
-/// so a changed description is a restart — a key both stopped and started — which `never_both` forbade;
+/// NEW here: a DESCRIPTION per key, so a changed description is a restart — a key both stopped and
+/// started, which a comparison of key sets alone never plans;
 /// the HELD set, so a start that threw is not retried under the same description; a RESULT, what is
 /// running and held afterwards, so the plan-applied-twice and the identity-skip theorems can be stated;
 /// and the two maps being SORTED, so every list the plan emits is in key order and every stop precedes

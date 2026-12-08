@@ -26,14 +26,13 @@
 ///
 /// # What is taken, and what is new
 ///
-/// This model is adapted from the ring of the ToolUp Analytics open-source SDK (toolup-forge,
-/// Apache-2.0): its list model `ElmishRing.fst`, and the array ring `ElmishRingArray.fst` proved there
-/// to refine it. TAKEN: the two-case state (`Writable`, `ReadWritable`), the cyclic index step `succ`
-/// modelled as a case split so every lemma is linear arithmetic, the distance and window vocabulary
-/// (`dist`, `iter`, `window`, `unread`), the well-formedness floor of two slots, the shape of a refused
-/// push as "nothing changed" (`push_post` there), and the run-over-any-sequence statement with its
-/// reference queue. REMOVED: the growth step `doubleSize`, and with it every placeholder a grow
-/// manufactures, `order_across_grow`, and the capacity ceiling of 2^31 - 1 slots. NEW: the refusal at
+/// The ring descends from the ring buffer of Fable.Elmish. TAKEN from it: the two-case state
+/// (`Writable`, `ReadWritable`) and the cyclic index step `succ`, modelled here as a case split so every
+/// lemma is linear arithmetic. The model states the ring in a distance and window vocabulary (`dist`,
+/// `iter`, `window`, `unread`), with a well-formedness floor of two slots, a refused push as "nothing
+/// changed", and the run-over-any-sequence statement with its reference queue. REMOVED: the growth step
+/// `doubleSize`, and with it every placeholder a grow manufactures, the order kept across a grow, and the
+/// capacity ceiling of 2^31 - 1 slots. NEW: the refusal at
 /// the configured capacity, stated exactly — a push is refused if and only if the ring holds `capacity`
 /// items; the popped slot is cleared, so an empty ring holds no reference at all, which strengthens
 /// `wf` with a clear-outside-the-window clause; and `Pushed` verdicts in the run's output, so the

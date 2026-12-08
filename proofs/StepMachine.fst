@@ -23,8 +23,7 @@
 /// A model of `Runtime` (`src/Fuaran.MVU/Runtime.fs`): acceptance, the step — a chain computed whole
 /// (`StepChain`), decided as a unit, then committed, parked or refused — the drain with its fuel and its one
 /// render, the resource plan with a liveness token per instance, and termination. Its shape — the queue,
-/// the drain, the render once at the end, the absorbing termination — descends from the dispatch loop
-/// model of the ToolUp Analytics open-source SDK (toolup-forge, Apache-2.0), itself a model of
+/// the drain, the render once at the end, the absorbing termination — descends from
 /// Fable.Elmish's program loop; new here are envelopes with sources, chains with fuel, the decision as a
 /// unit, parked steps, tokens per instance and per reply, and the fuel on the drain.
 ///

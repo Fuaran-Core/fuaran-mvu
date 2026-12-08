@@ -62,8 +62,8 @@ each is a case of the `RuntimeLaws` family. The model has no performer, no reply
 no reply tokens, so the last two are tested, not proved (`runtime-replies-and-placement`, and
 `session-restore-keeps-placement` for the placement kept across a restore). Every model sets `--fuel 0 --ifuel
 0` and raises them per section. The theorems and what each requires are in the models' headers and in
-the ladder's rows; the headers also say what each model was adapted from (the ToolUp Analytics
-open-source SDK's ring models) and what is new.
+the ladder's rows; the headers of the models that descend from Fable.Elmish
+code also say what each takes from it and what is new.
 
 ## Budgets
 

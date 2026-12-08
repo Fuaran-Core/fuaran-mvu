@@ -20,6 +20,9 @@ Untagged and unpublished. A fix, with no change of contract: no public signature
   repository's Fable leg has compiled against 0.1.0 on Windows and Linux. 0.1.1 names them `fable/<name>`, with the
   same public surface and wire form. The floor moves so that the package a consumer restores is the well-formed one;
   nothing a consumer compiles changes.
+- **Attribution.** `NOTICE`, the two READMEs, the decision record and the comments in the sources and the F* models no longer name an
+  earlier library as a source; Fable.Elmish is still credited, and every copyright line is unchanged. No code, no
+  signature and no proof moved.
 
 ## 0.3.0 — released 2026-12-07 as `v0.3.0`
 

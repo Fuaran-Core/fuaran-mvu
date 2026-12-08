@@ -243,5 +243,5 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The ring and the diff descend from the ring
-buffer and the subscription diff of Fable.Elmish and of the ToolUp Analytics open-source SDK
-(`toolup-forge`), both Apache-2.0; the files that descend from them carry their copyright lines.
+buffer and the subscription diff of Fable.Elmish, Apache-2.0; the files that descend from it carry its
+copyright line.

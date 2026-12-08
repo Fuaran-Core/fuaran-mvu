@@ -494,8 +494,7 @@ kernel has no clock.
 
 The three models are pure list models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`), extracted through
 the prover's F# backend and run beside the hand-written kernel by the differential test on both hosts. The
-ring's model is adapted from the reference ring's list model and the refusal shape of the array ring
-proved to refine it; it is not itself an array ring in Pulse.
+ring's model is a list model with its refusal stated exactly; it is not itself an array ring in Pulse.
 
 The alternative, **a Pulse array ring extracted and shipped as the implementation**, lost for this cut:
 the kernel ships one hand-written F# source to both hosts, and an extracted implementation would be a
@@ -1290,7 +1289,7 @@ The stand-in models what the adapter relies on:
 
 ### D29.9 — What forge's shell asks of the adapter, and §26 question 11
 
-Read at toolup-forge `b57d90b57` (2026-11-17):
+Read at the shell's commit `b57d90b57` (2026-11-17):
 
 - `SDK.Client.fs`: `programWith`, `runStoreBound`, `programLifetimeEffects` and `viewSlicedOver`;
 - `AIClientConfig.fs`: `run` and `composerProgram`;

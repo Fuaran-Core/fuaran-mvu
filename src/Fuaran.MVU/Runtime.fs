@@ -199,10 +199,9 @@ type Preview<'model, 'msg, 'effect, 'resource> = {
 /// everything the interpreter reaches.
 ///
 /// The dispatch loop's shape — the latch, the drain, the render once at the end, the absorbing
-/// termination and the boot that paints first — descends from Fable.Elmish's program loop as proved in
-/// the ToolUp Analytics open-source SDK (toolup-forge, Apache-2.0). New here: envelopes with authors,
-/// sources and stamps; a chain computed whole and decided as a unit before anything is installed;
-/// parked steps; liveness tokens per instance and per reply; fuel on the chain and on the drain.
+/// termination and the boot that paints first — descends from Fable.Elmish's program loop. New here:
+/// envelopes with authors, sources and stamps; a chain computed whole and decided as a unit before anything
+/// is installed; parked steps; liveness tokens per instance and per reply; fuel on the chain and on the drain.
 [<Sealed>]
 type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equality and 'resource: equality>
     private

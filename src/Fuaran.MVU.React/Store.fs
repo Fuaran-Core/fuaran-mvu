@@ -45,8 +45,7 @@ type StoreSnapshot<'model, 'view> = {
 /// same instance as the last one published is not published, so React is not asked to draw a model it has drawn.
 /// The first snapshot is kept as the server snapshot: a hydrating root reads the model the server rendered even if
 /// the boot step moved it before React hydrated. Closed at unmount: nothing is published after, and subscribers are
-/// dropped. The store decides nothing the runtime decides, so nothing under `proofs/` models it. The design follows
-/// forge's store binding (toolup-forge, Apache-2.0), with the view built by the runtime and the dispatch the mount's.
+/// dropped. The store decides nothing the runtime decides, so nothing under `proofs/` models it.
 [<Sealed>]
 type ModelStore<'model, 'view>() =
     let listeners = ResizeArray<Action>()
@@ -160,7 +159,7 @@ module ModelStore =
     /// Reference identity: the comparison a slice of an immutable model wants.
     let refEquals (a: 'slice) (b: 'slice) : bool = obj.ReferenceEquals(a, b)
 
-    /// A React hook: the slice `selector` picks out of the store's model (forge's store binding, the design's §22). The
+    /// A React hook: the slice `selector` picks out of the store's model (the design's §22). The
     /// calling component renders again when a publish produces a slice `equals` calls different, and never otherwise;
     /// when `equals` calls it the same, the previous value is answered, so a selector that allocates still reads as
     /// unchanged. A hydrating read takes the slice of the first snapshot. Call it only under the mount's root.

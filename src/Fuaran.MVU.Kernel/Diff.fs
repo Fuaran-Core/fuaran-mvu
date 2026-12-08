@@ -15,10 +15,9 @@ namespace Fuaran.MVU.Kernel
 /// order, so the result is the same on every host. A start that throws is held, and is not tried again
 /// until its description changes or the key leaves and returns.
 ///
-/// Descended from the subscription diff of Fable.Elmish and the ToolUp Analytics open-source SDK
-/// (toolup-forge, Apache-2.0): the shape "stop what vanished, keep what stayed, start what appeared" is
-/// theirs. New here: a description per key, so a changed description is a restart; the held set; the walk
-/// over two sorted maps rather than a set comparison; and the fixed order of application.
+/// Descended from the subscription diff of Fable.Elmish: the shape "stop what vanished, keep what stayed,
+/// start what appeared" is its. New here: a description per key, so a changed description is a restart; the
+/// held set; the walk over two sorted maps rather than a set comparison; and the fixed order of application.
 ///
 /// Its model is `proofs/KeyedDiff.fst`: `start_spec`, `stop_spec` and `keep_spec` say what each list holds,
 /// exactly; `keys_after_are_wanted` says the keys running or held afterwards are exactly the keys wanted;

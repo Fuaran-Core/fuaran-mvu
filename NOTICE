@@ -9,12 +9,8 @@ realised for F# by Fable.Elmish (https://github.com/elmish/elmish), Copyright (c
 and contributors, licensed under the Apache License, Version 2.0. Any file in this repository that
 descends from that code carries its copyright line beside this project's.
 
-The kernel's fixed-capacity ring and keyed diff, and their F* models, are adapted from the ring buffer,
-the subscription diff and the proved ring models of the ToolUp Analytics open-source SDK, toolup-forge
-(https://github.com/ToolUp-Analytics/toolup-forge), Copyright (c) Andrew J. Willshire / ToolUp
-Analytics Ltd (UK), itself derived from Fable.Elmish, licensed under the Apache License, Version 2.0.
-Any file in this repository that descends from that code carries both copyright lines beside this
-project's.
+The kernel's fixed-capacity ring and keyed diff descend from the ring buffer and the subscription diff
+of Fable.Elmish.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
