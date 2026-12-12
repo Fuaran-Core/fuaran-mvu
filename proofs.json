@@ -1030,6 +1030,99 @@
       "evidence": {
         "assumption": "Core's op-stream verifies a record's sequence, actor and op through its hash chain, as proved at the pinned version"
       }
+    },
+    {
+      "id": "remote-events-not-messages",
+      "level": "tested",
+      "statement": "The remote session takes events and never a message: no public member of Session takes a parameter whose type carries the component's message type, an event the host's resolver rejects dispatches nothing and the client is sent the rejection as a typed refusal, and an event the resolver accepts dispatches its messages. Pass on .NET.",
+      "boundary": "Tests over chosen inputs and one component, on .NET only; that the package runs under Fable is not claimed (DECISIONS.md D36.9). The member check reads the session's public surface by reflection; what a resolver turns an event into is the host's, and no model of the session exists.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 1: a message has no way in: the session takes events only, and a rejected event dispatches nothing"
+        ]
+      }
+    },
+    {
+      "id": "remote-principal-is-the-connections",
+      "level": "tested",
+      "statement": "Every message the remote session dispatches carries the principal the connection was opened with: a principal a client places in its event is ignored, and the session reports the connection's. A connection with no principal is refused as anonymous unless its channel admits anonymous connections, and then its messages carry the channel's anonymous principal. Pass on .NET.",
+      "boundary": "Tests over chosen inputs and one component, on .NET only; Fable not claimed (DECISIONS.md D36.9). Authenticating the connection is the server's and outside the package; the session is handed the principal. Whether a message is permitted is the gate's, by author, and is not tested here.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 2: a principal placed on the wire is ignored; every message carries the connection's",
+          "requirement 2: an anonymous connection is refused unless the channel admits it"
+        ]
+      }
+    },
+    {
+      "id": "remote-sequence-strictly-increases",
+      "level": "tested",
+      "statement": "A call whose sequence number is not above the last accepted, whether it repeats one or is lower, is refused as OutOfSequence naming the last accepted and dispatches nothing; a call above it is accepted. Pass on .NET.",
+      "boundary": "Tests over one chosen sequence of calls, on .NET only; Fable not claimed (DECISIONS.md D36.9). Nothing is claimed about a call that arrives at the same time as another: the host serialising its calls into the session is a premise (host-serialises-the-queues, DECISIONS.md D36.5), not a result.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 3: a repeated and a lower sequence number are refused, and the refusal is typed"
+        ]
+      }
+    },
+    {
+      "id": "remote-resync-and-effects-at-most-once",
+      "level": "tested",
+      "statement": "A resync from a view frame still held resends the view frames after it, from one no longer held sends one baseline of the current view under the current frame's number, and from the current frame sends nothing; no resync sends a client effect. A client effect is sent once, retired and reported to the host when acknowledged, never sent again when unacknowledged, and reported as unacknowledged when the session closes or when more than the pending bound await; a call after the close is refused. Pass on .NET.",
+      "boundary": "Tests over chosen inputs and one component, on .NET only; Fable not claimed (DECISIONS.md D36.9). Delivery is at most once by design (D36.6): that the client performs an effect it was sent is the client's, and what an unacknowledged effect means for the runtime is the host's.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 4: a resync resends the view frames after the one applied, or a baseline, and never an effect",
+          "requirement 4: an effect is delivered once and retired when acknowledged; one never acknowledged is not delivered twice"
+        ]
+      }
+    },
+    {
+      "id": "remote-event-call-never-batched",
+      "level": "tested",
+      "statement": "The channel is stated as data: one call, `event`, marked alone (never batched), and one stream, `frames`, and nothing else. Pass on .NET.",
+      "boundary": "A test of the declaration only, on .NET only; Fable not claimed (DECISIONS.md D36.9). That a binding honours the mark is the binding's, a later phase's, and is not shown here.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 5: the event call is marked as never batched"
+        ]
+      }
+    },
+    {
+      "id": "remote-bounded-queue-refuses",
+      "level": "tested",
+      "statement": "The session's inbound queue is the kernel's fixed ring of the configured capacity: an event whose messages arrive while the ring is full has those beyond the room refused, the client is sent QueueFull naming how many of the event's messages were accepted, the host is sent the same refusal as a notice, and the accepted messages are processed. Pass on .NET.",
+      "boundary": "Tests over one chosen capacity and one re-entrant call, on .NET only; Fable not claimed (DECISIONS.md D36.9). That the full ring refuses is the kernel's, proved of the ring's model (ring-push-refused-iff-full); this row tests that the session's runtime uses that ring and reports the refusal.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "requirement 6: the inbound queue is the kernel's fixed ring; a full ring refuses, and the client is told"
+        ]
+      }
+    },
+    {
+      "id": "remote-threads-check",
+      "level": "tested",
+      "statement": "With Threads.Checked, a second thread calling into the session while another is inside is refused with an InvalidOperationException and changes nothing, re-entry on the thread already inside is admitted, and the check is released when the call returns; with Threads.Serialised, the default, nothing is checked. Pass on .NET.",
+      "boundary": "Tests over one chosen interleaving, on .NET only; Fable not claimed (DECISIONS.md D36.9). The check finds an overlap; it does not serialise. That the host serialises its calls into the session and the runtime is a premise (host-serialises-the-queues, DECISIONS.md D36.5), not a result, and a call the host makes on the runtime directly is outside the check.",
+      "phase": "fuaran-core#851",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "threads: a checked session refuses a second thread inside it, admits re-entry, and a serialised one checks nothing"
+        ]
+      }
     }
   ]
 }

@@ -28,9 +28,9 @@
     <Compile Include="Shared/RuntimeLaws.fs" />
     <Compile Include="Shared/GateLaws.fs" />
     <Compile Include="Shared/SessionLaws.fs" />
-    <Compile Include="Ladder.fs" />
-    <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. -->
+    <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. Before the ladder, which holds its rows to these cases. -->
     <Compile Include="RemoteTests.fs" />
+    <Compile Include="Ladder.fs" />
     <!-- .NET only: the packages as they ship, read from artifacts/pack/, which run.ps1's pack stage writes. -->
     <Compile Include="PackageTests.fs" />
     <Compile Include="Program.fs" />

@@ -57,8 +57,8 @@ let private casesOf (family: string) : string list option =
         Some(List.map (fun (c: Case) -> c.Name) GateLaws.cases)
     elif family = "Suite:SessionLaws.cases" then
         Some(List.map (fun (c: Case) -> c.Name) (SessionLaws.cases @ SessionLaws.dotnetCases))
-    elif family.StartsWith "Conformance." || family.StartsWith "Suite:" then
-        None
+    elif family = "Suite:RemoteLaws.cases" then
+        Some(List.map (fun (c: Case) -> c.Name) RemoteTests.cases)
     else
         None
 
@@ -145,7 +145,7 @@ let check (root: string) (ladderText: string) : string list =
                 | None ->
                     fail (
                         sprintf
-                            "%s: family %A is not one this tree holds (Proofs.Oracle, Suite:Laws.cases, Suite:PortLaws.cases, Suite:RuntimeLaws.cases, Suite:GateLaws.cases)"
+                            "%s: family %A is not one this tree holds (Proofs.Oracle, Suite:Laws.cases, Suite:PortLaws.cases, Suite:RuntimeLaws.cases, Suite:GateLaws.cases, Suite:SessionLaws.cases, Suite:RemoteLaws.cases)"
                             id
                             family
                     )
