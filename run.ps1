@@ -13,7 +13,7 @@
                   and the derived Fable stand-in out of it).
       3. build    dotnet build Fuaran.MVU.slnx: the kernel, the three test projects, and the oracle project
                   the prover generated.
-      4. pack     dotnet pack of the six packages into artifacts/pack/, which the package tests read.
+      4. pack     dotnet pack of the seven packages into artifacts/pack/, which the package tests read.
       5. tests    the Expecto suite on .NET (the laws, the differential against the extracted models, the
                   claims ladder held to the tree, the packages as they ship); then the React adapter's
                   laws on .NET (tests/Fuaran.MVU.React.Tests), and its negative build, which must FAIL: a
@@ -119,14 +119,14 @@ else {
     Stop-OnFailure "build"
 }
 
-# 4. pack: the six packages, which the package tests read from artifacts/pack/ (the directory git ignores).
+# 4. pack: the seven packages, which the package tests read from artifacts/pack/ (the directory git ignores).
 if ($SkipTests) {
     Write-Skip "pack" "-SkipTests"
 }
 else {
     Write-Stage "pack"
     $packOut = Join-Path "artifacts" "pack"
-    foreach ($package in @("Fuaran.MVU.Kernel", "Fuaran.MVU", "Fuaran.MVU.Testing", "Fuaran.MVU.Session", "Fuaran.MVU.React", "Fuaran.MVU.Browser")) {
+    foreach ($package in @("Fuaran.MVU.Kernel", "Fuaran.MVU", "Fuaran.MVU.Testing", "Fuaran.MVU.Session", "Fuaran.MVU.React", "Fuaran.MVU.Browser", "Fuaran.MVU.Remote")) {
         $project = Join-Path "src" $package "$package.fsproj"
         $global:LASTEXITCODE = 0
         # The configuration the build stage built (Debug): the package tests read the nuspec and the entries, not the code.
