@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Fuaran.MVU.Remote: the generic remote session, Phase 851 (DECISIONS.md D36). A runtime run on a server for a
+    view shown elsewhere: the client sends events and never messages, the server stamps the connection's principal,
+    event sequence numbers strictly increase, a resync resends view frames and never an effect, the event call is
+    never batched, and the session's inbound queue is the kernel's fixed ring, whose refusal the client is sent.
+    Channel.fs (the channel: one call, one stream, generic in the frame body), Remote.fs (the session).
+    References Fuaran.MVU by project and FSharp.Core; nothing in Fuaran.MVU references this package.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <PackageId>Fuaran.MVU.Remote</PackageId>
+    <Description>Fuaran.MVU.Remote: a Fuaran.MVU runtime run on a server for a view shown elsewhere. Its channel is one call (an event up) and one stream (frames down), generic in the frame body. The client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline, never a client effect, and each client effect is delivered once and acknowledged; the event call is never batched; the inbound queue is the kernel's fixed-capacity ring, and a full ring's refusal is sent to the client. Depends on Fuaran.MVU and FSharp.Core.</Description>
+    <PackageTags>fsharp;fable;mvu;remote;server;session</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Channel.fs" />
+    <Compile Include="Remote.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fuaran.MVU/Fuaran.MVU.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

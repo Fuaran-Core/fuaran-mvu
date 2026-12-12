@@ -6,6 +6,7 @@
     <Project Path="src/Fuaran.MVU.Testing/Fuaran.MVU.Testing.fsproj" />
     <Project Path="src/Fuaran.MVU.React/Fuaran.MVU.React.fsproj" />
     <Project Path="src/Fuaran.MVU.Browser/Fuaran.MVU.Browser.fsproj" />
+    <Project Path="src/Fuaran.MVU.Remote/Fuaran.MVU.Remote.fsproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.MVU.Tests/Fuaran.MVU.Tests.fsproj" />

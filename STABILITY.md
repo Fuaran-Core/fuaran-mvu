@@ -13,7 +13,9 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 
 ## 0.3.1 — draft
 
-Untagged and unpublished. A fix, with no change of contract: no public signature moved.
+Untagged and unpublished. **Class: additive.** It opened as a fix, with no change of contract; Phase 851 adds a
+seventh package (`DECISIONS.md` D36), which changes no existing package's surface and rides the draft (D36.8): on the
+`0.x` line only a breaking change advances the minor, and 0.3.1 is already ahead of every tag.
 
 - **`Fuaran.MVU.Browser` — the `Fuaran.ClientEffects` dependency is 0.1.1.** `Fuaran.ClientEffects` 0.1.0 names its
   Fable sources `fable//<name>` in the package; restore extracts them into `fable/` all the same, and this
@@ -23,6 +25,25 @@ Untagged and unpublished. A fix, with no change of contract: no public signature
 - **Attribution.** `NOTICE`, the two READMEs, the decision record and the comments in the sources and the F* models no longer name an
   earlier library as a source; Fable.Elmish is still credited, and every copyright line is unchanged. No code, no
   signature and no proof moved.
+- **`Fuaran.MVU.Remote` — new** (Phase 851, `DECISIONS.md` D36). The remote session; its surface is below. The
+  publishing workflow packs and pushes it with the other six.
+
+### `Fuaran.MVU.Remote` (Phase 851, `DECISIONS.md` D36) — new
+
+References `Fuaran.MVU` and FSharp.Core. Nothing in `Fuaran.MVU` references it. Namespace `Fuaran.MVU.Remote`.
+
+| Surface | What it is |
+|---|---|
+| `Request<'event>`, `Call<'event>` | The channel's call: `Request.Event of 'event` / `Request.Acknowledge of ids: int64 list` / `Request.Resync`; `{ Sequence: int64; Applied: int64; Request }`. No principal anywhere |
+| `Frame<'body>` | The channel's stream, generic in the host's body: `Patch of number * body` / `Baseline of number * body` (view frames, numbered from one) / `Effect of id * body` / `Refused of sequence * Refusal` |
+| `Refusal` | `Anonymous` / `OutOfSequence of last` / `Rejected of reason` / `NoView` / `QueueFull of accepted` / `NotAccepted of accepted * NotAccepted` / `Closed` |
+| `MethodShape`, `ChannelMethod`, `Channel` | `Call` / `Stream`; `{ Id; Shape; Alone }`; `{ Name; Anonymous: Principal option }`. `Channel.event` (`event`, a call, alone: never batched), `Channel.frames` (`frames`, a stream), `Channel.methods`, `Channel.named` (refuses an anonymous connection), `Channel.admitAnonymous: Principal -> Channel -> Channel` |
+| `Remote<'event, 'msg, 'view, 'body>` | `{ Resolve: 'view -> 'event -> Result<'msg list, string>; Baseline: 'view -> 'body; Patch: 'view -> 'view -> 'body; Send: Frame -> unit; Notify: Notice -> unit; Capacity; History; Pending; Threads }`; `Remote.create resolve baseline patch send` (notices dropped, 64 each, `Threads.Serialised`) |
+| `Notice<'body>`, `Threads` | `Acknowledged of id * body` / `Unacknowledged of id * body` / `Refused of sequence * Refusal`; `Serialised` (nothing checked) / `Checked` (a second thread inside the session throws `InvalidOperationException`; .NET only) |
+| `Session<'event, 'msg, 'view, 'body>` | `Session.Open: Channel * Principal option * Remote -> Result<Session, Refusal>` (a `Pending` below one is refused with an exception); `Run: Component * Interpreter * Host * 'flags -> Runtime` (once: builds and starts the runtime with the session's fixed ring as its queue and its render sending frames); `Receive: Call -> unit`; `Effect: 'body -> int64`; `Close`; `Channel`, `Principal`, `Frame`, `Sequence`, `Pending`, `Queued`, `Capacity`, `IsClosed` |
+
+Tested on .NET (`tests/Fuaran.MVU.Tests/RemoteTests.fs`, one case per requirement). It has no model of its own and no
+row on the claims ladder yet; that it compiles under Fable is not claimed (D36.9).
 
 ## 0.3.0 — released 2026-12-07 as `v0.3.0`
 

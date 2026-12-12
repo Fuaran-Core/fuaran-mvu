@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Diametrical Ltd
 
-/// The six packages as they ship, read from the nupkg files `run.ps1`'s pack stage writes to `artifacts/pack/`, and
-/// the build settings they ship from (Phase 789, DECISIONS.md D35). .NET only: it reads files.
+/// The seven packages as they ship, read from the nupkg files `run.ps1`'s pack stage writes to `artifacts/pack/`, and
+/// the build settings they ship from (Phase 789, DECISIONS.md D35; the seventh, Phase 851, D36). .NET only: it reads
+/// files.
 module Fuaran.MVU.Tests.PackageTests
 
 open System
@@ -21,6 +22,7 @@ let private ids = [
     "Fuaran.MVU.Session"
     "Fuaran.MVU.React"
     "Fuaran.MVU.Browser"
+    "Fuaran.MVU.Remote"
 ]
 
 let private file (relative: string) : string = Path.Combine(Ladder.repoRoot, relative)
@@ -125,6 +127,15 @@ let cases: Case list = [
                 "Fuaran.Core.Function"
                 "Fuaran.Core.AiSurface"
             ])
+
+    case
+        "851: Fuaran.MVU.Remote depends on the runtime and FSharp.Core, and on nothing outside the kernel, the runtime and Core"
+    <| fun expect ->
+        let named = dependencies (nuspec "Fuaran.MVU.Remote") |> List.map fst
+
+        // Exactly the runtime and FSharp.Core: the kernel and Core come through the runtime, and nothing of a UI
+        // language, a renderer or a transport is reached.
+        expect $"the dependencies are {named}" (Set.ofList named = set [ "FSharp.Core"; "Fuaran.MVU" ])
 
     case "t4: the test host, which references the proof oracle, runs on the FSharp.Core the repository pins"
     <| fun expect ->

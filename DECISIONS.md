@@ -1870,3 +1870,138 @@ The raise fixes the version for a consumer on 0.47.1 only. A dependency's versio
 later Core that does not pin `Fuaran.Core.AiSurface` and `Fuaran.Core.Function` itself is still handed 0.47.1 through
 this package. Keeping one Core version on a moving Core therefore means raising this property with each Core release
 a consumer takes, which is the version rule's cohort raise; an open range would not do it (D35.5).
+
+## D36 — The remote session: an event channel, a stamped principal and the kernel's ring (2026-12-12)
+
+Phase 851 adds a seventh package, `Fuaran.MVU.Remote`: a runtime run on a server for a view shown elsewhere, a
+browser say. The client sends events and the server sends what changed. A naive generic version would be weaker
+than a host that checks what a client names before it acts, so six properties are requirements of the package, not
+options: the client sends an event and never a message, which the host's resolver turns into messages against the
+view the server last sent; the server stamps the principal from the connection, and an anonymous connection is
+refused unless the channel admits one; event sequence numbers strictly increase, and a repeat is refused; a resync
+resends what the view needs and never an effect, and a client effect is delivered once and acknowledged; the event
+call is never batched; and each connection has a bounded queue that refuses, and the client is told. Each decision
+records the alternative that lost.
+
+### D36.1 — The premise: the kernel and the runtime are enough, and nothing here was a remote session
+
+At `0c3be64` the repository held six packages (the kernel, the runtime, the session log, the testing library, the
+React adapter and the browser package) and none of them carried a remote session. The runtime's present surface is
+enough to build one, and nothing in the kernel or the runtime changed: `Host.Queue` takes `Queue.Bounded` over a
+`FixedRing` the session owns; `Runtime.Dispatch(msg, author)` takes the principal and answers
+`NotAccepted.QueueFull` when the ring is full; `Host.Render` is handed every view the runtime renders;
+`Runtime.Terminate` ends it; `Host.Fuel` is the host's. No renderer adapter and no bridge to another placement is
+needed: the view's lowering to a frame body is the host's (`Remote.Baseline`, `Remote.Patch`).
+
+### D36.2 — The channel: one call and one stream, generic in the frame body
+
+The call carries `Call<'event> = { Sequence; Applied; Request }`: its sequence number, the number of the last view
+frame the client applied, and what it asks, `Request.Event` of the host's own event type, `Request.Acknowledge` of
+client effect ids, or `Request.Resync`. The stream carries `Frame<'body>`: `Patch` and `Baseline` (view frames,
+numbered from one), `Effect` (a client effect and its id) and `Refused` (a call's sequence number and why). `'body`
+is the host's own type, used for views and effects alike: it is the host's wire form, which this package never
+reads.
+
+Two alternatives lost. **An acknowledgement and a resync as methods of their own** would make the channel three
+calls with one ordering obligation between them; as requests of the one call they are sequenced like events and a
+replayed one is refused like one. **A second type parameter for an effect's body** would make the host name two wire
+forms where it has one.
+
+### D36.3 — The principal is the connection's, and the resolver neither sees nor returns one
+
+`Session.Open(channel, connection, remote)` takes the principal the server authenticated the connection as, or
+`None`. A connection with none is refused as `Refusal.Anonymous` unless the channel admits one: `Channel.Anonymous`
+is the principal an anonymous connection is stamped with, and `None`, the default (`Channel.named`), refuses it.
+Every message the session dispatches carries that principal and no other; no function in the package takes a
+principal from a call. The resolver is `'view -> 'event -> Result<'msg list, string>`: it is handed no principal and
+returns none, and the gate, which decides by author, is where authority is judged.
+
+A call's sequence number is spent before the resolver runs, so a call that is refused, rejected or that throws in
+the resolver cannot be sent again. A number not above the last accepted is refused as
+`Refusal.OutOfSequence last`, whether it repeats one or is lower. The alternative, **handing the resolver the
+principal**, lost: a resolver that reads it is a second place authority is decided, and one that could return it is
+a way to set it from the wire.
+
+### D36.4 — Never batched: the channel's methods as the data a binding reads
+
+The RPC specification's contract method has a member `alone`: a caller never batches such a call. That member is
+the form a binding of this channel reads. Core's `IdlMethod` at the pinned 0.47.1 has no member for it (a slot for a
+profile's own method members is fuaran-core#814, unreleased), so the package states its two methods as
+data: `ChannelMethod = { Id; Shape; Alone }`, `Channel.event` (`event`, a call, `Alone = true`), `Channel.frames`
+(`frames`, a stream, opened once per connection, `Alone = true`) and `Channel.methods`. A test fails when the event
+call is not alone.
+
+The alternative, **referencing `Fuaran.Core.Idl` and stating the channel as an `IdlContract`**, lost: at the pin it
+cannot carry `alone`, and the frame body is the host's type, which the package cannot name there. The binding,
+a later phase, lowers this declaration into a contract when Core carries the slot.
+
+### D36.5 — The .NET threads question: the host serialises, with a check a host can turn on
+
+D26.2's amendment left the .NET lock wrapper to be designed with this host. The package ships **no lock wrapper**.
+It states D26.2's premise, that the host serialises every call into the runtime, and offers a check:
+`Remote.Threads = Threads.Checked` makes every call into the session (`Run`, `Receive`, `Effect`, `Close`) and the
+session's render hook, which the runtime calls from inside every drain, check that no other thread is inside the
+session. A second thread is refused with an `InvalidOperationException` naming both threads, and changes nothing; a
+call on the thread already inside is re-entry and is admitted. The check is of overlap, not of thread identity: a
+host that serialises through a mailbox may run consecutive calls on different threads, and that is serialised.
+`Threads.Serialised`, the default, creates no check, and each member calls straight through: a host that
+serialises pays nothing for the answer. Under Fable, with one thread, the check is compiled out.
+
+A lock wrapper lost for three reasons. The boundary at which a .NET host's threads meet the runtime includes the
+emitters and reply callbacks the runtime hands to the interpreter, which this package does not own, so a lock
+around the session's members would cover part of the boundary and read as covering all of it. A re-entrant lock held
+by a performer that waits on work needing the lock deadlocks (D26.2's table already says a performer must not). And
+the first host this package serves serialises through a single-threaded mailbox, where a lock is pure cost. A host
+that does run the runtime on free threads holds one lock around every call, as D26.2's table says, and can turn the
+check on to find a call that escaped it. The check covers the session's members and its render hook, and not a call
+the host makes on the runtime directly.
+
+### D36.6 — A resync resends view frames or a baseline; a client effect is delivered at most once
+
+The session holds the last `Remote.History` view frames in the kernel's fixed ring, the oldest dropped first. A
+resync from frame `n` sends every view frame after `n` when all of them are held, one `Frame.Baseline` of the
+current view under the current frame's number otherwise, and nothing when `n` is the current frame. A client effect
+is neither held as a frame nor numbered as one, so no resync can send it.
+
+`Session.Effect(body)` sends a client effect once, as `Frame.Effect(id, body)`, ids from one, and holds it until it
+is acknowledged: an acknowledgement retires it and tells the host (`Notice.Acknowledged`), which is where a performer
+answers its runtime. An effect never acknowledged is never sent again. It stays pending until more than
+`Remote.Pending` effects are pending, when the oldest is retired, or until the session closes; either way the host is
+told (`Notice.Unacknowledged`) and decides what that means for its runtime, an interruption, say. Delivery is at most
+once. The alternative, **resending an unacknowledged effect at a resync**, lost: the client may have performed it and
+lost only the acknowledgement, and a navigation or a download performed twice is the failure the requirement exists
+to prevent.
+
+### D36.7 — The queue is the kernel's ring by construction, and a refusal is a frame
+
+`Session.Run(component, interpreter, host, flags)` builds the runtime itself, on the host's own `Host` with its
+`Queue` the session's `FixedRing` of `Remote.Capacity`, and its `Render` sending each view as a frame before the
+host's render sees it. A host cannot hand the session's runtime another queue. An event's messages are dispatched in
+order; the first the runtime refuses stops the event, and the call is refused with a frame:
+`Refusal.QueueFull accepted` names how many of the event's messages were accepted before the ring was full, and
+`Refusal.NotAccepted(accepted, why)` any other refusal of the runtime's. The host is sent the same refusal as a
+notice.
+
+The alternative, **counting room for every message before dispatching any**, lost: the drain the first dispatch
+opens can put host-authored messages and performers' answers into the same ring, so the room counted before is not
+the room after, and the refusal would be a guess.
+
+### D36.8 — The version: additive, on the 0.3.1 draft
+
+A new package changes no existing package's surface, so the change is additive and rides the untagged 0.3.1 draft:
+on the `0.x` line only a breaking change advances the minor, and 0.3.1 is already ahead of every tag. The draft's
+class moves from a fix to additive. The publish workflow packs the seventh package by name; the publishing policy on
+nuget.org names its package ids, so the new id is added to it before the tag that first publishes it.
+
+### D36.9 — Tested on .NET; Fable not claimed
+
+`tests/Fuaran.MVU.Tests/RemoteTests.fs` holds one case per requirement, each over the shipped session and runtime,
+each seen red once with its requirement removed; the package test asserts the seventh package and that it depends
+on nothing outside the kernel, the runtime and Core. The sources are written to compile under Fable and are packed
+under `fable/` as every package's are, but no Fable leg compiles them in this phase: that the package runs under
+Fable is not claimed.
+
+**Premises checked**, at `0c3be64`: no package carried a remote session (held); the kernel's queue, fuel, principal
+and runtime surface is enough without a renderer adapter or a placement bridge (held, D36.1); the event call can be
+marked never batched in the form a binding reads (sharpened: Core's contract method cannot carry the mark at the
+pin, so the package states it as data, D36.4).

@@ -1,7 +1,8 @@
 name: Publish packages
 
-# Pushes the six Fuaran.MVU packs to nuget.org, the public, no-auth-restore distribution channel: Fuaran.MVU.Kernel,
-# Fuaran.MVU, Fuaran.MVU.Testing, Fuaran.MVU.Session, Fuaran.MVU.React and Fuaran.MVU.Browser, all at one version.
+# Pushes the seven Fuaran.MVU packs to nuget.org, the public, no-auth-restore distribution channel: Fuaran.MVU.Kernel,
+# Fuaran.MVU, Fuaran.MVU.Testing, Fuaran.MVU.Session, Fuaran.MVU.React, Fuaran.MVU.Browser and Fuaran.MVU.Remote, all at
+# one version.
 # Triggered by a tag push matching `v*` (the "ship this release" gesture) or by workflow_dispatch. A workflow_dispatch
 # run on a `v*` tag ref re-runs the publish for that tag; on a branch ref it is a rehearsal: it gates and packs, and
 # publishes nothing, because the login and push steps run only on a tag ref. Nothing here is reachable from an ordinary
@@ -63,7 +64,7 @@ jobs:
       # oracle project.
       - name: Pack
         run: |
-          for p in Fuaran.MVU.Kernel Fuaran.MVU Fuaran.MVU.Testing Fuaran.MVU.Session Fuaran.MVU.React Fuaran.MVU.Browser; do
+          for p in Fuaran.MVU.Kernel Fuaran.MVU Fuaran.MVU.Testing Fuaran.MVU.Session Fuaran.MVU.React Fuaran.MVU.Browser Fuaran.MVU.Remote; do
             dotnet pack "src/$p/$p.fsproj" -c Release -o "$GITHUB_WORKSPACE/artifacts" --nologo
           done
 
@@ -85,15 +86,15 @@ jobs:
           # Push from the repository-local artifacts directory the Pack step wrote, never a shared folder feed.
           shopt -s nullglob
           pkgs=("$GITHUB_WORKSPACE"/artifacts/*.nupkg)
-          if [ ${#pkgs[@]} -ne 6 ]; then
-            echo "expected 6 .nupkg files in artifacts/, found ${#pkgs[@]}" >&2
+          if [ ${#pkgs[@]} -ne 7 ]; then
+            echo "expected 7 .nupkg files in artifacts/, found ${#pkgs[@]}" >&2
             exit 1
           fi
-          # This workflow publishes exactly the six Fuaran.MVU ids. Anything else reaching this loop means the output
+          # This workflow publishes exactly the seven Fuaran.MVU ids. Anything else reaching this loop means the output
           # directory was re-pointed somewhere shared: refuse rather than publish it.
           for pkg in "${pkgs[@]}"; do
             case "$(basename "$pkg")" in
-              Fuaran.MVU.[0-9]*.nupkg|Fuaran.MVU.Kernel.[0-9]*.nupkg|Fuaran.MVU.Testing.[0-9]*.nupkg|Fuaran.MVU.Session.[0-9]*.nupkg|Fuaran.MVU.React.[0-9]*.nupkg|Fuaran.MVU.Browser.[0-9]*.nupkg) ;;
+              Fuaran.MVU.[0-9]*.nupkg|Fuaran.MVU.Kernel.[0-9]*.nupkg|Fuaran.MVU.Testing.[0-9]*.nupkg|Fuaran.MVU.Session.[0-9]*.nupkg|Fuaran.MVU.React.[0-9]*.nupkg|Fuaran.MVU.Browser.[0-9]*.nupkg|Fuaran.MVU.Remote.[0-9]*.nupkg) ;;
               *)
                 echo "refusing to push unexpected package: $(basename "$pkg")" >&2
                 exit 1
