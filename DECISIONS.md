@@ -1995,7 +1995,7 @@ nuget.org names its package ids, so the new id is added to it before the tag tha
 
 ### D36.9 — Tested on .NET; Fable not claimed
 
-`tests/Fuaran.MVU.Tests/RemoteTests.fs` holds one case per requirement, each over the shipped session and runtime,
+`tests/Fuaran.MVU.Tests/RemoteTests.fs` holds nine cases over the six requirements and the threads check, each over the shipped session and runtime,
 each seen red once with its requirement removed; the package test asserts the seventh package and that it depends
 on nothing outside the kernel, the runtime and Core. The sources are written to compile under Fable and are packed
 under `fable/` as every package's are, but no Fable leg compiles them in this phase: that the package runs under
