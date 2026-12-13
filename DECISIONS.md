@@ -2250,3 +2250,86 @@ the component made is not reported; removing the resource from the listing remov
 stop is refused at acceptance and changes nothing; two labels are two listeners, and dropping one removes one. Under
 Node alone, the live binding is held against stubbed globals: `Live.href` and `Dom.Href` read `location.href`, and the
 listener is added for and removed from both events. What a real browser fires is not run here (D30.9).
+
+## D40 — A live child's resources are listed under its id, and leaving the live set stops them (2026-12-13)
+
+Phase 885 (`fuaran-core#885`) lets a child of a host with many children hold a timer, a listener or a stream as a
+resource it lists from its own model, and has that resource stop when the child stops being live. The runtime's
+resource rules already do this work for one component: a resource is a value under a key, and the keyed diff starts,
+keeps, restarts and stops it (D25, D26). What was missing is the listing across children
+whose types the host does not know, and the line that starts each one through its child's handler. Nothing in the
+runtime, the kernel or the gate changes.
+
+### D40.1 — The live set is the host's pure function of its model, passed to the listing
+
+Which children are live is a function `'model -> string -> bool` the host supplies, the same shape as `Admit`. It is an
+ARGUMENT of the listing (`Composition.resources comp live`, `Linking.resources linking live`), not a field on
+`CompositionConfig`. A field was considered and declined: liveness is read in exactly one place, the listing, and a
+field would oblige every host to state it whether or not any of its children holds a resource; and the surface guard
+reads a field added to a record as breaking, where an argument of a new function is additive. Because the live set is a
+function of the model, the same model lists the same resources, and the identity skip of the diff stays sound.
+
+A child is listed while it is live and `Ready`. One that is not live, not initialised, `Failed`, or (through
+`Linking`) live but not yet linked lists nothing, so the runtime's next diff stops every key it held. Leaving the live
+set does not touch the child's model: it is kept until the host drops it (`Composition.drop`, `reset`), and when the
+child is live again its keys start from that kept model. So the planning decision that liveness is the host's and that
+a child's model outlives its liveness stands, and so does D37's incarnation rule: a child initialised again is a new
+incarnation, and an event for an earlier one is refused.
+
+### D40.2 — Keyed `<id>/<key>`, valued with the id and the incarnation
+
+Each key is `ResourceKey.prefix <id> <key>`: the child's own key under its id, the same prefix rule `Component.lift`
+uses for a typed child, so two children cannot collide. Each description is `Cases.Resource { Id; Incarnation; Value }`,
+the child's own description boxed with its id and incarnation, through the prism the host already supplied in Phase
+883. The diff therefore never compares two bare erased values. That matters on both hosts: boxed equality differs
+between .NET and Fable in two documented cases (D37, law 1), and a child's identity is its id, its incarnation and its
+value, never the value alone. Two consequences are pinned by law: the same description under the same key in two
+children is two instances whose descriptions do not compare equal (law 5), and a child dropped and initialised again
+restarts every key it lists, because its incarnation changed (law 6).
+
+### D40.3 — One resource line in the composed interpreter, for both routes
+
+`Composition.interpreterWith`, which both `Composition.interpreter` and `Linking.interpreter` call with their own body
+resolver (D38.2), gains a `Resource` line beside its `Effect` line. A resource the host's `TryResource` recognises as a
+child's is started through that child's own handler, found by the key's first segment and handed the key without it;
+the started instance's events are wrapped as the child's messages, addressed to the incarnation that listed it, so an
+event that outlives a re-initialisation is refused by D37's incarnation check even before the runtime's token refuses
+it. Every other resource goes to the host's own handler, as before. So the two routes share one line, and the listing
+and the line read a child's body the same way: `Composition.resources` and `Composition.interpreter` from the
+registration, `Linking.resources` and `Linking.interpreter` from the table, once the host's model says it is linked.
+
+A child resource listed under a key whose first segment is not its id, for a child not registered or whose body is not
+present, or whose handler names a kind outside its child's manifest, is returned under a kind no interpreter
+registers, so the runtime refuses the whole step (`Refusal.Unregistered`) and nothing starts. That is the rule law 7
+already holds for effects, applied to resources; the refusal is chosen over a throw because the runtime describes a
+plan's starts through the interpreter before it commits, outside the guard its `start` has.
+
+No new erasure site is added. `ChildBody.Resources` and `ChildBody.Resource` were erased in Phase 883, inside the
+inlined `ChildBody.erase*` chain, where the child's resource type is concrete; the listing and the line only read
+them, and recover nothing by a type test.
+
+### D40.4 — A throw in one child's `Resources` is not contained
+
+The listing calls each live child's `Resources` inside the host's `Resources`. A throw there is the runtime's existing
+rule for a throwing `Resources`: reported as `ResourcesThrew`, the step committed with an empty plan (nothing stops,
+nothing starts, for every child), and the plan computed again on the next step. Containing it to the child was
+considered and declined: the runtime's rule is that a plan is computed whole or not at all, and a listing that
+swallowed one child's throw would stop that child's running keys as though it had listed nothing, which is a
+different claim from "the listing failed". A host that wants one child contained catches the throw in that child's
+`Resources`. The rule is stated in `STABILITY.md` and pinned by its own case.
+
+### D40.5 — Laws and the sample
+
+`CompositionLaws` laws 3 to 6, each on both routes (a child registered with its body, and one linked through the table),
+on .NET and under Fable/Node: (3) a live child's resource starts under `<id>/<key>`, through its handler handed its own
+key, and a changed description restarts that key only, while a child that is live and not yet linked lists nothing
+until its body is linked; (4) a child that leaves the live set has all of its keys stopped and no other child's, and
+its kept model lists them again when it returns; (5) the same description under the same key in two children is two
+instances; (6) an event from a stopped instance is refused, and so is one from an earlier incarnation's instance. The
+resource half of law 7 and the throw rule have a case each. The worked sample is `Samples.Desk`: a host with three
+children loaded on demand, a clock holding a repeating timer, a canvas holding a pointer listener only while its model
+says a drag is in progress, and a label holding nothing; case `t3` drives them into and out of the live set and asserts
+the started, restarted and stopped keys at each step. Tested, not proved: no model is added (D37.3).
+
+The surface is additive: two new functions and a changed behaviour of an unchanged signature, on a draft whose
+`Composition` is itself unreleased. `<Version>` stays at the `0.4.0` draft.

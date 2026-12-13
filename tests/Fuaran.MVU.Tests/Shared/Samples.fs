@@ -602,3 +602,272 @@ module Agent =
 
     let agent: Component<int, Model, Msg, Effect, Resource, Model> =
         Component.plain init update resources id
+
+/// A host with many children loaded on demand (fuaran-core#885): each child lists its resources from its own model,
+/// and the host lists them for the children it shows. The clock holds a repeating timer, the canvas holds a pointer
+/// listener only while its model says a drag is in progress, and the label holds nothing. Which children are live is
+/// the host's pure function of its model (`Visible`); a hidden child keeps its model. The handlers here record what
+/// they start and stop, where a browser host would set an interval and add an event listener.
+module Desk =
+
+    /// What the handlers did: each start and stop, and each running instance's emitter under its label.
+    type Probe = {
+        Log: ResizeArray<string>
+        Pulses: ResizeArray<string * (unit -> unit)>
+    }
+
+    /// A stand-in for a started instance: its start and stop are logged under `label`, and `pulse` is what an event
+    /// from it would emit.
+    let private started (probe: Probe) (kind: string) (label: string) (pulse: Deliver<'msg> -> unit) : Started<'msg> = {
+        Invocation = {
+            Kind = kind
+            Args = None
+            Destination = Local
+        }
+        Start =
+            fun emit ->
+                probe.Log.Add("start " + label)
+                probe.Pulses.Add(label, (fun () -> pulse emit))
+
+                { new System.IDisposable with
+                    member _.Dispose() = probe.Log.Add("stop " + label)
+                }
+    }
+
+    module Clock =
+
+        type Msg =
+            | SetInterval of int
+            | Tick
+
+        type Model = { IntervalMs: int; Ticks: int }
+
+        type Resource = Every of intervalMs: int
+
+        let kind: EffectKind = {
+            Id = "clock/timer"
+            Shape = Stream
+            Classes = Set.empty
+            Determinism = Set.singleton DeterminismSource.Clock
+            Answers = FirstParty
+            Replies = [ "tick" ]
+        }
+
+        let clock: Component<unit, Model, Msg, NoEffect, Resource, string> =
+            Component.plain
+                (fun () -> { IntervalMs = 1000; Ticks = 0 }, [])
+                (fun msg m ->
+                    match msg with
+                    | SetInterval ms -> { m with IntervalMs = ms }, []
+                    | Tick -> { m with Ticks = m.Ticks + 1 }, [])
+                (fun m -> Map.ofList [ ResourceKey.constant "timer", Every m.IntervalMs ])
+                (fun m -> sprintf "ticks %d" m.Ticks)
+
+        /// The timer's handler: handed the clock's own key.
+        let timer (probe: Probe) (key: ResourceKey) (Every ms) : Started<Msg> =
+            let label =
+                sprintf "clock/%s every %d" (String.concat "/" (ResourceKey.segments key)) ms
+
+            started probe kind.Id label (fun emit -> emit "tick" Tick)
+
+    module Canvas =
+
+        type Msg =
+            | DragStart
+            | DragEnd
+            | Moved
+
+        type Model = { Dragging: bool; Moves: int }
+
+        type Resource = PointerMoves
+
+        let kind: EffectKind = {
+            Id = "canvas/pointer"
+            Shape = Stream
+            Classes = Set.empty
+            Determinism = Set.empty
+            Answers = FirstParty
+            Replies = [ "moved" ]
+        }
+
+        let canvas: Component<unit, Model, Msg, NoEffect, Resource, string> =
+            Component.plain
+                (fun () -> { Dragging = false; Moves = 0 }, [])
+                (fun msg m ->
+                    match msg with
+                    | DragStart -> { m with Dragging = true }, []
+                    | DragEnd -> { m with Dragging = false }, []
+                    | Moved -> { m with Moves = m.Moves + 1 }, [])
+                (fun m ->
+                    if m.Dragging then
+                        Map.ofList [ ResourceKey.constant "pointer", PointerMoves ]
+                    else
+                        Map.empty)
+                (fun m -> sprintf "%s, moves %d" (if m.Dragging then "dragging" else "idle") m.Moves)
+
+        /// The listener's handler: handed the canvas's own key.
+        let listener (probe: Probe) (key: ResourceKey) (PointerMoves) : Started<Msg> =
+            let label = "canvas/" + String.concat "/" (ResourceKey.segments key)
+            started probe kind.Id label (fun emit -> emit "moved" Moved)
+
+    module Label =
+
+        type Msg = SetText of string
+
+        type Model = { Text: string }
+
+        let label: Component<unit, Model, Msg, NoEffect, NoResource, string> =
+            Component.plain
+                (fun () -> { Text = "" }, [])
+                (fun (SetText text) _ -> { Text = text }, [])
+                (fun _ -> Map.empty)
+                _.Text
+
+    type Msg =
+        | Show of string
+        | Hide of string
+        | ChildMsg of ChildValue
+        | Load of ChildLoad
+
+    type Effect =
+        | ChildEffect of ChildValue
+        | LoadChild of string
+
+    type Resource = ChildResource of ChildValue
+
+    type Model = {
+        Visible: Set<string>
+        Children: ChildrenState
+        Links: ChildLinks
+    }
+
+    /// The live set: the children shown.
+    let live (m: Model) (id: string) : bool = m.Visible.Contains id
+
+    /// The three children, registered by manifest alone, over `table`.
+    let linking (table: ChildTable<unit, string>) : Linking<unit, Model, Msg, Effect, Resource, string> =
+        Composition.create {
+            Cases = {
+                Msg = ChildMsg
+                TryMsg =
+                    function
+                    | ChildMsg v -> Some v
+                    | _ -> None
+                Effect = ChildEffect
+                TryEffect =
+                    function
+                    | ChildEffect v -> Some v
+                    | LoadChild _ -> None
+                Resource = ChildResource
+                TryResource =
+                    function
+                    | ChildResource v -> Some v
+            }
+            Registrations = [
+                ChildRegistration.manifestOnly {
+                    Id = "clock"
+                    Kinds = [ Clock.kind ]
+                    Uses = []
+                }
+                ChildRegistration.manifestOnly {
+                    Id = "canvas"
+                    Kinds = [ Canvas.kind ]
+                    Uses = []
+                }
+                ChildRegistration.manifestOnly { Id = "label"; Kinds = []; Uses = [] }
+            ]
+            Get = fun m -> m.Children
+            Set = fun s m -> { m with Children = s }
+            Flags = fun _ _ -> ()
+            Admit = fun _ _ -> true
+            OnUninitialised = InitialiseAndDeliver
+            OnInitFailed = fun _ _ -> []
+        }
+        |> Linking.create
+            {
+                Msg = Load
+                TryMsg =
+                    function
+                    | Load answer -> Some answer
+                    | _ -> None
+                Effect = LoadChild
+                TryEffect =
+                    function
+                    | LoadChild id -> Some id
+                    | ChildEffect _ -> None
+            }
+            (fun m -> m.Links)
+            (fun links m -> { m with Links = links })
+            table
+
+    /// The loader: each body erased here, where its types are concrete. A real host fetches the child's code.
+    let loader (probe: Probe) : ChildLoader<unit, string> =
+        fun id reply ->
+            match id with
+            | "clock" ->
+                reply (
+                    Ok(ChildBody.erase (fun (_: NoEffect) -> invalidOp "no effects") (Clock.timer probe) Clock.clock)
+                )
+            | "canvas" ->
+                reply (
+                    Ok(
+                        ChildBody.erase
+                            (fun (_: NoEffect) -> invalidOp "no effects")
+                            (Canvas.listener probe)
+                            Canvas.canvas
+                    )
+                )
+            | "label" -> reply (Ok(ChildBody.erasePlain Label.label))
+            | other -> reply (Error(sprintf "no child %s" other))
+
+    /// The host: showing a child initialises it the first time, loading its body; hiding it keeps its model. Its
+    /// resources are its live children's, listed under their ids.
+    let desk
+        (linking: Linking<unit, Model, Msg, Effect, Resource, string>)
+        : Component<unit, Model, Msg, Effect, Resource, string list> =
+        {
+            Init =
+                fun () ->
+                    {
+                        Visible = Set.empty
+                        Children = ChildrenState.empty
+                        Links = ChildLinks.empty
+                    },
+                    []
+            Update =
+                fun stamp msg m ->
+                    match msg with
+                    | Show id ->
+                        let shown = {
+                            m with
+                                Visible = Set.add id m.Visible
+                        }
+
+                        if ChildrenState.isReady id shown.Children then
+                            shown, []
+                        else
+                            Linking.initChild linking id shown
+                    | Hide id ->
+                        {
+                            m with
+                                Visible = Set.remove id m.Visible
+                        },
+                        []
+                    | ChildMsg _
+                    | Load _ ->
+                        match Linking.step linking stamp msg m with
+                        | Some stepped -> stepped
+                        | None -> m, []
+            Resources = Linking.resources linking live
+            View = fun m -> m.Visible |> Set.toList |> List.choose (fun id -> Linking.view linking id m)
+        }
+
+    /// The host's interpreter: the children's lines, and the loader.
+    let interpreter
+        (linking: Linking<unit, Model, Msg, Effect, Resource, string>)
+        (loader: ChildLoader<unit, string>)
+        : Interpreter<Msg, Effect, Resource> =
+        Linking.interpreter
+            linking
+            loader
+            (Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no host resources"))

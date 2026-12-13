@@ -295,6 +295,34 @@ let interpreter = Linking.interpreter linking loader ownInterpreter
 `update` reads a body only for an id the host's own model says is linked, so the same messages against the same table
 give the same models and the same effects. A replay therefore needs the bodies it ran against in the table first.
 
+#### A live child's resources
+
+A child lists its own resources from its own model, as any component does: a timer, a listener, a stream. The host
+lists them for the children that are live (`DECISIONS.md` D40). Which children are live is the host's pure function of
+its model, passed to the listing; a child that leaves the live set lists nothing, so the next diff stops every key it
+held, and its model is kept:
+
+```fsharp
+type Model = { Visible: Set<string>; Children: ChildrenState; Links: ChildLinks; ... }
+
+let live (m: Model) (id: string) = m.Visible.Contains id
+
+let resources (m: Model) =
+    Linking.resources linking live m   // or `Composition.resources comp live m` for bodies given at registration
+    |> Map.fold (fun acc key r -> Map.add key r acc) (ownResources m)
+
+// A child erased with its own handler starts its resources through it:
+//   ChildBody.erase clockEffect clockTimer clock   // clockTimer: ResourceKey -> Clock.Resource -> Started<Clock.Msg>
+```
+
+Each child's key is listed under its id (`ResourceKey.prefix "clock" (ResourceKey.constant "timer")`, segments
+`clock`, `timer`) and each description is wrapped with the child's id and incarnation (`Cases.Resource`), so two
+children's equal descriptions are two instances, and a child initialised again restarts what it lists. The composed
+interpreter (`Composition.interpreter` or `Linking.interpreter`) starts each one through its child's own handler,
+handed the child's own key; an event from it reaches the incarnation that listed it, and one from a stopped instance
+is refused. A throw in one child's `Resources` is not contained: the host's plan for that step is empty, as for any
+`Resources` that throws (`STABILITY.md`).
+
 ## Running
 
 ```

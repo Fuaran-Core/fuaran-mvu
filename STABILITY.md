@@ -47,6 +47,9 @@ in `Fuaran.MVU.Browser`: the browser's address as a resource.
   through the table; no 883 type changed shape and no 883 signature moved (the surface guard reads it as additive).
 - **`Fuaran.MVU.Browser` — the browser's address is a resource (breaking)** (Phase 886, `DECISIONS.md` D39). Two
   closed unions gain a case and a record gains two fields; the section below is the migration.
+- **`Fuaran.MVU` — a live child's resources, listed under its id (`Composition.fs`)** (Phase 885, `DECISIONS.md` D40,
+  additive). One listing function per route and a resource line in the composed interpreter; no 883 or 884 type
+  changed shape and no signature moved.
 
 ### `Fuaran.MVU.Browser` — the browser's address (Phase 886, `DECISIONS.md` D39) — breaking
 
@@ -104,6 +107,39 @@ manifest-only cases):
   handed its held messages in order. A throw while they are delivered, or a held message that is not the child's,
   fails that child as a throwing `Init` does (`Failed`, `OnInitFailed`), and the step commits with the link recorded.
 - Phase 883's `Composition` functions are unchanged: without a table, a manifest-only child is still refused.
+
+### `Fuaran.MVU` — a live child's resources, listed under its id (Phase 885, `DECISIONS.md` D40) — additive
+
+| Surface | What it is |
+|---|---|
+| `Composition.resources: Composition -> ('model -> string -> bool) -> 'model -> Map<ResourceKey, 'resource>` | The resources of every live child whose body was given at registration, for the host's `Resources` |
+| `Linking.resources: Linking -> ('model -> string -> bool) -> 'model -> Map<ResourceKey, 'resource>` | The same, with each body read as `Linking` reads it: from the table once the host's model says the id is linked |
+| `Composition.interpreter`, `Linking.interpreter` | Unchanged signatures; their `Resource` line now starts a child's listed resource through the child's own handler. Before, it passed every resource to the host's own handler |
+
+The rules, as the laws hold them on .NET and under Fable/Node (`CompositionLaws` laws 3 to 6, the resource half of law
+7, the throw case and the three-child sample `t3`):
+
+- The middle argument is the live set, the host's pure function of its model. A child is listed while it is live and
+  ready; a child that is not live, not initialised, failed, or (through `Linking`) not yet linked lists nothing, so the
+  runtime's next diff stops every key it held. Leaving the live set changes nothing in the child's model: it is kept
+  until the host drops it, and listed again from that model when the child is live again.
+- Each key is the child's own key under its id, `ResourceKey.prefix <id> <key>` (segments `<id>`, then the child's).
+  Each description is `Cases.Resource { Id; Incarnation; Value }`: the child's own description, boxed, with its id and
+  incarnation. The diff compares that whole value, so the same description under the same key in two children is two
+  instances, and a child initialised again (a new incarnation) restarts every key it lists.
+- The composed interpreter finds the child by the key's first segment, hands the child's handler the key without it,
+  and addresses every event of the instance to the incarnation that listed it. A late event from a stopped instance is
+  refused at acceptance by the runtime, as for any resource.
+- A child resource listed under a key whose first segment is not its id, for a child not registered or whose body is
+  not present, or whose handler names a kind outside the child's manifest, refuses the whole step under a kind no
+  interpreter registers (`Refusal.Unregistered`), and nothing starts: the effect rule of law 7, applied to resources.
+- **A throw in one child's `Resources` is not contained to that child.** The listing calls each live child's
+  `Resources` inside the host's `Resources`, so a throw there is the runtime's existing rule for a throwing
+  `Resources`: it is reported (`ResourcesThrew`), the step commits with an empty plan, nothing stops and nothing
+  starts for ANY child, and the plan is computed again on the next step. A host that wants one child's throw contained
+  catches it in that child's `Resources`.
+- The host lists these beside its own resources. A key of the host's own whose first segment is a child's id is the
+  host's to avoid: the two maps are the host's to merge.
 
 ### `Fuaran.MVU.Remote` (Phase 851, `DECISIONS.md` D36) — new
 

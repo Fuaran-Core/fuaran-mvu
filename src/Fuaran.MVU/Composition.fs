@@ -386,22 +386,37 @@ module Composition =
 
         name
 
+    /// `template`, or a local invocation with no arguments, under `kindName`.
+    let private invocationUnder (kindName: string) (template: Invocation option) : Invocation =
+        match template with
+        | Some i -> { i with Kind = kindName }
+        | None -> {
+            Kind = kindName
+            Args = None
+            Destination = Local
+          }
+
+    /// The unregistered name a child's invocation of `kindId` outside its manifest is refused under.
+    let private outsideManifest (knownKindIds: Set<string>) (kindId: string) (childId: string) : string =
+        if knownKindIds.Contains kindId then
+            sprintf "%s (outside %s manifest)" kindId childId
+        else
+            kindId
+        |> freshUnregistered knownKindIds
+
     /// An effect handed over under `kindName`, a kind no interpreter registers, so the runtime refuses the whole
     /// step (`Refusal.Unregistered`) and performs nothing.
-    let internal rejected (kindName: string) (template: Invocation option) : Handled<'msg> =
-        let inv =
-            match template with
-            | Some i -> { i with Kind = kindName }
-            | None -> {
-                Kind = kindName
-                Args = None
-                Destination = Local
-              }
+    let internal rejected (kindName: string) (template: Invocation option) : Handled<'msg> = {
+        Invocation = invocationUnder kindName template
+        Perform = fun _ -> Signal ignore
+    }
 
-        {
-            Invocation = inv
-            Perform = fun _ -> Signal ignore
-        }
+    /// A resource described under `kindName`, a kind no interpreter registers, so the runtime refuses the whole step
+    /// that would start it (`Refusal.Unregistered`) and starts nothing.
+    let internal rejectedStart (kindName: string) (template: Invocation option) : Started<'msg> = {
+        Invocation = invocationUnder kindName template
+        Start = fun _ -> invalidOp (sprintf "a resource under the unregistered kind %s is never started" kindName)
+    }
 
     let internal liftChildSteps
         (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
@@ -638,6 +653,50 @@ module Composition =
         : int =
         ChildrenState.incarnation id (comp.Config.Get model)
 
+    /// `resources` with a child's body read through `resolve`.
+    let internal resourcesWith
+        (resolve: ChildRegistration<'flags, 'msg, 'effect, 'view> -> 'model -> ChildBody<'flags, 'view> option)
+        (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (live: 'model -> string -> bool)
+        (model: 'model)
+        : Map<ResourceKey, 'resource> =
+        (comp.Config.Get model).Slots
+        |> Map.fold
+            (fun listed id slot ->
+                match slot.Status, Map.tryFind id comp.ById with
+                | Ready childModel, Some reg when live model id ->
+                    match resolve reg model with
+                    | Some body ->
+                        body.Resources childModel
+                        |> Map.fold
+                            (fun listed key value ->
+                                Map.add
+                                    (ResourceKey.prefix id key)
+                                    (comp.Config.Cases.Resource {
+                                        Id = id
+                                        Incarnation = slot.Incarnation
+                                        Value = value
+                                    })
+                                    listed)
+                            listed
+                    | None -> listed
+                | _ -> listed)
+            Map.empty
+
+    /// The resources of every live child whose body was given at registration: each child's own resources, read
+    /// from its model, each key prefixed with the child's id (`<id>/<key>`) and each description wrapped with the
+    /// child's id and incarnation through `Cases.Resource`. Which children are live is `live`, the host's pure
+    /// function of its model; a child that is not live, not initialised or failed lists nothing, so the runtime's
+    /// next diff stops everything it held, and its model is kept. A host lists these beside its own resources, and
+    /// `interpreter` starts each through the child's own handler. A throw in a child's `Resources` is not caught
+    /// here: it follows the runtime's rule for a throwing `Resources` (DECISIONS.md D40).
+    let resources
+        (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (live: 'model -> string -> bool)
+        (model: 'model)
+        : Map<ResourceKey, 'resource> =
+        resourcesWith (fun reg _ -> reg.Body) comp live model
+
     /// `interpreter` with a child's body read through `resolve`.
     let internal interpreterWith
         (resolve: ChildRegistration<'flags, 'msg, 'effect, 'view> -> ChildBody<'flags, 'view> option)
@@ -646,6 +705,18 @@ module Composition =
         : Interpreter<'msg, 'effect, 'resource> =
         let allKinds = kinds own.Kinds comp
         let knownKindIds = allKinds |> List.map (fun k -> k.Id) |> Set.ofList
+
+        // A refused child invocation's kind: `<id>:<why>`, under a name no interpreter registers.
+        let refusedAs (item: ChildValue) (why: string) =
+            freshUnregistered knownKindIds (sprintf "%s:%s" item.Id why)
+
+        // A child's message, addressed to the incarnation that emitted the effect or listed the resource.
+        let toChild (item: ChildValue) (cmsgObj: obj) =
+            comp.Config.Cases.Msg {
+                Id = item.Id
+                Incarnation = item.Incarnation
+                Value = cmsgObj
+            }
 
         {
             own with
@@ -656,39 +727,51 @@ module Composition =
                         | None -> own.Effect eff
                         | Some item ->
                             match Map.tryFind item.Id comp.ById with
-                            | None ->
-                                let kindName = freshUnregistered knownKindIds (sprintf "%s:unregistered" item.Id)
-                                rejected kindName None
+                            | None -> rejected (refusedAs item "unregistered") None
                             | Some reg ->
                                 match resolve reg with
-                                | None ->
-                                    let kindName = freshUnregistered knownKindIds (sprintf "%s:not-loaded" item.Id)
-                                    rejected kindName None
+                                | None -> rejected (refusedAs item "not-loaded") None
                                 | Some body ->
                                     let handled = body.Effect item.Value
                                     let kindId = handled.Invocation.Kind
 
                                     if ChildManifest.permits kindId reg.Manifest then
-                                        handled
-                                        |> Handled.mapMsg (fun cmsgObj ->
-                                            comp.Config.Cases.Msg {
-                                                Id = item.Id
-                                                Incarnation = item.Incarnation
-                                                Value = cmsgObj
-                                            })
+                                        handled |> Handled.mapMsg (toChild item)
                                     else
-                                        let candidate =
-                                            if knownKindIds.Contains kindId then
-                                                sprintf "%s (outside %s manifest)" kindId item.Id
-                                            else
-                                                kindId
+                                        rejected (outsideManifest knownKindIds kindId item.Id) (Some handled.Invocation)
+                Resource =
+                    fun key resource ->
+                        match comp.Config.Cases.TryResource resource with
+                        | None -> own.Resource key resource
+                        | Some item ->
+                            match ResourceKey.segments key with
+                            | prefix :: childKey when prefix = item.Id ->
+                                match Map.tryFind item.Id comp.ById with
+                                | None -> rejectedStart (refusedAs item "unregistered") None
+                                | Some reg ->
+                                    match resolve reg with
+                                    | None -> rejectedStart (refusedAs item "not-loaded") None
+                                    | Some body ->
+                                        let started = body.Resource (ResourceKey childKey) item.Value
+                                        let kindId = started.Invocation.Kind
 
-                                        rejected (freshUnregistered knownKindIds candidate) (Some handled.Invocation)
+                                        if ChildManifest.permits kindId reg.Manifest then
+                                            started |> Started.mapMsg (toChild item)
+                                        else
+                                            rejectedStart
+                                                (outsideManifest knownKindIds kindId item.Id)
+                                                (Some started.Invocation)
+                            | _ -> rejectedStart (refusedAs item "outside-its-key") None
         }
 
-    /// Wrap the host's interpreter with `comp`'s manifests and child effect routing. Every kind from the child
-    /// manifests is added once; an invocation outside the emitting child's manifest is returned under an
-    /// unregistered kind so the runtime refuses the whole step (`Refusal.Unregistered`) without performing it.
+    /// Wrap the host's interpreter with `comp`'s manifests and child effect and resource routing. Every kind from the
+    /// child manifests is added once; an invocation outside the emitting child's manifest is returned under an
+    /// unregistered kind so the runtime refuses the whole step (`Refusal.Unregistered`) without performing it. A
+    /// child's resource, as `resources` lists it, is started through that child's own handler, found by the key's
+    /// first segment and handed the key without it; its events reach the child's incarnation that listed it. One
+    /// listed under a key that is not its child's id, for a child not registered or whose body is not present, or of
+    /// a kind outside its child's manifest, is refused the same way and nothing starts. The host's own resources go
+    /// to its own handler.
     let interpreter
         (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (own: Interpreter<'msg, 'effect, 'resource>)
@@ -1037,6 +1120,15 @@ module Linking =
         match ChildrenState.model id (linking.Composition.Config.Get model) with
         | Some childModel -> bodyOf linking reg model |> Option.map (fun body -> body.View childModel)
         | None -> None
+
+    /// `Composition.resources` with each child's body read as `update` reads it: one given at registration, or the
+    /// table's once the host's model says the id is linked. A live child whose body is not linked lists nothing.
+    let resources
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (live: 'model -> string -> bool)
+        (model: 'model)
+        : Map<ResourceKey, 'resource> =
+        Composition.resourcesWith (bodyOf linking) linking.Composition live model
 
     /// `Composition.interpreter` with each child's body read from the table, the load kind registered beside the
     /// manifests' kinds, and its performer installed: handed the host's `loader`, it answers from the table when

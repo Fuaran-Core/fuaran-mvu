@@ -4,8 +4,9 @@
 /// Laws for the erased composition (`Composition.fs`, Phase 883): message recovery on every registration path
 /// on both hosts, the 21 boxed-equality cases with the two documented divergences, isolation, manifest containment,
 /// label-compared generic effects across children, uninitialised policy, lazy flags, contained `Init` throws,
-/// drop/reset with incarnation checks, and admission. Host-neutral: Expecto on .NET and Node under Fable run the
-/// same list.
+/// drop/reset with incarnation checks, and admission; bodies loaded on demand (Phase 884); and a live child's
+/// resources, listed under its id and stopped when it leaves the live set (fuaran-core#885). Host-neutral: Expecto on
+/// .NET and Node under Fable run the same list.
 module Fuaran.MVU.Tests.CompositionLaws
 
 #nowarn "3391"
@@ -616,6 +617,343 @@ module private Linked =
         Linking.view linking id model |> Option.map _.Total
 
     let send (id: string) (msg: obj) : HostMsg = ChildMsg(Composition.toChild id msg)
+
+// ---- Laws 3-6: a live child's resources, listed under its id (fuaran-core#885) ----------------------------
+
+module private Resourced =
+
+    type Msg =
+        | Want of key: string * every: int
+        | Unwant of string
+        | Tick of key: string * n: int
+        | Explode
+
+    /// A child's resource description: a repeating tick.
+    type Res = Every of int
+
+    type Model = {
+        Wanted: Map<string, int>
+        Ticks: (string * int) list
+        Throws: bool
+    }
+
+    /// A child that lists one `Every` per wanted key, records each tick it is sent, and whose `Resources` throws after
+    /// `Explode`.
+    let child: Component<unit, Model, Msg, NoEffect, Res, Model> =
+        Component.plain
+            (fun () ->
+                {
+                    Wanted = Map.empty
+                    Ticks = []
+                    Throws = false
+                },
+                [])
+            (fun msg m ->
+                match msg with
+                | Want(key, every) ->
+                    {
+                        m with
+                            Wanted = Map.add key every m.Wanted
+                    },
+                    []
+                | Unwant key ->
+                    {
+                        m with
+                            Wanted = Map.remove key m.Wanted
+                    },
+                    []
+                | Tick(key, n) -> { m with Ticks = m.Ticks @ [ key, n ] }, []
+                | Explode -> { m with Throws = true }, [])
+            (fun m ->
+                if m.Throws then
+                    failwith "resources boom"
+
+                m.Wanted
+                |> Map.toList
+                |> List.map (fun (key, every) -> ResourceKey.constant key, Every every)
+                |> Map.ofList)
+            id
+
+    let tickKind (id: string) : EffectKind = {
+        Id = id + "/tick"
+        Shape = Stream
+        Classes = Set.empty
+        Determinism = Set.empty
+        Answers = FirstParty
+        Replies = [ "tick" ]
+    }
+
+    let manifest (id: string) : ChildManifest = {
+        Id = id
+        Kinds = [ tickKind id ]
+        Uses = []
+    }
+
+    type HostMsg =
+        | ChildMsg of ChildValue
+        | Load of ChildLoad
+        | Open of string
+        | Show of string
+        | Hide of string
+        | Drop of string
+
+    type HostEffect =
+        | ChildEffect of ChildValue
+        | LoadChild of string
+
+    type HostResource =
+        | ChildResource of ChildValue
+        | Own of string
+
+    type HostModel = {
+        Children: ChildrenState
+        Links: ChildLinks
+        Live: Set<string>
+    }
+
+    /// What the handlers saw: each start and stop as `start <id>:<key>=<every>`, the key being the one the child's
+    /// handler was handed, and each started instance's emitter under the same label.
+    type Probe = {
+        Log: ResizeArray<string>
+        Emitters: ResizeArray<string * Deliver<Msg>>
+    }
+
+    let probe () : Probe = {
+        Log = ResizeArray()
+        Emitters = ResizeArray()
+    }
+
+    /// The emitter of the latest instance started under `label`.
+    let emitter (probe: Probe) (label: string) : Deliver<Msg> =
+        probe.Emitters |> Seq.filter (fun (l, _) -> l = label) |> Seq.last |> snd
+
+    /// The child's resource handler as child `id` registers it, under the kind `kind`.
+    let handlerOf (kind: string) (probe: Probe) (id: string) (key: ResourceKey) (Every every) : Started<Msg> =
+        let label =
+            sprintf "%s:%s=%d" id (String.concat "/" (ResourceKey.segments key)) every
+
+        {
+            Invocation = {
+                Kind = kind
+                Args = Some(string every)
+                Destination = Local
+            }
+            Start =
+                fun emit ->
+                    probe.Log.Add("start " + label)
+                    probe.Emitters.Add(label, emit)
+
+                    { new IDisposable with
+                        member _.Dispose() = probe.Log.Add("stop " + label)
+                    }
+        }
+
+    let noEffect (_: NoEffect) : Handled<Msg> =
+        invalidOp "the child performs no effects"
+
+    /// Child `id`'s body, erased here, where its types are concrete.
+    let body (probe: Probe) (id: string) : ChildBody<unit, Model> =
+        ChildBody.erase noEffect (handlerOf (id + "/tick") probe id) child
+
+    let childCases: ChildCases<HostMsg, HostEffect, HostResource> = {
+        Msg = ChildMsg
+        TryMsg =
+            function
+            | ChildMsg v -> Some v
+            | _ -> None
+        Effect = ChildEffect
+        TryEffect =
+            function
+            | ChildEffect v -> Some v
+            | LoadChild _ -> None
+        Resource = ChildResource
+        TryResource =
+            function
+            | ChildResource v -> Some v
+            | Own _ -> None
+    }
+
+    let loadCases: LoadCases<HostMsg, HostEffect> = {
+        Msg = Load
+        TryMsg =
+            function
+            | Load answer -> Some answer
+            | _ -> None
+        Effect = LoadChild
+        TryEffect =
+            function
+            | LoadChild id -> Some id
+            | ChildEffect _ -> None
+    }
+
+    let compose (registrations: ChildRegistration<unit, HostMsg, HostEffect, Model> list) =
+        Composition.create {
+            Cases = childCases
+            Registrations = registrations
+            Get = fun (m: HostModel) -> m.Children
+            Set = fun s (m: HostModel) -> { m with Children = s }
+            Flags = fun _ _ -> ()
+            Admit = fun _ _ -> true
+            OnUninitialised = InitialiseAndDeliver
+            OnInitFailed = fun _ _ -> []
+        }
+
+    /// The host's live set: a pure function of its model.
+    let live (m: HostModel) (id: string) : bool = m.Live.Contains id
+
+    /// One route to a child's body: given at registration, or linked through the table.
+    type Route = {
+        Name: string
+        Comp: Composition<unit, HostModel, HostMsg, HostEffect, HostResource, Model>
+        Init: string -> HostModel -> HostModel * Step<HostMsg, HostEffect> list
+        Step: Stamp -> HostMsg -> HostModel -> (HostModel * Step<HostMsg, HostEffect> list) option
+        Resources: HostModel -> Map<ResourceKey, HostResource>
+        Interpreter: Interpreter<HostMsg, HostEffect, HostResource> -> Interpreter<HostMsg, HostEffect, HostResource>
+    }
+
+    /// The route whose children are registered with their bodies.
+    let registered (registrations: ChildRegistration<unit, HostMsg, HostEffect, Model> list) : Route =
+        let comp = compose registrations
+
+        {
+            Name = "registered"
+            Comp = comp
+            Init = Composition.initChild comp
+            Step = Composition.step comp
+            Resources = Composition.resources comp live
+            Interpreter = Composition.interpreter comp
+        }
+
+    /// The route whose children are registered by manifest alone and loaded through `loader`.
+    let linkedWith (loader: ChildLoader<unit, Model>) (ids: string list) : Route =
+        let linking =
+            Linking.create
+                loadCases
+                (fun (m: HostModel) -> m.Links)
+                (fun l (m: HostModel) -> { m with Links = l })
+                (ChildTable())
+                (compose [ for id in ids -> ChildRegistration.manifestOnly (manifest id) ])
+
+        {
+            Name = "linked"
+            Comp = linking.Composition
+            Init = Linking.initChild linking
+            Step = Linking.step linking
+            Resources = Linking.resources linking live
+            Interpreter = Linking.interpreter linking loader
+        }
+
+    /// Both routes over children `ids`, each with its own probe; the linked route's loader answers at once.
+    let routes (ids: string list) : (Route * Probe) list = [
+        let p = probe ()
+        registered [ for id in ids -> ChildRegistration.ofBody (manifest id) (body p id) ], p
+        let q = probe ()
+        linkedWith (fun id reply -> reply (Ok(body q id))) ids, q
+    ]
+
+    /// The host: it opens, shows, hides and drops children; its own `own` resource is listed beside theirs.
+    let host (route: Route) : Component<unit, HostModel, HostMsg, HostEffect, HostResource, int> = {
+        Init =
+            fun () ->
+                {
+                    Children = ChildrenState.empty
+                    Links = ChildLinks.empty
+                    Live = Set.empty
+                },
+                []
+        Update =
+            fun stamp msg model ->
+                match msg with
+                | Open id -> route.Init id model
+                | Show id ->
+                    {
+                        model with
+                            Live = Set.add id model.Live
+                    },
+                    []
+                | Hide id ->
+                    {
+                        model with
+                            Live = Set.remove id model.Live
+                    },
+                    []
+                | Drop id -> Composition.drop route.Comp id model, []
+                | ChildMsg _
+                | Load _ ->
+                    match route.Step stamp msg model with
+                    | Some stepped -> stepped
+                    | None -> model, []
+        Resources = fun model -> Map.add (ResourceKey.constant "own") (Own "clock") (route.Resources model)
+        View = fun _ -> 0
+    }
+
+    /// The host's own interpreter: it starts its own resource, and refuses a child's under a kind nobody registers.
+    let own (probe: Probe) : Interpreter<HostMsg, HostEffect, HostResource> =
+        Interpreter.create
+            [
+                {
+                    tickKind "own" with
+                        Id = "own"
+                        Replies = []
+                }
+            ]
+            (fun _ -> invalidOp "no host effects")
+            (fun _ resource ->
+                match resource with
+                | Own name -> {
+                    Invocation = {
+                        Kind = "own"
+                        Args = Some name
+                        Destination = Local
+                    }
+                    Start =
+                        fun _ ->
+                            probe.Log.Add "start own"
+
+                            { new IDisposable with
+                                member _.Dispose() = probe.Log.Add "stop own"
+                            }
+                  }
+                | ChildResource _ -> {
+                    Invocation = {
+                        Kind = "the host's own line"
+                        Args = None
+                        Destination = Local
+                    }
+                    Start = fun _ -> invalidOp "a child's resource reached the host's own line"
+                  })
+
+    /// A started runtime over `route`, and the reports it makes.
+    let run (route: Route) (probe: Probe) =
+        let reports = ResizeArray<Report<HostMsg, HostEffect, HostResource>>()
+
+        let rt =
+            Runtime(
+                host route,
+                route.Interpreter(own probe),
+                {
+                    Host.create (fun () -> 1L) 1UL ignore with
+                        Report = reports.Add
+                },
+                ()
+            )
+
+        rt.Start()
+        rt, reports
+
+    let send (id: string) (msg: Msg) : HostMsg =
+        ChildMsg(Composition.toChild id (box msg))
+
+    /// The key child `id` lists `key` under in the host.
+    let keyOf (id: string) (key: string) : ResourceKey =
+        ResourceKey.prefix id (ResourceKey.constant key)
+
+    /// The log after its first `n` entries.
+    let since (probe: Probe) (n: int) : string list = probe.Log |> Seq.skip n |> List.ofSeq
+
+    /// Child `id`'s model in `model`.
+    let modelOf (route: Route) (id: string) (model: HostModel) : Model option =
+        ChildrenState.model id (route.Comp.Config.Get model) |> Option.map unbox<Model>
 
 let cases: Case list = [
     case "t1: every registration path recovers a typed child's message on both hosts" (fun expect ->
@@ -2099,4 +2437,421 @@ let cases: Case list = [
             expect "an explicit open asks for the body" (held'.Count = 1)
             (snd held'.[0]) (Ok(Linked.body performed "c" 1))
             expect "and initialises the child when it is linked" (Linked.total strict "c" rt'.Model = Some 0))
+
+    case
+        "law 3: a live child's resource starts under <id>/<key>, and a changed description restarts that key only"
+        (fun expect ->
+            for route, probe in Resourced.routes [ "a" ] do
+                let at what = route.Name + ": " + what
+                let rt, _ = Resourced.run route probe
+                rt.Dispatch(Resourced.Open "a", User "u") |> ignore
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 1)), User "u") |> ignore
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("u", 5)), User "u") |> ignore
+                expect (at "a child that is not live lists nothing") (List.ofSeq probe.Log = [ "start own" ])
+
+                rt.Dispatch(Resourced.Show "a", User "u") |> ignore
+
+                expect
+                    (at "live, each key starts through the child's handler, which is handed the child's own key")
+                    (Resourced.since probe 1 = [ "start a:t=1"; "start a:u=5" ])
+
+                expect
+                    (at "each is listed under <id>/<key>, beside the host's own")
+                    (rt.Running |> Map.toList |> List.map fst = [
+                        Resourced.keyOf "a" "t"
+                        Resourced.keyOf "a" "u"
+                        ResourceKey.constant "own"
+                    ])
+
+                expect
+                    (at "the description is wrapped with the child's id and incarnation")
+                    (Map.tryFind (Resourced.keyOf "a" "t") rt.Running = Some(
+                        Resourced.ChildResource(Composition.toIncarnation "a" 1 (box (Resourced.Every 1)))
+                    ))
+
+                let u = rt.InstanceOf(Resourced.keyOf "a" "u")
+                let before = probe.Log.Count
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 2)), User "u") |> ignore
+
+                expect
+                    (at "a changed description restarts its key")
+                    (Resourced.since probe before = [ "stop a:t=1"; "start a:t=2" ])
+
+                expect (at "and only that key") (u.IsSome && rt.InstanceOf(Resourced.keyOf "a" "u") = u)
+                let before = probe.Log.Count
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("u", 5)), User "u") |> ignore
+                expect (at "the same description listed again starts nothing") (Resourced.since probe before = [])
+                expect (at "no step was refused") (rt.Refusals = [])
+
+            // A child that is live and not yet linked lists nothing, and starts once its body is linked.
+            let probe = Resourced.probe ()
+
+            let held =
+                ResizeArray<string * (Result<ChildBody<unit, Resourced.Model>, string> -> unit)>()
+
+            let route = Resourced.linkedWith (fun id reply -> held.Add(id, reply)) [ "b" ]
+
+            let rt, _ = Resourced.run route probe
+            rt.Dispatch(Resourced.Show "b", User "u") |> ignore
+            rt.Dispatch(Resourced.send "b" (Resourced.Want("t", 3)), User "u") |> ignore
+            expect "linked: the body is asked for and the message held" (held.Count = 1)
+            expect "linked: a live child that is not linked lists nothing" (List.ofSeq probe.Log = [ "start own" ])
+            (snd held.[0]) (Ok(Resourced.body probe "b"))
+
+            expect
+                "linked: once linked, the held message is delivered and the child's resource starts"
+                (Resourced.since probe 1 = [ "start b:t=3" ]))
+
+    case "law 4: a child that leaves the live set has all of its keys stopped and no other child's" (fun expect ->
+        for route, probe in Resourced.routes [ "a"; "b" ] do
+            let at what = route.Name + ": " + what
+            let rt, _ = Resourced.run route probe
+
+            for id in [ "a"; "b" ] do
+                rt.Dispatch(Resourced.Open id, User "u") |> ignore
+                rt.Dispatch(Resourced.Show id, User "u") |> ignore
+                rt.Dispatch(Resourced.send id (Resourced.Want("t", 1)), User "u") |> ignore
+                rt.Dispatch(Resourced.send id (Resourced.Want("u", 2)), User "u") |> ignore
+
+            let others = [ Resourced.keyOf "b" "t"; Resourced.keyOf "b" "u"; ResourceKey.constant "own" ]
+
+            let instances = others |> List.map rt.InstanceOf
+            let before = probe.Log.Count
+            rt.Dispatch(Resourced.Hide "a", User "u") |> ignore
+
+            expect
+                (at "every key of the child that left is stopped, in key order")
+                (Resourced.since probe before = [ "stop a:t=1"; "stop a:u=2" ])
+
+            expect
+                (at "no other child's key is touched, nor the host's own")
+                (instances |> List.forall Option.isSome
+                 && others |> List.map rt.InstanceOf = instances)
+
+            expect (at "what runs is the rest") (rt.Running |> Map.toList |> List.map fst = others)
+
+            expect
+                (at "the child's model is kept")
+                (Resourced.modelOf route "a" rt.Model |> Option.map _.Wanted = Some(Map.ofList [ "t", 1; "u", 2 ]))
+
+            let before = probe.Log.Count
+            rt.Dispatch(Resourced.Show "a", User "u") |> ignore
+
+            expect
+                (at "back in the live set, its keys start again from the kept model")
+                (Resourced.since probe before = [ "start a:t=1"; "start a:u=2" ])
+
+            expect (at "on the same incarnation") (Composition.incarnation route.Comp "a" rt.Model = 1)
+            expect (at "no step was refused") (rt.Refusals = []))
+
+    case "law 5: the same description under the same key in two children is two instances" (fun expect ->
+        for route, probe in Resourced.routes [ "a"; "b" ] do
+            let at what = route.Name + ": " + what
+            let rt, _ = Resourced.run route probe
+
+            for id in [ "a"; "b" ] do
+                rt.Dispatch(Resourced.Open id, User "u") |> ignore
+                rt.Dispatch(Resourced.Show id, User "u") |> ignore
+                rt.Dispatch(Resourced.send id (Resourced.Want("t", 1)), User "u") |> ignore
+
+            expect (at "each child's key starts") (Resourced.since probe 1 = [ "start a:t=1"; "start b:t=1" ])
+            let a = rt.InstanceOf(Resourced.keyOf "a" "t")
+            let b = rt.InstanceOf(Resourced.keyOf "b" "t")
+            expect (at "two instances") (a.IsSome && b.IsSome && a <> b)
+
+            expect (at "the two bare descriptions are equal") (box (Resourced.Every 1) = box (Resourced.Every 1))
+
+            expect
+                (at "the two listed descriptions are not, because each carries its child's id")
+                (Map.tryFind (Resourced.keyOf "a" "t") rt.Running
+                 <> Map.tryFind (Resourced.keyOf "b" "t") rt.Running)
+
+            let before = probe.Log.Count
+            rt.Dispatch(Resourced.send "a" (Resourced.Unwant "t"), User "u") |> ignore
+
+            expect
+                (at "one child unlisting its key stops its own instance")
+                (Resourced.since probe before = [ "stop a:t=1" ])
+
+            expect (at "and not the other's") (rt.InstanceOf(Resourced.keyOf "b" "t") = b)
+            rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 1)), User "u") |> ignore
+            let a' = rt.InstanceOf(Resourced.keyOf "a" "t")
+            expect (at "listed again, it is a third instance") (a'.IsSome && a' <> a && a' <> b)
+            expect (at "no step was refused") (rt.Refusals = []))
+
+    case "law 6: an event from a stopped instance is refused" (fun expect ->
+        for route, probe in Resourced.routes [ "a" ] do
+            let at what = route.Name + ": " + what
+            let rt, _ = Resourced.run route probe
+
+            let ticks () =
+                Resourced.modelOf route "a" rt.Model |> Option.map _.Ticks
+
+            rt.Dispatch(Resourced.Open "a", User "u") |> ignore
+            rt.Dispatch(Resourced.Show "a", User "u") |> ignore
+            rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 1)), User "u") |> ignore
+            let first = Resourced.emitter probe "a:t=1"
+            first "tick" (Resourced.Tick("t", 1))
+            expect (at "an event from a running instance reaches its child") (ticks () = Some [ "t", 1 ])
+            let refused = rt.RefusedAtAcceptance
+            rt.Dispatch(Resourced.Hide "a", User "u") |> ignore
+            first "tick" (Resourced.Tick("t", 2))
+
+            expect
+                (at "an event from the stopped instance is refused at acceptance")
+                (rt.RefusedAtAcceptance = refused + 1)
+
+            expect (at "and never reaches the child") (ticks () = Some [ "t", 1 ])
+
+            rt.Dispatch(Resourced.Show "a", User "u") |> ignore
+            let second = Resourced.emitter probe "a:t=1"
+            first "tick" (Resourced.Tick("t", 3))
+
+            expect
+                (at "started again, the key is a new instance, and the old one stays refused")
+                (rt.RefusedAtAcceptance = refused + 2)
+
+            second "tick" (Resourced.Tick("t", 4))
+            expect (at "the new instance's event reaches the child") (ticks () = Some [ "t", 1; "t", 4 ])
+
+            // Dropped and initialised again: a new incarnation, so a new description and a new instance.
+            let before = probe.Log.Count
+            rt.Dispatch(Resourced.Drop "a", User "u") |> ignore
+
+            expect
+                (at "a dropped child lists nothing, so its keys stop")
+                (Resourced.since probe before = [ "stop a:t=1" ])
+
+            rt.Dispatch(Resourced.Open "a", User "u") |> ignore
+            rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 1)), User "u") |> ignore
+
+            expect
+                (at "the new incarnation's key starts")
+                (Resourced.since probe before = [ "stop a:t=1"; "start a:t=1" ])
+
+            expect
+                (at "wrapped with the new incarnation")
+                (Map.tryFind (Resourced.keyOf "a" "t") rt.Running = Some(
+                    Resourced.ChildResource(Composition.toIncarnation "a" 2 (box (Resourced.Every 1)))
+                ))
+
+            second "tick" (Resourced.Tick("t", 5))
+
+            expect
+                (at "an event from the earlier incarnation's instance is refused")
+                (rt.RefusedAtAcceptance = refused + 3)
+
+            (Resourced.emitter probe "a:t=1") "tick" (Resourced.Tick("t", 6))
+            expect (at "the new incarnation's instance reaches it") (ticks () = Some [ "t", 6 ])
+            expect (at "no step was refused") (rt.Refusals = []))
+
+    case
+        "law 7, resources: a child's resource outside its manifest, or listed outside its id, is refused and nothing starts"
+        (fun expect ->
+            let probe = Resourced.probe ()
+
+            let outside =
+                ChildBody.erase Resourced.noEffect (Resourced.handlerOf "m/elsewhere" probe "m") Resourced.child
+
+            let route =
+                Resourced.registered [ ChildRegistration.ofBody (Resourced.manifest "m") outside ]
+
+            let rt, _ = Resourced.run route probe
+            rt.Dispatch(Resourced.Open "m", User "u") |> ignore
+            rt.Dispatch(Resourced.Show "m", User "u") |> ignore
+            rt.Dispatch(Resourced.send "m" (Resourced.Want("t", 1)), User "u") |> ignore
+
+            expect
+                "a kind outside the child's manifest refuses the step under a kind nobody registers"
+                (rt.Refusals = [ Unregistered "m/elsewhere" ])
+
+            expect "nothing started" (List.ofSeq probe.Log = [ "start own" ])
+
+            expect
+                "the child's model is unchanged"
+                (Resourced.modelOf route "m" rt.Model |> Option.map _.Wanted = Some Map.empty)
+
+            // A host that lists a child's resource under another id, or for a child it does not register.
+            let probe = Resourced.probe ()
+
+            let route =
+                Resourced.registered [ ChildRegistration.ofBody (Resourced.manifest "a") (Resourced.body probe "a") ]
+
+            let misfiled = {
+                route with
+                    Resources =
+                        fun m ->
+                            let listed = route.Resources m
+
+                            if m.Live.Contains "x" then
+                                Map.add
+                                    (Resourced.keyOf "x" "t")
+                                    (Resourced.ChildResource(Composition.toIncarnation "a" 1 (box (Resourced.Every 1))))
+                                    listed
+                            elif m.Live.Contains "z" then
+                                Map.add
+                                    (Resourced.keyOf "z" "t")
+                                    (Resourced.ChildResource(Composition.toIncarnation "z" 1 (box (Resourced.Every 1))))
+                                    listed
+                            else
+                                listed
+            }
+
+            let rt, _ = Resourced.run misfiled probe
+            rt.Dispatch(Resourced.Open "a", User "u") |> ignore
+            rt.Dispatch(Resourced.Show "x", User "u") |> ignore
+            rt.Dispatch(Resourced.Show "z", User "u") |> ignore
+
+            expect
+                "each step is refused under a kind nobody registers"
+                (rt.Refusals = [ Unregistered "a:outside-its-key"; Unregistered "z:unregistered" ])
+
+            expect "nothing started" (List.ofSeq probe.Log = [ "start own" ]))
+
+    case "a throw in one child's Resources is not contained: the host's plan for that step is empty" (fun expect ->
+        let probe = Resourced.probe ()
+
+        let route =
+            Resourced.registered [
+                for id in [ "a"; "b" ] -> ChildRegistration.ofBody (Resourced.manifest id) (Resourced.body probe id)
+            ]
+
+        let rt, reports = Resourced.run route probe
+
+        for id in [ "a"; "b" ] do
+            rt.Dispatch(Resourced.Open id, User "u") |> ignore
+            rt.Dispatch(Resourced.Show id, User "u") |> ignore
+            rt.Dispatch(Resourced.send id (Resourced.Want("t", 1)), User "u") |> ignore
+
+        let before = probe.Log.Count
+        rt.Dispatch(Resourced.send "a" Resourced.Explode, User "u") |> ignore
+
+        expect
+            "the step commits"
+            (rt.Refusals = []
+             && (Resourced.modelOf route "a" rt.Model |> Option.map _.Throws) = Some true)
+
+        expect
+            "the throw is reported"
+            (reports
+             |> Seq.exists (fun r ->
+                 match r with
+                 | ResourcesThrew _ -> true
+                 | _ -> false))
+
+        rt.Dispatch(Resourced.send "b" (Resourced.Want("u", 2)), User "u") |> ignore
+        expect "while it throws, no child's resources change" (Resourced.since probe before = [])
+        expect "so the other child's new key does not start" (not (rt.Running.ContainsKey(Resourced.keyOf "b" "u")))
+        rt.Dispatch(Resourced.Hide "a", User "u") |> ignore
+
+        expect
+            "once the throwing child leaves the live set, the plan is computed again"
+            (Resourced.since probe before = [ "stop a:t=1"; "start b:u=2" ]))
+
+    case
+        "t3: three children loaded on demand start, restart and stop exactly the listed keys as they enter and leave the live set"
+        (fun expect ->
+            let probe: Samples.Desk.Probe = {
+                Log = ResizeArray()
+                Pulses = ResizeArray()
+            }
+
+            let loads = ResizeArray<string>()
+            let linking = Samples.Desk.linking (ChildTable())
+
+            let loader: ChildLoader<unit, string> =
+                fun id reply ->
+                    loads.Add id
+                    Samples.Desk.loader probe id reply
+
+            let rt =
+                Runtime(
+                    Samples.Desk.desk linking,
+                    Samples.Desk.interpreter linking loader,
+                    Host.create (fun () -> 1L) 1UL ignore,
+                    ()
+                )
+
+            rt.Start()
+
+            let step (msg: Samples.Desk.Msg) =
+                let before = probe.Log.Count
+                rt.Dispatch(msg, User "u") |> ignore
+                probe.Log |> Seq.skip before |> List.ofSeq
+
+            let child (id: string) (msg: obj) =
+                Samples.Desk.ChildMsg(Composition.toChild id msg)
+
+            let keys () =
+                rt.Running
+                |> Map.toList
+                |> List.map (fst >> ResourceKey.segments >> String.concat "/")
+
+            let pulse (label: string) =
+                probe.Pulses |> Seq.filter (fun (l, _) -> l = label) |> Seq.last |> snd
+
+            let view id = Linking.view linking id rt.Model
+
+            expect "at start nothing runs" (keys () = [])
+
+            expect
+                "shown, the clock is loaded and its timer starts"
+                (step (Samples.Desk.Show "clock") = [ "start clock/timer every 1000" ])
+
+            expect "the label holds nothing" (step (Samples.Desk.Show "label") = [])
+            expect "the canvas holds nothing while no drag is in progress" (step (Samples.Desk.Show "canvas") = [])
+            expect "each child was loaded once, when first shown" (List.ofSeq loads = [ "clock"; "label"; "canvas" ])
+
+            expect
+                "a drag starts the canvas's listener"
+                (step (child "canvas" (box Samples.Desk.Canvas.DragStart)) = [ "start canvas/pointer" ])
+
+            let pointer =
+                rt.InstanceOf(ResourceKey.prefix "canvas" (ResourceKey.constant "pointer"))
+
+            expect
+                "a changed interval restarts the timer"
+                (step (child "clock" (box (Samples.Desk.Clock.SetInterval 250))) = [
+                    "stop clock/timer every 1000"
+                    "start clock/timer every 250"
+                ])
+
+            expect
+                "and only the timer"
+                (pointer.IsSome
+                 && rt.InstanceOf(ResourceKey.prefix "canvas" (ResourceKey.constant "pointer")) = pointer)
+
+            expect "each key is listed under its child's id" (keys () = [ "canvas/pointer"; "clock/timer" ])
+            let tick = pulse "clock/timer every 250"
+            tick ()
+            expect "a tick reaches the clock" (view "clock" = Some "ticks 1")
+
+            expect
+                "hidden mid-drag, the canvas's listener stops"
+                (step (Samples.Desk.Hide "canvas") = [ "stop canvas/pointer" ])
+
+            expect "and its model is kept" (view "canvas" = Some "dragging, moves 0")
+
+            expect
+                "shown again, the listener starts from the kept model"
+                (step (Samples.Desk.Show "canvas") = [ "start canvas/pointer" ])
+
+            pulse "canvas/pointer" ()
+            expect "a move reaches the canvas" (view "canvas" = Some "dragging, moves 1")
+
+            expect
+                "the drag ends and the listener stops"
+                (step (child "canvas" (box Samples.Desk.Canvas.DragEnd)) = [ "stop canvas/pointer" ])
+
+            expect
+                "hidden, the clock's timer stops"
+                (step (Samples.Desk.Hide "clock") = [ "stop clock/timer every 250" ])
+
+            let refused = rt.RefusedAtAcceptance
+            tick ()
+            expect "a late tick from the stopped timer is refused" (rt.RefusedAtAcceptance = refused + 1)
+            expect "and never reaches the clock" (view "clock" = Some "ticks 1")
+            expect "nothing runs" (keys () = [])
+            expect "nothing was loaded twice" (List.ofSeq loads = [ "clock"; "label"; "canvas" ])
+            expect "no step was refused" (rt.Refusals = []))
 ]
