@@ -34,7 +34,11 @@ type StandIn() =
     let storage = Dictionary<string, string>()
     let elements = HashSet<string>()
     let files = Dictionary<string, string>()
+    let listeners = Dictionary<int, string -> unit>()
+    let everHeard = ResizeArray<string -> unit>()
     let mutable nextInterval = 0
+    let mutable nextListener = 0
+    let mutable address = "https://app.test/"
 
     let areaKey (area: StorageArea) (key: string) =
         (match area with
@@ -74,6 +78,21 @@ type StandIn() =
     member _.Tick() =
         for callback in List.ofSeq intervals.Values do
             callback ()
+
+    /// How many address listeners are registered.
+    member _.Listeners = listeners.Count
+
+    /// The reader moves the address (back, forward, or a fragment link): the address changes, and every registered
+    /// listener hears it, as `popstate` or `hashchange` would.
+    member _.Move(href: string) =
+        address <- href
+
+        for callback in List.ofSeq listeners.Values do
+            callback href
+
+    /// Call the `index`th listener ever registered, whether or not it has been removed: a browser event already
+    /// queued when the listener was taken away.
+    member _.HeardLate(index: int, href: string) = everHeard[index]href
 
     /// The browser, as the performers and the host use it.
     member this.Dom: Dom = {
@@ -126,6 +145,20 @@ type StandIn() =
                         calls.Add(sprintf "clear %d" milliseconds)
                         intervals.Remove id |> ignore
                 }
+        Href = fun () -> address
+        ListenLocation =
+            fun callback ->
+                let id = nextListener
+                nextListener <- nextListener + 1
+                calls.Add "listen"
+                listeners[id] <- callback
+                everHeard.Add callback
+
+                { new IDisposable with
+                    member _.Dispose() =
+                        calls.Add "unlisten"
+                        listeners.Remove id |> ignore
+                }
         Error = fun message -> errors.Add message
     }
 
@@ -141,16 +174,24 @@ type Msg =
     | Run of StandardEffect list
     | Answered of StandardAnswer
     | Ticking of bool
+    | Watching of labels: string list
     | Noop
 
 type Model = {
     Answers: StandardAnswer list
     Ticking: bool
+    Watching: string list
 }
 
 let private runner: Component<unit, Model, Msg, StandardEffect, StandardResource, Model> =
     Component.plain
-        (fun () -> { Answers = []; Ticking = false }, [])
+        (fun () ->
+            {
+                Answers = []
+                Ticking = false
+                Watching = []
+            },
+            [])
         (fun msg model ->
             match msg with
             | Run effects -> model, List.map Do effects
@@ -161,12 +202,15 @@ let private runner: Component<unit, Model, Msg, StandardEffect, StandardResource
                 },
                 []
             | Ticking on -> { model with Ticking = on }, []
+            | Watching labels -> { model with Watching = labels }, []
             | Noop -> model, [])
         (fun model ->
-            if model.Ticking then
-                Map.ofList [ ResourceKey.constant "tick", Every("tick", 1000) ]
-            else
-                Map.empty)
+            Map.ofList [
+                if model.Ticking then
+                    ResourceKey.constant "tick", Every("tick", 1000)
+                for label in model.Watching do
+                    ResourceKey.constant ("location " + label), Location label
+            ])
         id
 
 /// The runner mounted on the browser host over the stand-in, with `decide` and `fuel`.
@@ -226,14 +270,15 @@ let private kindNamed (name: string) =
 let cases: Case list = [
     case "every standard effect has a kind, registered once under the package's prefix" (fun expect ->
         let ids = Standard.kinds |> List.map (fun k -> k.Id)
-        expect "thirteen kinds" (List.length ids = 13)
-        expect "every id is distinct" (List.length (List.distinct ids) = 13)
+        expect "fourteen kinds" (List.length ids = 14)
+        expect "every id is distinct" (List.length (List.distinct ids) = 14)
         expect "every id is under the prefix" (ids |> List.forall (fun id -> id.StartsWith Standard.Prefix))
 
         for effect in every do
             expect (sprintf "%s is registered" (Standard.kindOf effect)) (List.contains (Standard.kindOf effect) ids)
 
         expect "the repeating timer is registered" (List.contains Standard.EveryKind ids)
+        expect "the address is registered" (List.contains Standard.LocationKind ids)
 
         let registered: Result<Gate<StandardEffect, StandardResource>, string> =
             Gate.create Standard.kinds [] (fun _ -> []) Gate.allowAll
@@ -267,7 +312,8 @@ let cases: Case list = [
         is "WriteStorage" [ Standard.Writes ]
         is "RemoveStorage" [ Standard.Writes ]
         is "After" []
-        is "Every" [])
+        is "Every" []
+        is "Location" [ Standard.Reads ])
 
     case "a kind that answers is a call, one that does not is a signal, the repeating timer is a stream" (fun expect ->
         for name in [ "ReadFileBody"; "Confirm"; "ReadStorage"; "After" ] do
@@ -287,6 +333,9 @@ let cases: Case list = [
             expect (name + " is a signal") ((kindNamed name).Shape = Shape.Signal)
 
         expect "Every is a stream" ((kindNamed "Every").Shape = Stream)
+        expect "Location is a stream" ((kindNamed "Location").Shape = Stream)
+        expect "an address is foreign content" ((kindNamed "Location").Answers = Untrusted "location")
+        expect "an address change is its one event" ((kindNamed "Location").Replies = [ "LocationChanged" ])
         expect "a file's body is foreign content" ((kindNamed "ReadFileBody").Answers = Untrusted "file")
         expect "storage is foreign content" ((kindNamed "ReadStorage").Answers = Untrusted "storage")
         expect "a confirmation is the host's" ((kindNamed "Confirm").Answers = FirstParty)
@@ -562,6 +611,72 @@ let cases: Case list = [
             s.Tick()
             expect "no tick after the stop" (List.length r.Model.Answers = 2))
 
+    case "the address is a resource: listing it starts one listener, and a change is delivered" (fun expect ->
+        let s = StandIn()
+        let r = mountOn s
+        r.Dispatch(Watching [ "here" ], User "test") |> ignore
+        expect "one listener" (s.Listeners = 1 && s.Calls = [ "listen" ])
+        expect "no first value: the host reads it as flags" (r.Model.Answers = [])
+        s.Move "https://app.test/b"
+        s.Move "https://app.test/b#part"
+
+        expect
+            "each change, with the new address"
+            (r.Model.Answers = [
+                LocationChanged "https://app.test/b"
+                LocationChanged "https://app.test/b#part"
+            ])
+
+        expect "the address is foreign" (authorOf r (LocationChanged "https://app.test/b") = Some(Foreign "location")))
+
+    case "a push the component made itself is not reported" (fun expect ->
+        let s = StandIn()
+        let r = mountOn s
+        r.Dispatch(Watching [ "here" ], User "test") |> ignore
+        r.Dispatch(Run [ Client(PushState "/pushed") ], User "test") |> ignore
+        expect "pushed" (List.last s.Calls = "push /pushed")
+        expect "not reported" (r.Model.Answers = []))
+
+    case "the address stops when the model stops listing it, and an event after the stop is refused" (fun expect ->
+        let s = StandIn()
+        let r = mountOn s
+        r.Dispatch(Watching [ "here" ], User "test") |> ignore
+        s.Move "https://app.test/a"
+        r.Dispatch(Watching [], User "test") |> ignore
+        expect "the listener is removed" (s.Listeners = 0 && List.tryLast s.Calls = Some "unlisten")
+        s.Move "https://app.test/b"
+        expect "nothing after the stop" (r.Model.Answers = [ LocationChanged "https://app.test/a" ])
+        let refused = r.RefusedAtAcceptance
+        s.HeardLate(0, "https://app.test/late")
+        expect "a late event is refused at acceptance" (r.RefusedAtAcceptance = refused + 1)
+        expect "and changes nothing" (r.Model.Answers = [ LocationChanged "https://app.test/a" ]))
+
+    case "two labels are two listeners" (fun expect ->
+        let s = StandIn()
+        let r = mountOn s
+        r.Dispatch(Watching [ "a"; "b" ], User "test") |> ignore
+        expect "two listeners" (s.Listeners = 2)
+        s.Move "https://app.test/x"
+
+        expect
+            "each reports"
+            (r.Model.Answers = [ LocationChanged "https://app.test/x"; LocationChanged "https://app.test/x" ])
+
+        r.Dispatch(Watching [ "a" ], User "test") |> ignore
+        expect "one left" (s.Listeners = 1)
+        s.Move "https://app.test/y"
+
+        expect
+            "one report"
+            (List.last r.Model.Answers = LocationChanged "https://app.test/y"
+             && List.length r.Model.Answers = 3))
+
+    case "the address is decided as its kind, with its label" (fun expect ->
+        let i = Standard.resourceInvocation (ResourceKey.constant "l") (Location "here")
+        expect "its kind" (i.Kind = Standard.LocationKind)
+        expect "its label" (i.Args = Some "{\"label\":\"here\"}")
+        expect "local" (i.Destination = Local))
+
     case "a kind the gate refuses for the author performs nothing, and the step is refused whole" (fun expect ->
         let s = StandIn()
 
@@ -810,6 +925,52 @@ let private liveCases: Case list = [
             Live.host ignore
 
         expect "the live host reads the browser's clock" (host.Clock() > 0L))
+
+    case "under Node, the live address reads `location.href` and listens to popstate and hashchange" (fun expect ->
+        emitJsStatement
+            ()
+            """
+                const calls = [];
+                const listeners = [];
+                globalThis.__addressCalls = calls;
+                globalThis.window = {
+                    location: { href: 'https://app.test/start' },
+                    addEventListener: (t, f) => { calls.push('add ' + t); listeners.push([t, f]); },
+                    removeEventListener: (t, f) => {
+                        calls.push('remove ' + t);
+                        const i = listeners.findIndex(l => l[0] === t && l[1] === f);
+                        if (i >= 0) { listeners.splice(i, 1); }
+                    }
+                };
+                globalThis.__addressFire = (t, href) => {
+                    globalThis.window.location.href = href;
+                    for (const [type, f] of listeners.slice()) { if (type === t) { f(); } }
+                };
+                globalThis.__addressListeners = () => listeners.length;
+                """
+
+        expect "the flags read" (Live.href () = "https://app.test/start")
+        let dom = Live.dom ()
+        expect "the Dom's read" (dom.Href() = "https://app.test/start")
+        let heard = ResizeArray<string>()
+        let listening = dom.ListenLocation heard.Add
+        expect "two listeners" (emitJsExpr<int> () "globalThis.__addressListeners()" = 2)
+        emitJsStatement () "globalThis.__addressFire('popstate', 'https://app.test/back')"
+        emitJsStatement () "globalThis.__addressFire('hashchange', 'https://app.test/back#x')"
+
+        expect
+            "each change, with the new address"
+            (List.ofSeq heard = [ "https://app.test/back"; "https://app.test/back#x" ])
+
+        listening.Dispose()
+        expect "both removed" (emitJsExpr<int> () "globalThis.__addressListeners()" = 0)
+        emitJsStatement () "globalThis.__addressFire('popstate', 'https://app.test/after')"
+        expect "nothing after the removal" (heard.Count = 2)
+        let calls: string[] = emitJsExpr () "globalThis.__addressCalls"
+
+        expect
+            "the calls, in order"
+            (List.ofArray calls = [ "add popstate"; "add hashchange"; "remove popstate"; "remove hashchange" ]))
 ]
 #else
 let private liveCases: Case list = []

@@ -167,9 +167,10 @@ A view that reads slices of the model takes a store made before the mount (`Moun
 
 `Fuaran.MVU.Browser` performs the effects nearly every browser application needs: the client effects of
 `Fuaran.ClientEffects` (clipboard, navigation, history, focus, download, file read, print, confirm), storage, a one-shot
-timer, and a repeating timer as a resource. Each kind is registered once with its classes (`reads`, `writes`,
-`navigation`, `user-visible`), so a gate decides it; registering a performer permits nothing. An application embeds
-the vocabulary as one case of its effect type, and maps the standard answers into its messages with one function.
+timer, and a repeating timer and the address as resources. Each kind is registered once with its classes (`reads`,
+`writes`, `navigation`, `user-visible`), so a gate decides it; registering a performer permits nothing. An application
+embeds the vocabulary as one case of its effect type, and maps the standard answers into its messages with one
+function.
 
 ```fsharp
 open Fuaran.ClientEffects
@@ -198,6 +199,27 @@ An application whose effects are only the standard ones uses `StandardEffect` as
 `StandardInterpreter.create dom Answered` as its interpreter. Its tests compare the standard effects as values under
 `Fuaran.MVU.Testing`, and run the performers against a stand-in for `Dom` with no browser. A node address (`Focus`,
 `ReadFileBody`) is an element id by default; a view that addresses its nodes another way replaces `Dom.Resolve`.
+
+#### The browser's address
+
+The address is read once as flags and observed as a resource (`DECISIONS.md` D39), so a host that routes by it writes
+no listener of its own. `Live.href ()` gives the first value without an effect; while the model lists
+`Location label`, each `popstate` and `hashchange` arrives as `LocationChanged href`. A push the component made itself
+is not reported, since the component already knows it. The address is foreign content (kind
+`fuaran.mvu.browser/Location`, class `reads`): parse it, never trust it.
+
+```fsharp
+let init (href: string) = { Route = Route.parse href }, []
+
+let update msg model =
+    match msg with
+    | Answered(LocationChanged href) -> { model with Route = Route.parse href }, []
+    | _ -> model, []
+
+let resources model = Map.ofList [ ResourceKey.constant "address", Location "address" ]
+
+let runtime = BrowserHost.mount (Live.host render) app (StandardInterpreter.create (Live.dom ()) Answered) (Live.href ())
+```
 
 ### Composing children whose types the host does not know
 

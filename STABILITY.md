@@ -15,7 +15,8 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 
 Untagged and unpublished. **Class: breaking.** Opened on `0.3.1` as an additive draft (Phase 851) and promoted to
 `0.4.0` by Phase 831 (`DECISIONS.md` D34.3): `DrainBuffer.Push` changes from `unit` to `bool`, and through the `0.x`
-line a breaking change advances the minor.
+line a breaking change advances the minor. Phase 886 (`DECISIONS.md` D39) rides the same number with the second break,
+in `Fuaran.MVU.Browser`: the browser's address as a resource.
 
 - **`Fuaran.MVU.Kernel` — `DrainBuffer.Push` refuses at its ceiling with `bool`, and clamps non-power-of-two growth**
   (Phase 831, `DECISIONS.md` D34.3). `DrainBuffer.Push` now returns `bool` (`true` on accept, `false` when at the
@@ -44,6 +45,25 @@ line a breaking change advances the minor.
 - **`Fuaran.MVU` — a child's body loaded on demand (`Composition.fs`)** (Phase 884, `DECISIONS.md` D38, additive). A
   write-once table, one load kind with its performer, and a `Linking` composition beside Phase 883's that reads bodies
   through the table; no 883 type changed shape and no 883 signature moved (the surface guard reads it as additive).
+- **`Fuaran.MVU.Browser` — the browser's address is a resource (breaking)** (Phase 886, `DECISIONS.md` D39). Two
+  closed unions gain a case and a record gains two fields; the section below is the migration.
+
+### `Fuaran.MVU.Browser` — the browser's address (Phase 886, `DECISIONS.md` D39) — breaking
+
+| Surface | What it is |
+|---|---|
+| `StandardResource.Location of label: string` | New case. While listed, reports each `popstate` and `hashchange`; never the first value, never a `PushState` the component made |
+| `StandardAnswer.LocationChanged of href: string` | New case. The new address, authored `Foreign "location"` |
+| `Dom.Href: unit -> string`, `Dom.ListenLocation: (string -> unit) -> IDisposable` | New fields. The current address, and a listener for both events whose answer removes it |
+| `Standard.LocationKind` | `fuaran.mvu.browser/Location`: a stream, class `reads`, answers `Untrusted "location"`, replies `LocationChanged` |
+| `Live.href ()` | The current address, read once for a host to pass as the component's flags |
+
+**Migration, one line each.** A host that builds a `Dom` by hand (a test stand-in, a custom binding) supplies `Href`
+and `ListenLocation`; one that uses `Live.dom ()` changes nothing. An exhaustive match on `StandardAnswer` gains a
+`LocationChanged` case, and one on `StandardResource` gains a `Location` case (`StandardResource` was a single-case
+union, so a `let (Every(label, ms)) = resource` pattern becomes a `match`). The surface guard reads this as breaking;
+the `0.4.0` draft already carries the class, so `<Version>` does not move. Tested on .NET and under Fable/Node
+(`BrowserLaws`), not proved.
 
 ### `Fuaran.MVU` — erased composition (Phase 883, `DECISIONS.md` D37) — additive
 

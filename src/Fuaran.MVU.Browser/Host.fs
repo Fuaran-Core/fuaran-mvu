@@ -135,8 +135,29 @@ module Live =
                     { new IDisposable with
                         member _.Dispose() = emitJsStatement id "clearInterval($0)"
                     }
+            Href = fun () -> emitJsExpr () "window.location.href"
+            ListenLocation =
+                fun callback ->
+                    let listener: obj =
+                        emitJsExpr callback "(function () { $0(window.location.href); })"
+
+                    emitJsStatement
+                        listener
+                        "window.addEventListener('popstate', $0); window.addEventListener('hashchange', $0)"
+
+                    { new IDisposable with
+                        member _.Dispose() =
+                            emitJsStatement
+                                listener
+                                "window.removeEventListener('popstate', $0); window.removeEventListener('hashchange', $0)"
+                    }
             Error = fun message -> emitJsStatement message "console.error($0)"
         }
+
+    /// The browser's current address, read once for a host to pass as the component's flags (DECISIONS.md D39): the
+    /// first value arrives without an effect, and the `Location` resource reports each change after it. Foreign
+    /// content: whoever wrote the link chose it.
+    let inline href () : string = emitJsExpr () "window.location.href"
 
     /// A browser host over the live DOM, with the browser's clock (`Date.now()`) and a seed drawn from
     /// `crypto.getRandomValues`.

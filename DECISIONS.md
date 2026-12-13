@@ -2193,3 +2193,60 @@ breaking class (held); Phase 883 gave the body-at-registration path, `manifestOn
 sharpened: `manifestOnly` exists and is refused without a table); laws 8 to 10 were absent and no `CompositionLaws`
 case is pinned in `proofs.json`, so no registration outside the law file was needed (held, sharpened); the surface
 guard over 883's and this phase's builds reads 55 additions and no removal (held).
+
+## D39 — The browser's address is a resource for its changes and a host read for its first value (2026-12-13)
+
+Phase 886 (`fuaran-core#886`) lets a component read the browser's address when it starts and be told when it changes,
+through the loop. The standard kinds could push an address (`PushState`, `Navigate`) and could not observe one, so a
+host that routes by the address installed its own `popstate` listener outside the loop, which is the pattern a
+resource exists to replace (D30.1). The consumer it was shaped for is a host with many children that routes between
+them by the address.
+
+### D39.1 — Changes are a resource; the first value is flags
+
+`StandardResource` gains `Location of label: string` and `StandardAnswer` gains `LocationChanged of href: string`.
+While the model lists `Location label`, each `popstate` and `hashchange` arrives as `LocationChanged` with the new
+address; when the model stops listing it the runtime's diff stops it, and an event the browser had already queued
+for it is refused at acceptance (`Revoked`), as for every resource. Two labels at two keys are two listeners. The
+description is a plain union case, so the runtime's diff compares it by structural equality on .NET and under Fable
+alike.
+
+**The resource reports changes only.** It emits nothing when it starts. The first value is read by the host with
+`Live.href ()` and passed as the component's flags, so `init` has the address before the boot render, with no effect
+and no step. **Considered: emitting the current address on start.** Lost: the first value would arrive one step after
+boot, so the boot render would have no route, and a resource re-listed under a new key would emit an address that had
+not changed.
+
+**A push the component made itself is not reported**, since the component already knows it: `PushState` fires neither
+event in a browser, and the resource adds nothing of its own. The resource does not filter what the browser reports,
+so a `Navigate` to the same document that changes only the fragment is reported, because the browser fires
+`hashchange` for it.
+
+### D39.2 — The kind: a stream that reads, and foreign content
+
+The kind is `fuaran.mvu.browser/Location` (`Standard.LocationKind`): shape `Stream`, class `reads` (it reads state the
+model does not hold, as storage and a selected file do, D30.2), no determinism source, and replies `LocationChanged`.
+**Its answer is untrusted content** (`Untrusted "location"`): an address is chosen by whoever wrote the link that led
+here, so the runtime authors each change `Foreign "location"`, and an application parses it and never trusts it. The
+invocation's arguments are the label in canonical text (`{"label":...}`), with a local destination.
+
+### D39.3 — Two `Dom` fields and one `Live` read
+
+`Dom` gains `Href: unit -> string` (the current address) and `ListenLocation: (string -> unit) -> IDisposable` (a
+listener for both events, called back with `window.location.href`, whose answer removes both). `Live.dom ()` binds
+them to `window.location.href` and `window.addEventListener` / `removeEventListener`; `Live.href ()` is the flags read,
+inline as every `Live` function is (D30.5). `IFuaranRuntime`, the kernel and `Runtime.fs` are unchanged.
+
+### D39.4 — The break, and its laws
+
+`StandardResource` and `StandardAnswer` are closed unions that each gain a case, and `Dom` is a record that gains two
+fields: the surface guard reads all three as breaking. The line already carries the breaking `0.4.0` draft (D34.3,
+Phase 831), so `<Version>` does not move. The migration is one line each: a host that builds a `Dom` by hand supplies
+`Href` and `ListenLocation`, and an exhaustive match on `StandardAnswer` or `StandardResource` gains a case.
+
+The laws, against the stand-in on .NET and under Node (`BrowserLaws`): listing the resource starts one listener and
+emits no first value; a scripted change delivers `LocationChanged` with the new address, authored as foreign; a push
+the component made is not reported; removing the resource from the listing removes the listener; an event after the
+stop is refused at acceptance and changes nothing; two labels are two listeners, and dropping one removes one. Under
+Node alone, the live binding is held against stubbed globals: `Live.href` and `Dom.Href` read `location.href`, and the
+listener is added for and removed from both events. What a real browser fires is not run here (D30.9).

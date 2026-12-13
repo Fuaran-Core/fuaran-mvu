@@ -42,6 +42,10 @@ type Dom = {
     Delay: int -> (unit -> unit) -> unit
     /// Run a callback every interval in milliseconds until the answer is disposed.
     Repeat: int -> (unit -> unit) -> IDisposable
+    /// The browser's current address (`window.location.href`).
+    Href: unit -> string
+    /// Call back with the new address on every `popstate` and `hashchange` until the answer is disposed.
+    ListenLocation: (string -> unit) -> IDisposable
     /// Tell the developer something went wrong: the browser host's reports go here.
     Error: string -> unit
 }
@@ -68,6 +72,7 @@ module Performers =
         | Stored _ -> "Stored"
         | Elapsed _ -> "Elapsed"
         | Ticked _ -> "Ticked"
+        | LocationChanged _ -> "LocationChanged"
 
     /// Hand a standard answer over in the application's message type, under the message kind it is.
     let private answering (deliver: Deliver<'msg>) (answer: StandardAnswer -> 'msg) (value: StandardAnswer) =
@@ -172,19 +177,22 @@ module Performers =
                 | After(label, milliseconds) -> after dom answer label milliseconds
     }
 
-    /// The interpreter's line for the standard resource: the repeating timer, started with its emitter and stopped
-    /// when the model stops listing it.
+    /// The interpreter's line for the standard resources, each started with its emitter and stopped when the model
+    /// stops listing it: the repeating timer, and the address, which reports each change and never its first value.
     let start
         (dom: Dom)
         (answer: StandardAnswer -> 'msg)
         (key: ResourceKey)
         (resource: StandardResource)
         : Started<'msg> =
-        let (Every(label, milliseconds)) = resource
-
         {
             Invocation = Standard.resourceInvocation key resource
-            Start = fun emit -> dom.Repeat milliseconds (fun () -> answering emit answer (Ticked label))
+            Start =
+                fun emit ->
+                    match resource with
+                    | Every(label, milliseconds) ->
+                        dom.Repeat milliseconds (fun () -> answering emit answer (Ticked label))
+                    | Location _ -> dom.ListenLocation(fun href -> answering emit answer (LocationChanged href))
         }
 
 /// The standard vocabulary as an interpreter (DECISIONS.md D30.6, and the design's §26 question 10).

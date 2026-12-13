@@ -31,10 +31,15 @@ type StandardEffect =
     /// Answer `Elapsed label` once, after `milliseconds`.
     | After of label: string * milliseconds: int
 
-/// The standard resource (DECISIONS.md D30.1): a repeating timer is long-lived, so it is a resource the model lists
-/// while it wants the ticks, never an effect. It emits `Ticked label` every `milliseconds` until the model stops
-/// listing it.
-type StandardResource = Every of label: string * milliseconds: int
+/// The standard resources (DECISIONS.md D30.1, D39): each is long-lived, so it is a resource the model lists while it
+/// wants the events, never an effect.
+type StandardResource =
+    /// A repeating timer: emits `Ticked label` every `milliseconds` until the model stops listing it.
+    | Every of label: string * milliseconds: int
+    /// The browser's address: emits `LocationChanged` with the new address on each `popstate` and `hashchange` until
+    /// the model stops listing it. A push the component made itself is not reported, and the first value is not
+    /// emitted: a host reads it as flags (`Live.href`). Two labels are two listeners.
+    | Location of label: string
 
 /// Why a file body was not read (DECISIONS.md D30.4).
 type FileReadFailure =
@@ -60,6 +65,9 @@ type StandardAnswer =
     | Elapsed of label: string
     /// The repeating timer `label` ticked.
     | Ticked of label: string
+    /// The browser's address changed to `href` by a `popstate` or a `hashchange`. Foreign content: whoever wrote the
+    /// link chose it.
+    | LocationChanged of href: string
 
 /// The standard kinds and their classes (DECISIONS.md D30.2), and the invocation each standard effect is decided as.
 /// Nothing here touches the browser: this half compiles and is tested on .NET and under Fable.
@@ -105,7 +113,8 @@ module Standard =
 
     /// Every standard kind, each registered once with its classes: the eight client kinds in the vocabulary's
     /// declaration order (their names are its discriminator, `ClientEffect.kind`), the three storage kinds, the
-    /// one-shot timer and the repeating timer. A kind's classes are fixed here; an effect cannot state its own.
+    /// one-shot timer, the repeating timer and the address. A kind's classes are fixed here; an effect cannot state
+    /// its own.
     let kinds: EffectKind list = [
         kind "WriteToClipboard" Shape.Signal [ Writes ] [] FirstParty []
         kind "Navigate" Shape.Signal [ Navigation ] [] FirstParty []
@@ -120,6 +129,7 @@ module Standard =
         kind "RemoveStorage" Shape.Signal [ Writes ] [] FirstParty []
         kind "After" Call [] [ Clock ] FirstParty [ "Elapsed" ]
         kind "Every" Stream [] [ Clock ] FirstParty [ "Ticked" ]
+        kind "Location" Stream [ Reads ] [] (Untrusted "location") [ "LocationChanged" ]
     ]
 
     /// The id of the kind an effect is decided under.
@@ -134,6 +144,10 @@ module Standard =
     /// The id of the repeating timer's kind.
     [<Literal>]
     let EveryKind = Prefix + "Every"
+
+    /// The id of the address's kind.
+    [<Literal>]
+    let LocationKind = Prefix + "Location"
 
     let private areaName (area: StorageArea) : string =
         match area with
@@ -193,12 +207,15 @@ module Standard =
             Destination = destination
         }
 
-    /// The invocation a repeating timer is decided as when the resource plan starts it.
+    /// The invocation a standard resource is decided as when the resource plan starts it.
     let resourceInvocation (_: ResourceKey) (resource: StandardResource) : Invocation =
-        let (Every(label, milliseconds)) = resource
+        let kind, members =
+            match resource with
+            | Every(label, milliseconds) -> EveryKind, [ "label", JStr label; "milliseconds", JInt milliseconds ]
+            | Location label -> LocationKind, [ "label", JStr label ]
 
         {
-            Kind = EveryKind
-            Args = Some(Json.render (JObj [ "label", JStr label; "milliseconds", JInt milliseconds ]))
+            Kind = kind
+            Args = Some(Json.render (JObj members))
             Destination = Local
         }
