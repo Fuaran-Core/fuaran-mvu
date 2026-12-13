@@ -251,11 +251,11 @@ module Shell =
         | NotesMsg of Notes.Msg
         | CounterMsg of Counter.Msg
         | FeedEvent of string
-        | ModuleMsg of moduleId: string * obj
+        | ModuleMsg of ChildValue
 
     type Effect =
         | NotesEffect of Notes.Effect
-        | ModuleEffect of moduleId: string * obj
+        | ModuleEffect of ChildValue
 
     type Resource =
         | NavListener
@@ -263,7 +263,7 @@ module Shell =
         | KeyListener
         | Notifications of token: string
         | NotesFeed
-        | ModuleResource of moduleId: string * obj
+        | ModuleResource of ChildValue
 
     type Model = {
         Active: string
@@ -273,8 +273,125 @@ module Shell =
         Notes: Notes.Model
         Counter: Counter.Model
         Events: string list
-        Modules: Map<string, obj>
+        Modules: ChildrenState
     }
+
+    let private notesSaveKind: EffectKind = {
+        Id = "notes/save"
+        Shape = Call
+        Classes = Set.empty
+        Determinism = Set.empty
+        Answers = FirstParty
+        Replies = []
+    }
+
+    let private notesTeamKind: EffectKind = {
+        Id = "notes/team"
+        Shape = Call
+        Classes = Set.empty
+        Determinism = Set.empty
+        Answers = FirstParty
+        Replies = []
+    }
+
+    let private notesEffect (e: Notes.Effect) : Handled<Notes.Msg> =
+        match e with
+        | Notes.Persist note -> {
+            Invocation = {
+                Kind = "notes/save"
+                Args = Some note.Id
+                Destination = Local
+            }
+            Perform = fun _ -> Signal ignore
+          }
+        | Notes.OpenTeam team -> {
+            Invocation = {
+                Kind = "notes/team"
+                Args = Some team
+                Destination = Local
+            }
+            Perform = fun _ -> Signal ignore
+          }
+
+    let composition: Composition<unit, Model, Msg, Effect, Resource, obj> =
+        Composition.create {
+            Cases = {
+                Msg = ModuleMsg
+                TryMsg =
+                    function
+                    | ModuleMsg v -> Some v
+                    | _ -> None
+                Effect = ModuleEffect
+                TryEffect =
+                    function
+                    | ModuleEffect v -> Some v
+                    | _ -> None
+                Resource = ModuleResource
+                TryResource =
+                    function
+                    | ModuleResource v -> Some v
+                    | _ -> None
+            }
+            Registrations = [
+                ChildRegistration.erasePlain
+                    {
+                        Id = "counter"
+                        Kinds = []
+                        Uses = []
+                    }
+                    Counter.counter
+                |> ChildRegistration.mapView box
+                ChildRegistration.eraseEffects
+                    {
+                        Id = "notes"
+                        Kinds = [ notesSaveKind; notesTeamKind ]
+                        Uses = []
+                    }
+                    notesEffect
+                    Notes.notes
+                |> ChildRegistration.mapView box
+                |> ChildRegistration.withIntercept (
+                    ChildRegistration.intercept (fun (e: Notes.Effect) ->
+                        match e with
+                        | Notes.OpenTeam team -> Some(Then(SetTeam team))
+                        | Notes.Persist _ -> None)
+                )
+            ]
+            Get = fun m -> m.Modules
+            Set = fun s m -> { m with Modules = s }
+            Flags = fun _ _ -> ()
+            Admit = fun _ _ -> true
+            OnUninitialised = InitialiseAndDeliver
+            OnInitFailed = fun _ _ -> []
+        }
+
+    let interpreter: Interpreter<Msg, Effect, Resource> =
+        let own =
+            Interpreter.create
+                [
+                    {
+                        Id = "notes"
+                        Shape = Call
+                        Classes = Set.empty
+                        Determinism = Set.empty
+                        Answers = FirstParty
+                        Replies = []
+                    }
+                ]
+                (fun e ->
+                    match e with
+                    | NotesEffect _ -> {
+                        Invocation = {
+                            Kind = "notes"
+                            Args = None
+                            Destination = Local
+                        }
+                        Perform = fun _ -> Signal ignore
+                      }
+                    | ModuleEffect _ -> invalidOp "erased effects are routed through Composition.interpreter")
+                (fun _ _ -> invalidOp "no resources in shell sample interpreter")
+
+        Composition.interpreter composition own
 
     /// The notes child, lifted under `notes`: its `OpenTeam` effect is an up-call the shell intercepts into
     /// `SetTeam`, every other effect is wrapped.
@@ -294,15 +411,15 @@ module Shell =
         Component.lift
             "counter"
             CounterMsg
-            (fun (_: NoEffect) -> ModuleEffect("counter", box ()))
-            (fun (_: NoResource) -> ModuleResource("counter", box ()))
+            (fun (_: NoEffect) -> ModuleEffect(Composition.toIncarnation "counter" 1 (box ())))
+            (fun (_: NoResource) -> ModuleResource(Composition.toIncarnation "counter" 1 (box ())))
             Counter.counter
 
     let init () : Model * Step<Msg, Effect> list =
         let notes, notesSteps = liftedNotes.Init()
         let counter, counterSteps = liftedCounter.Init()
 
-        {
+        let baseModel = {
             Active = "home"
             Token = None
             Toasts = []
@@ -310,9 +427,15 @@ module Shell =
             Notes = notes
             Counter = counter
             Events = []
-            Modules = Map.empty
-        },
-        notesSteps @ counterSteps
+            Modules = ChildrenState.empty
+        }
+
+        let model1, counterChildSteps =
+            Composition.initChild composition "counter" baseModel
+
+        let model2, notesChildSteps = Composition.initChild composition "notes" model1
+
+        model2, notesSteps @ counterSteps @ counterChildSteps @ notesChildSteps
 
     let update (stamp: Stamp) (msg: Msg) (m: Model) : Model * Step<Msg, Effect> list =
         match msg with
@@ -328,18 +451,10 @@ module Shell =
             let counter, steps = liftedCounter.Update stamp inner m.Counter
             { m with Counter = counter }, steps
         | FeedEvent e -> { m with Events = e :: m.Events }, [ Then(NotesMsg(Notes.Add("event:" + e))) ]
-        | ModuleMsg(id, payload) ->
-            match id with
-            | "counter" ->
-                // The erased route into the counter: the payload is tested for the module's message type on
-                // both hosts (a type test without type arguments, which Fable honours), and a mis-addressed
-                // payload is a failure in update.
-                match payload with
-                | :? Counter.Msg as inner ->
-                    let counter, _ = Counter.counter.Update stamp inner m.Counter
-                    { m with Counter = counter }, []
-                | _ -> failwith "mis-addressed module message"
-            | _ -> m, []
+        | ModuleMsg _ ->
+            match Composition.step composition stamp msg m with
+            | Some stepped -> stepped
+            | None -> m, []
 
     let resources (m: Model) : Map<ResourceKey, Resource> =
         Map.ofList (

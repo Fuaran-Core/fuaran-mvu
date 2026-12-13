@@ -27,6 +27,23 @@ seventh package (`DECISIONS.md` D36), which changes no existing package's surfac
   signature and no proof moved.
 - **`Fuaran.MVU.Remote` — new** (Phase 851, `DECISIONS.md` D36). The remote session; its surface is below. The
   publishing workflow packs and pushes it with the other six.
+- **`Fuaran.MVU` — erased composition (`Composition.fs`)** (Phase 883, `DECISIONS.md` D37, additive). New types and
+  helpers for composing children whose model, message, effect and resource types the host does not know; no
+  existing signature in `Fuaran.MVU` or the kernel moved.
+
+### `Fuaran.MVU` — erased composition (Phase 883, `DECISIONS.md` D37) — additive
+
+| Surface | What it is |
+|---|---|
+| `ChildManifest` | `{ Id: string; Kinds: EffectKind list; Uses: string list }`; `ChildManifest.usingHost`, `ChildManifest.permits` |
+| `ChildBody<'flags, 'view>` | `{ Init; Update; Resources; View; Effect; Resource }` over erased `obj` state, steps, handled effects and started resources; `ChildBody.mapView`, `eraseWith`, and inlined `erase`, `eraseEffects`, `erasePlain` (demanding equality on child effect and resource types) |
+| `ChildValue`, `ChildCases<'msg, 'effect, 'resource>` | `{ Id: string; Incarnation: int; Value: obj }`; host prisms `{ Msg; TryMsg; Effect; TryEffect; Resource; TryResource }` |
+| `UninitialisedPolicy`, `ChildStatus`, `ChildSlot`, `ChildrenState` | `Refuse \| InitialiseAndDeliver`; `Uninitialised \| Ready of obj \| Failed of string`; `{ Incarnation; Status }`; `{ Slots: Map<string, ChildSlot> }` and `ChildrenState.empty`, `trySlot`, `status`, `incarnation`, `model`, `isReady`, `drop`, `reset` |
+| `ChildRegistration<'flags, 'msg, 'effect, 'view>` | `{ Manifest; Body: ChildBody option; Intercept: obj -> Step option }`; `ofBody`, `manifestOnly`, `withIntercept`, inlined `intercept`, `mapView`, and inlined `erase`, `eraseEffects`, `erasePlain`, `usingHost`, `usingHostEffects` |
+| `CompositionConfig`, `Composition` | `{ Cases; Registrations; Get; Set; Flags; Admit; OnUninitialised; OnInitFailed }` and indexed `Composition`; `Composition.create`, `toChild`, `toIncarnation`, `kinds`, `initChild`, `deliver`, `step`, `drop`, `reset`, `view`, `status`, `incarnation`, `interpreter` |
+
+Tested on .NET (`CompositionLaws`, `PortLaws` `port-c 14` to `19`) and under Fable/Node (`tests/Fuaran.MVU.Tests/Node`).
+No proved model is added (`DECISIONS.md` D37.3).
 
 ### `Fuaran.MVU.Remote` (Phase 851, `DECISIONS.md` D36) — new
 

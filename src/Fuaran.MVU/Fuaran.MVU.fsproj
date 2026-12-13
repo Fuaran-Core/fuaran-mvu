@@ -23,6 +23,7 @@
     <Compile Include="Envelope.fs" />
     <Compile Include="Component.fs" />
     <Compile Include="Interpreter.fs" />
+    <Compile Include="Composition.fs" />
     <Compile Include="Decision.fs" />
     <Compile Include="Chain.fs" />
     <Compile Include="Runtime.fs" />

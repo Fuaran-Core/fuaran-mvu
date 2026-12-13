@@ -199,6 +199,41 @@ An application whose effects are only the standard ones uses `StandardEffect` as
 `Fuaran.MVU.Testing`, and run the performers against a stand-in for `Dom` with no browser. A node address (`Focus`,
 `ReadFileBody`) is an element id by default; a view that addresses its nodes another way replaces `Dom.Resolve`.
 
+### Composing children whose types the host does not know
+
+Where a host composes a dynamic set of children whose model, message, effect and resource types it does not name
+(`DECISIONS.md` D37), `Composition` erases each child at an `inline` registration boundary behind a manifest (`Kinds`
+and host `Uses`) and a `ChildBody`:
+
+```fsharp
+type Msg = | ChildMsg of ChildValue | ...
+type Effect = | ChildEffect of ChildValue | ...
+type Resource = | ChildResource of ChildValue | ...
+type Model = { Children: ChildrenState; ... }
+
+let comp =
+    Composition.create {
+        Cases =
+            { Msg = ChildMsg; TryMsg = (function ChildMsg v -> Some v | _ -> None)
+              Effect = ChildEffect; TryEffect = (function ChildEffect v -> Some v | _ -> None)
+              Resource = ChildResource; TryResource = (function ChildResource v -> Some v | _ -> None) }
+        Registrations = [
+            ChildRegistration.erasePlain { Id = "counter"; Kinds = []; Uses = [] } counterComp
+            ChildRegistration.eraseEffects { Id = "notes"; Kinds = [ saveKind ]; Uses = [] } notesEffect notesComp
+        ]
+        Get = (fun m -> m.Children); Set = (fun s m -> { m with Children = s })
+        Flags = (fun _ _ -> ()); Admit = (fun _ _ -> true)
+        OnUninitialised = InitialiseAndDeliver; OnInitFailed = (fun _ _ -> [])
+    }
+
+let interpreter = Composition.interpreter comp ownInterpreter
+// In update: `Composition.step comp stamp msg model` routes `ChildMsg`; `Composition.drop` / `reset` advance incarnations.
+```
+
+Every registration wrapper calling `ChildBody.erase` must stay `inline` down to the concrete message type so Fable's
+type test recovers child messages without warnings, and each child value carries its `Id` and `Incarnation` so
+dropped incarnations never receive late answers.
+
 ## Running
 
 ```
@@ -222,7 +257,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | Path | What it is |
 |---|---|
 | `src/Fuaran.MVU.Kernel/` | The kernel: `Drain.fs`, `Ring.fs`, `Diff.fs`. FSharp.Core only |
-| `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
+| `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Composition.fs` (erased child composition), `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
 | `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
