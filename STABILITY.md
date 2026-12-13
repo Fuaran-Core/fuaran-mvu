@@ -11,9 +11,9 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.4.0 — draft
+## 0.4.0 — released 2026-12-13 as `v0.4.0`
 
-Untagged and unpublished. **Class: breaking.** Opened on `0.3.1` as an additive draft (Phase 851) and promoted to
+**Class: breaking.** Opened on `0.3.1` as an additive draft (Phase 851) and promoted to
 `0.4.0` by Phase 831 (`DECISIONS.md` D34.3): `DrainBuffer.Push` changes from `unit` to `bool`, and through the `0.x`
 line a breaking change advances the minor. Phase 886 (`DECISIONS.md` D39) rides the same number with the second break,
 in `Fuaran.MVU.Browser`: the browser's address as a resource.
