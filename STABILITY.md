@@ -11,12 +11,23 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.3.1 — draft
+## 0.4.0 — draft
 
-Untagged and unpublished. **Class: additive.** It opened as a fix, with no change of contract; Phase 851 adds a
-seventh package (`DECISIONS.md` D36), which changes no existing package's surface and rides the draft (D36.8): on the
-`0.x` line only a breaking change advances the minor, and 0.3.1 is already ahead of every tag.
+Untagged and unpublished. **Class: breaking.** Opened on `0.3.1` as an additive draft (Phase 851) and promoted to
+`0.4.0` by Phase 831 (`DECISIONS.md` D34.3): `DrainBuffer.Push` changes from `unit` to `bool`, and through the `0.x`
+line a breaking change advances the minor.
 
+- **`Fuaran.MVU.Kernel` — `DrainBuffer.Push` refuses at its ceiling with `bool`, and clamps non-power-of-two growth**
+  (Phase 831, `DECISIONS.md` D34.3). `DrainBuffer.Push` now returns `bool` (`true` on accept, `false` when at the
+  ceiling with every slot live and changing nothing), matching `FixedRing.Push` instead of throwing
+  `InvalidOperationException` (`Take` on an empty buffer stays an exception). Growth past half the ceiling clamps to
+  the ceiling rather than refusing early when `capacity * 2 > ceiling`. `DrainBuffer` gains a `(capacity, ceiling)`
+  constructor (bounded between `MinimumCapacity` and `MaximumCapacity`, defaulting to `MaximumCapacity`) and `Ceiling`;
+  the pure decision helper `DrainGrowth` / `DrainGrowth.decide` is exposed beside it so tests reach `MaximumCapacity`
+  without allocating it.
+- **`Fuaran.MVU` — `Queue.push` forwards a growing queue's refusal** (Phase 831). `Queue.push` now returns
+  `buffer.Push item` for `Growing`, so a dispatch past `DrainBuffer`'s ceiling returns `Error QueueFull` and reports
+  `EnvelopeNotAccepted(QueueFull, _, _)` instead of throwing inside a step.
 - **`Fuaran.MVU.Browser` — the `Fuaran.ClientEffects` dependency is 0.1.1.** `Fuaran.ClientEffects` 0.1.0 names its
   Fable sources `fable//<name>` in the package; restore extracts them into `fable/` all the same, and this
   repository's Fable leg has compiled against 0.1.0 on Windows and Linux. 0.1.1 names them `fable/<name>`, with the

@@ -874,7 +874,51 @@ let cases: Case list =
                          | _ -> false)
                      |> Seq.length = 1)
 
-                expect "the other landed" (runtime2.Model.Seen = [ 1; 11 ]))
+                expect "the other landed" (runtime2.Model.Seen = [ 1; 11 ])
+                // A growing queue at its ceiling: clamping admits up to the ceiling, and a push beyond it answers
+                // QueueFull as a bounded ring does, never throwing a host exception.
+                let mutable innerGrowing: Runtime<unit, Model, Msg, Eff, Res, int list> option =
+                    None
+
+                let mutable dispatchResults: Result<int64, NotAccepted> list = []
+
+                let probe3 =
+                    Probe(
+                        answer =
+                            (fun n ->
+                                Signal(fun () ->
+                                    dispatchResults <- [
+                                        innerGrowing.Value.Dispatch(M(n + 10), user)
+                                        innerGrowing.Value.Dispatch(M(n + 20), user)
+                                        innerGrowing.Value.Dispatch(M(n + 30), user)
+                                        innerGrowing.Value.Dispatch(M(n + 40), user)
+                                    ]))
+                    )
+
+                let runtime3, _, reports3 =
+                    start comp2 probe3 (fun h -> {
+                        h with
+                            Queue = Queue.Growing(Fuaran.MVU.Kernel.DrainBuffer(2, 3))
+                    })
+
+                innerGrowing <- Some runtime3
+                expect "initial dispatch accepted" (Result.isOk (runtime3.Dispatch(M 1, user)))
+
+                expect
+                    "three accepted up to the clamped ceiling, fourth refused with QueueFull"
+                    (List.map Result.isOk dispatchResults = [ true; true; true; false ]
+                     && List.last dispatchResults = Error QueueFull)
+
+                expect
+                    "one growing refusal reported as QueueFull"
+                    (reports3
+                     |> Seq.filter (fun r ->
+                         match r with
+                         | EnvelopeNotAccepted(QueueFull, _, _) -> true
+                         | _ -> false)
+                     |> Seq.length = 1)
+
+                expect "the accepted messages drained in order" (runtime3.Model.Seen = [ 1; 11; 21; 31 ]))
         // ---- 8.2 A step --------------------------------------------------------------------------------------
         case
             "rule 4: a chain is first-in first-out: a message, then its follow-ups, each follow-up's own behind them"

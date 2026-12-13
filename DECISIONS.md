@@ -1742,6 +1742,22 @@ with a proved array ring; this change is kept to the bound.
 The alternative, **checked arithmetic throughout**, lost: below the bound it can never fire, and above it the error it
 raises names an overflow rather than the bound.
 
+**Amended 2026-12-13 (fuaran-core#831):** `DrainBuffer.Push` now returns `bool` (`false` at the ceiling when every slot
+is live, leaving the buffer unchanged), matching `FixedRing.Push` instead of throwing `InvalidOperationException`, and
+`Queue.push` in `Fuaran.MVU` forwards that refusal so the runtime answers `Error QueueFull` and
+`EnvelopeNotAccepted(QueueFull, _, _)` rather than failing with a host exception (`Take` on an empty buffer stays a
+caller's defect). Growth when `capacity < ceiling` and `capacity * 2 > ceiling` now clamps to `ceiling` instead of
+refusing early, and at `capacity = ceiling` with `live < ceiling` (`read > 0`) compacts in place so the buffer still
+admits up to `ceiling` items. To reach the ceiling in tests without allocating `2^30` slots, the growth decision is
+extracted into the pure `DrainGrowth.decide` function (tested directly against `MaximumCapacity` = `2^30` and
+non-power-of-two capacities such as `100` and `600_000_000`) AND `DrainBuffer` adds a `(capacity, ceiling)` constructor
+(bounded to `MinimumCapacity .. MaximumCapacity`, defaulting `ceiling` to `MaximumCapacity`) so `DrainBuffer` laws
+and runtime dispatch laws exercise real clamping and ceiling refusal end to end. `BrowserHost` (`Host.fs`) uses
+`Queue.growing 16` and `Queue.isEmpty` and delegates pushes to `Runtime`, so it needs no change (`BrowserHost.describe`
+silences `QueueFull` as an acceptance refusal per D30.7). `proofs/Drain.fst` models unbounded integers and cannot state a
+refusal at the ceiling, so its header comment states the `bool` refusal and the model/extraction stay unchanged; the
+`0.3.1` draft slot promotes to `0.4.0` (breaking).
+
 ### D34.4 — The runtime's drain bound, parked steps and refusals are bounded by its fuel
 
 Three of the runtime's quantities had no bound a host could rely on:

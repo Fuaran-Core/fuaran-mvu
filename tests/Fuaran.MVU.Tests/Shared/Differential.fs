@@ -54,7 +54,7 @@ let private drainCases = [
                 |> List.choose (fun s ->
                     match s with
                     | Some v ->
-                        buffer.Push v
+                        expect (sprintf "seed %d: push accepted below ceiling" seed) (buffer.Push v)
                         None
                     | None -> Some(buffer.Pop()))
 

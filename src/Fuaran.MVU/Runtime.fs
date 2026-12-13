@@ -36,9 +36,9 @@ module Fuel =
         Refusals = 1024
     }
 
-/// The queue a host chooses once (DECISIONS.md D25.2): growing, for a single-threaded host and for .NET
-/// under the host's lock; bounded, for a server connection or a device, where a push onto a full queue is
-/// refused and the producer is told.
+/// The queue a host chooses once (DECISIONS.md D25.2, D34.3): growing, for a single-threaded host and for .NET
+/// under the host's lock, growing up to `DrainBuffer.MaximumCapacity` (or its configured ceiling) and refusing beyond;
+/// bounded, for a server connection or a device, where a push onto a full queue is refused and the producer is told.
 type Queue<'item> =
     | Growing of DrainBuffer<'item>
     | Bounded of FixedRing<'item>
@@ -53,9 +53,7 @@ module Queue =
 
     let push (item: 'item) (queue: Queue<'item>) : bool =
         match queue with
-        | Growing buffer ->
-            buffer.Push item
-            true
+        | Growing buffer -> buffer.Push item
         | Bounded ring -> ring.Push item
 
     let pop (queue: Queue<'item>) : 'item option =

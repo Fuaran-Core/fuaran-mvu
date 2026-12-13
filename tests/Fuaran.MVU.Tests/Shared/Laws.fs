@@ -25,7 +25,7 @@ let private drainCases = [
             for step in script seed 300 (4 + seed % 5) do
                 match step with
                 | Some item ->
-                    buffer.Push item
+                    expect (sprintf "seed %d: push accepted" seed) (buffer.Push item)
                     reference <- reference @ [ item ]
                 | None ->
                     let expected, rest =
@@ -42,12 +42,12 @@ let private drainCases = [
         let buffer = DrainBuffer<int>(2)
 
         for item in 1..5 do
-            buffer.Push item
+            expect "push accepted" (buffer.Push item)
 
         expect "first" (buffer.Pop() = Some 1)
         // The yield: nothing happens to the buffer between two drains.
         for item in 6..8 do
-            buffer.Push item
+            expect "push accepted" (buffer.Push item)
 
         let drained = List.init buffer.Count (fun _ -> buffer.Take())
         expect "the rest in order" (drained = [ 2; 3; 4; 5; 6; 7; 8 ])
@@ -78,6 +78,76 @@ let private drainCases = [
                     ex.Message
 
             expect (sprintf "capacity %d: %s" capacity refused) (refused.Contains "at most 1073741824"))
+    case
+        "drain: a non-power-of-two capacity clamps cleanly to the ceiling and admits items up to the ceiling"
+        (fun expect ->
+            // [MVU-E5]: growth must clamp to the ceiling instead of refusing early when capacity * 2 > ceiling.
+            let maxCap = DrainBuffer<int>.MaximumCapacity
+            expect "clamps 600M to 2^30" (DrainGrowth.decide maxCap 600_000_000 400_000_000 = DrainGrowth.Grow maxCap)
+
+            expect
+                "clamps 100 * 2^23 to 2^30"
+                (DrainGrowth.decide maxCap 838_860_800 500_000_000 = DrainGrowth.Grow maxCap)
+
+            expect "doubles below half ceiling" (DrainGrowth.decide maxCap 100 51 = DrainGrowth.Grow 200)
+            expect "compacts at half ceiling" (DrainGrowth.decide maxCap maxCap (maxCap / 2) = DrainGrowth.Compact)
+
+            expect
+                "compacts at ceiling when room remains"
+                (DrainGrowth.decide maxCap maxCap (maxCap - 1) = DrainGrowth.Compact)
+
+            expect
+                "refuses when all ceiling slots are live"
+                (DrainGrowth.decide maxCap maxCap maxCap = DrainGrowth.Refuse)
+
+            let buffer = DrainBuffer<int>(3, 4)
+            expect "push 1" (buffer.Push 1)
+            expect "push 2" (buffer.Push 2)
+            expect "push 3" (buffer.Push 3)
+            expect "capacity before clamp" (buffer.Capacity = 3)
+            expect "push 4 clamps to ceiling 4" (buffer.Push 4)
+            expect "capacity clamped to 4" (buffer.Capacity = 4)
+            expect "count is 4" (buffer.Count = 4)
+            expect "drains in order" ([ for _ in 1..4 -> buffer.Take() ] = [ 1; 2; 3; 4 ])
+
+            // Also check compaction at the ceiling when read > 0 leaves free slots at the front.
+            let shifted = DrainBuffer<int>(4, 4)
+            expect "s1" (shifted.Push 1)
+            expect "s2" (shifted.Push 2)
+            expect "s3" (shifted.Push 3)
+            expect "pop oldest" (shifted.Pop() = Some 1)
+            expect "s4" (shifted.Push 4)
+            expect "s5 compacts at ceiling" (shifted.Push 5)
+            expect "shifted count is 4" (shifted.Count = 4)
+            expect "shifted drains in order" ([ for _ in 1..4 -> shifted.Take() ] = [ 2; 3; 4; 5 ]))
+    case "drain: a push once at the ceiling that needs a longer array changes nothing and is refused" (fun expect ->
+        let buffer = DrainBuffer<int>(3, 4)
+
+        for item in 1..4 do
+            expect (sprintf "push %d accepted" item) (buffer.Push item)
+
+        expect "push past ceiling is refused" (not (buffer.Push 5))
+        expect "count unchanged" (buffer.Count = 4)
+        expect "capacity unchanged" (buffer.Capacity = 4)
+        expect "next pop answers the oldest item" (buffer.Pop() = Some 1)
+        expect "room freed admits the next push" (buffer.Push 5)
+        expect "remaining items in order" ([ for _ in 1..4 -> buffer.Take() ] = [ 2; 3; 4; 5 ])
+        expect "empty after" buffer.IsEmpty)
+    case "drain: a ceiling outside MinimumCapacity..MaximumCapacity or below capacity is refused" (fun expect ->
+        for cap, ceil, expected in
+            [
+                1, 1, "between 2 and 1073741824"
+                2, 1073741825, "between 2 and 1073741824"
+                5, 4, "at most 4"
+            ] do
+            let refused =
+                try
+                    DrainBuffer<int>(cap, ceil) |> ignore
+                    "made"
+                with ex ->
+                    ex.Message
+
+            expect (sprintf "cap %d ceiling %d: %s" cap ceil refused) (refused.Contains expected))
 ]
 
 let private ringCases = [
