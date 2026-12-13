@@ -329,8 +329,8 @@ is refused. A throw in one child's `Resources` is not contained: the host's plan
 pwsh ./run.ps1
 ```
 
-Needs PowerShell 7, the .NET SDK that `global.json` pins, and Node. Six stages: tools, format, build,
-tests (the Expecto suite — the kernel's laws, the prototype's checks ported, the runtime's rules and the
+Needs PowerShell 7, the .NET SDK that `global.json` pins, and Node. Seven stages: tools, format, build,
+pack (the seven packages, which the package tests read), tests (the Expecto suite — the kernel's laws, the prototype's checks ported, the runtime's rules and the
 ladder — then the prototype scripts), proofs (the pinned proof kit verifies the six models, holds the
 committed oracle to a fresh extraction and runs the differential hosts on .NET and under Node) and fable
 (every law, the session log's included, and all three differentials under Node, then the React adapter's laws
