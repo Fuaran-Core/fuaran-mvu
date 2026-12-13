@@ -455,75 +455,46 @@ let private portC = [
     case "port-c 14: erased: boxed effect values still compare with =" (fun expect ->
         expect
             "equal"
-            (Shell.ModuleEffect("counter", box (Notes.Persist { Id = "1"; Text = "a"; At = 1L })) = Shell.ModuleEffect(
-                "counter",
-                box (Notes.Persist { Id = "1"; Text = "a"; At = 1L })
+            (Shell.ModuleEffect(
+                Composition.toIncarnation "notes" 1 (box (Notes.Persist { Id = "1"; Text = "a"; At = 1L }))
+            ) = Shell.ModuleEffect(
+                Composition.toIncarnation "notes" 1 (box (Notes.Persist { Id = "1"; Text = "a"; At = 1L }))
             )))
     case "port-c 15: erased: a wrong-typed box compiles and is simply unequal" (fun expect ->
         expect
             "unequal"
-            (Shell.ModuleEffect("counter", box 1)
-             <> Shell.ModuleEffect("counter", box (Notes.Persist { Id = "1"; Text = "a"; At = 1L }))))
+            (Shell.ModuleEffect(Composition.toIncarnation "notes" 1 (box 1))
+             <> Shell.ModuleEffect(
+                 Composition.toIncarnation "notes" 1 (box (Notes.Persist { Id = "1"; Text = "a"; At = 1L }))
+             )))
     case "port-c 16: erased: the interpreter still gets the module's real invocation" (fun expect ->
-        let describe (e: Shell.Effect) : Invocation =
-            match e with
-            | Shell.ModuleEffect(id, payload) ->
-                match payload with
-                | :? Notes.Effect as inner ->
-                    match inner with
-                    | Notes.Persist _ -> {
-                        Kind = id + ".save"
-                        Args = None
-                        Destination = Local
-                      }
-                    | Notes.OpenTeam _ -> {
-                        Kind = id + ".team"
-                        Args = None
-                        Destination = Local
-                      }
-                | _ -> {
-                    Kind = id + ".unknown"
-                    Args = None
-                    Destination = Local
-                  }
-            | Shell.NotesEffect _ -> {
-                Kind = "notes"
-                Args = None
-                Destination = Local
-              }
+        let handled =
+            Shell.interpreter.Effect(
+                Shell.ModuleEffect(
+                    Composition.toIncarnation "notes" 1 (box (Notes.Persist { Id = "1"; Text = "a"; At = 1L }))
+                )
+            )
 
-        let inv =
-            describe (Shell.ModuleEffect("counter", box (Notes.Persist { Id = "1"; Text = "a"; At = 1L })))
-
-        expect "Kind = counter.save" (inv.Kind = "counter.save"))
+        expect "Kind = notes/save" (handled.Invocation.Kind = "notes/save"))
     case "port-c 17: erased: an up-call intercepted through the registered projection" (fun expect ->
-        // The erased route: a module's boxed effect is projected by the module's registration.
-        let projections: Map<string, obj -> Shell.Msg option> =
-            Map.ofList [
-                "notes",
-                (fun (o: obj) ->
-                    match o with
-                    | :? Notes.Effect as e ->
-                        (match e with
-                         | Notes.OpenTeam t -> Some(Shell.SetTeam t)
-                         | _ -> None)
-                    | _ -> None)
-            ]
+        let intercepted =
+            Shell.composition.ById.["notes"].Intercept(box (Notes.OpenTeam "t-9"))
 
-        let intercepted = projections.["notes"] (box (Notes.OpenTeam "t-9"))
-        expect "projected to SetTeam" (intercepted = Some(Shell.SetTeam "t-9")))
+        expect "projected to SetTeam" (intercepted = Some(Then(Shell.SetTeam "t-9"))))
     case "port-c 18: erased: child resource key prefixed by module id" (fun expect ->
         let prefixed =
             Component.prefixResources
                 "notes"
-                (fun (r: NoResource) -> Shell.ModuleResource("notes", box r))
+                (fun (r: NoResource) -> Shell.ModuleResource(Composition.toIncarnation "notes" 1 (box r)))
                 (Map.ofList [ ResourceKey.constant "feed", NoResource ])
 
         expect "notes/feed" (Map.containsKey (ResourceKey [ "notes"; "feed" ]) prefixed))
     case "port-c 19: erased: a mis-addressed message fails in update, which refuses the step" (fun expect ->
         let run = shell ()
         let before = run.Model
-        run.Send(Shell.ModuleMsg("counter", box "not a counter message")) |> ignore
+
+        run.Send(Shell.ModuleMsg(Composition.toChild "counter" (box "not a counter message")))
+        |> ignore
 
         expect
             "the step was refused"

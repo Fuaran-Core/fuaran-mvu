@@ -409,6 +409,10 @@ library uses, and how wide an id is, are not decided. Nothing here ran as JavaSc
 is done at dispatch by an adapter, not by a runtime that owns acceptance. The erased composition, a
 host with a dynamic set of modules, was not ported.
 
+**Amended 2026-12-13 (`fuaran-core#883`, D37).** The erased composition is now library code in
+`src/Fuaran.MVU/Composition.fs`. `Samples.fs` builds Port C's erased route on it with its own type
+tests and map deleted, and `PortLaws.fs` `port-c 14` to `19` now exercise the library.
+
 ## D24 — A follow-up has a seed of its own (2026-11-12)
 
 D23 put a fourth condition to the operator, and it is ruled. It joins the three of D21.
@@ -2021,3 +2025,88 @@ Fable is not claimed.
 and runtime surface is enough without a renderer adapter or a placement bridge (held, D36.1); the event call can be
 marked never batched in the form a binding reads (sharpened: Core's contract method cannot carry the mark at the
 pin, so the package states it as data, D36.4).
+
+## D37 — The erased composition: child manifests, inlined message recovery and incarnation identity (2026-12-13)
+
+Phase 883 (`fuaran-core#883`) adds `src/Fuaran.MVU/Composition.fs` so a host with many children whose
+model, message, effect and resource types it does not know can compose them through library code rather
+than writing unchecked boxing of its own. `Component.lift` covers children whose types the parent names;
+`Composition` covers children addressed by id whose types are erased behind `ChildBody<'flags, 'view>`,
+registered through `ChildRegistration` with `ChildManifest`.
+
+### D37.1 — Identity as id, incarnation and value, and the two host divergences
+
+Two probes on .NET 10 and Fable 5.0.0 under Node (captured as the 21 cases of Law 1 in
+`tests/Fuaran.MVU.Tests/Shared/CompositionLaws.fs`) establish how erased values compare on the two
+hosts:
+
+- **19 of 21 boxed-equality cases agree across hosts.** Named union and record types keep distinct
+  runtime identities on both hosts even when two types share identical shapes and fields, and `ResourceDiff.plan`
+  keeps or restarts erased descriptions consistently on both hosts when keyed with the child's id.
+- **Two cases diverge between .NET and Fable:** `box 1 = box 1.0` is `false` on .NET and `true` under
+  Fable, and one generic value instantiated at two type arguments (`EqGeneric<int>.Marker "k"` against
+  `EqGeneric<string>.Marker "k"`) is `false` on .NET and `true` under Fable. In addition, a generic
+  label-compared effect type (Law 11) compares equal across distinct child message types on both hosts.
+
+Because of those divergences, an erased value is never compared bare: the host's message, effect and
+resource cases carry `ChildValue = { Id: string; Incarnation: int; Value: obj }`. Two children or two
+incarnations with identical boxed payloads always compare unequal on both hosts, and child effect and
+resource types must be unions, records or other non-numeric equality types (enforced with
+`when 'ceffect: equality and 'cresource: equality` at erasure).
+
+`ChildrenState` keeps each child's `Incarnation` monotonically increasing across `ChildrenState.drop` and
+`ChildrenState.reset` while clearing its model (`Status = Uninitialised`) and keeping its body. A
+message carrying an explicit incarnation (`Incarnation > 0`, emitted by `Init`, `Update` follow-ups,
+effect answers or resource events) must match a `Ready` slot at that exact incarnation; an answer arriving
+for an earlier incarnation after drop or re-initialisation is refused (`UpdateThrew`), never reaching the
+new incarnation and never re-initialising a dropped child (Law 15).
+
+### D37.2 — The inlining rule and the Fable warning text
+
+Under Fable 5.0.0, a runtime type test (`:? 'cmsg`) succeeds only when `'cmsg` is concrete at the test.
+When a type test reaches `'cmsg` inside a non-inlined generic function, or inside an `inline` function
+called through a generic function that is not inlined, Fable emits:
+
+```text
+warning FABLE: Cannot type test (evals to false): generic parameters
+```
+
+(an error in this repository under `TreatWarningsAsErrors`) and compiles the test to `false`, causing
+every message delivery to fail on the Node leg while still passing on .NET. Furthermore, testing `:? 'ceffect`
+when `'ceffect` is itself a generic type emits `warning FABLE: Generic args are ignored in type testing`.
+
+**Rule:** `ChildBody.erase` and every public registration wrapper (`ChildBody.eraseEffects`,
+`ChildBody.erasePlain`, `ChildRegistration.erase`, `ChildRegistration.eraseEffects`,
+`ChildRegistration.erasePlain`, `ChildRegistration.usingHost`, `ChildRegistration.usingHostEffects`) are
+`inline` and build the concrete `(fun o -> match o with :? 'cmsg as m -> Some m | _ -> None)` closure at
+the concrete call boundary, passing it into `ChildBody.eraseWith`. Every caller between the concrete child
+message type and the erase function must likewise be `inline` (or pass the recovery function explicitly
+via `ChildBody.eraseWith`). `Effect` and `Resource` unbox within the child's own slot without running
+generic type tests.
+
+### D37.3 — Manifests, containment, admission and lifecycle
+
+- **Kinds are fixed at interpreter creation:** `Composition.kinds` collects the host's kinds and every
+  registered `ChildManifest.Kinds`. `Composition.interpreter` checks each child effect invocation against
+  the emitting child's `Kinds` and `Uses` and maps anything outside the manifest to an unregistered
+  kind so `Runtime.fs` refuses the step whole (`Refusal.Unregistered`) with nothing performed (Law 7).
+  `Runtime.fs`, `Gate.fs`, `Component.fs` and the kernel are unchanged.
+- **Lazy flags and admission:** `Flags` is evaluated from the host's current model at the moment a child
+  is initialised (Law 13). `Admit` guards external/unpinned messages (`Incarnation = 0`) and explicit
+  `initChild`: a message from outside for an unadmitted child is not delivered and initialises nothing
+  (Law 16).
+- **Uninitialised policy and contained `Init`:** `UninitialisedPolicy` lets a host choose between
+  refusing a message for an uninitialised child (`Refuse`) or initialising then delivering
+  (`InitialiseAndDeliver`, only when `Body` is present, Law 12). A throwing `Init` marks only that child
+  `Failed` with its error message, emits the host's `OnInitFailed` steps and commits the host's step
+  (Law 14); a throw inside a child's `Update` keeps the runtime's existing `UpdateThrew` rule.
+- **No proved model:** `Composition.fs` sits above `Component` and `Runtime`, so its claims are laws on
+  .NET and Fable/Node (`CompositionLaws.fs` and `PortLaws.fs` `port-c 14` to `19`), not proved kernel
+  models.
+
+**Premises checked**, at `b7d3d91`: `<Version>` 0.3.1 is the untagged additive draft above `v0.3.0`
+(held); `Samples.fs` held the only erased route in `Shell` and `PortLaws.fs` `port-c 14` to `19` are
+pinned by exact name in `proofs.json` (held, sharpened on keeping those case names on `Ladder.fs`); the
+21 boxed-equality cases agree in 19 and diverge in `box 1 = box 1.0` and generic type arguments (held);
+Fable's non-inlined type-test failure and warning text held, sharpened to keep generic type tests off
+`Effect` and `Resource` so generic shared effect types compile with zero warnings.
