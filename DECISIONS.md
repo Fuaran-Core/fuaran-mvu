@@ -2110,3 +2110,86 @@ pinned by exact name in `proofs.json` (held, sharpened on keeping those case nam
 21 boxed-equality cases agree in 19 and diverge in `box 1 = box 1.0` and generic type arguments (held);
 Fable's non-inlined type-test failure and warning text held, sharpened to keep generic type tests off
 `Effect` and `Resource` so generic shared effect types compile with zero warnings.
+
+## D38 — A child's body loaded on demand: loading is linking, through a write-once table (2026-12-13)
+
+Phase 884 (`fuaran-core#884`) lets a host with many children register a child by its manifest alone and fetch the
+child's code the first time it is needed, with `update` still a function of its arguments. Phase 883 shipped
+`ChildRegistration.manifestOnly`, but nothing could fill it: `Composition.deliver` refused a message for such a child,
+and law 12 pins that refusal for a composition without a table.
+
+### D38.1 — Loading is linking, and the answer carries the id only
+
+Loading code is an effect, and a body is a record of functions. Carrying the body in the answering message and
+holding it in the model was the alternative; it is declined because a message holding functions cannot be compared,
+encoded or logged, and the runtime needs all three of a message (D7: this library never evaluates behaviour carried
+as data). So the load kind's performer links the body into a table the host owns, and the message that answers
+carries the child's id and nothing else (`ChildLoad`): `Loaded of id`, `LoadFailed of id * reason`, or
+`AlreadyLinked of id`.
+
+The table (`ChildTable`) is **write-once**: `Link` adds a body under an id that has none and refuses one that has
+(`false`, the table unchanged), and nothing is ever removed or replaced. So the body an id resolves to never changes
+once linked, and reading it is reading code, as calling any function is. A refused second body reaches the host as
+a message, `AlreadyLinked`, and changes nothing (law 8). A failed load, and a loader that throws, reach it as
+`LoadFailed` with the id and the reason (law 9).
+
+**`update` reads a body only for an id the host's own model says is linked.** The table is written by the performer,
+outside the step, before the answer is delivered; the model records the link when the answer is received. A step
+that read the table for an id the model had not recorded would depend on when a fetch completed, not on the messages.
+Reading only recorded ids is what makes the same messages against the same table give the same models and the same
+effects (law 10). Its falsifier is in the law: the recorded messages replayed against a table that never held the
+bodies are refused at the first answer (`UpdateThrew`), never answered with other code. A replay therefore needs the
+bodies it ran against in the table first; a host that keeps a log with children loaded on demand owns that.
+
+`Loaded` and `AlreadyLinked` say the same thing about the table (it holds a body for the id), so both record the link.
+That is why the performer answers `AlreadyLinked` straight from the table, without calling the loader, when the id is
+already linked, and why an answer for an id the model already records as linked changes nothing.
+
+### D38.2 — Beside Phase 883's composition, not inside it
+
+The link state is held in the host's model (`ChildLinks`, through the host's `Get` and `Set`) and the table beside it
+(`Linking`, built by `Linking.create` over a `Composition`). Phase 883's records and unions do not change: the surface
+guard reads a field added to a record or a case added to a closed union as breaking, and this phase is additive on
+883's surface. So `ChildStatus` does not gain a loading case, `ChildrenState` does not gain a loaded set, and
+`CompositionConfig` does not gain a table. 883's `deliver` and `interpreter` are now `deliverWith` and
+`interpreterWith` over a body resolver (internal), with the public functions passing the registration's body exactly
+as before; `Linking.deliver` and `Linking.interpreter` pass the table's.
+
+A body given at registration is linked when `Linking.create` runs, so a host whose children are all present at start
+never loads, and the rest of the contract is the same for both paths. A table that already holds another body under a
+registered id is refused at creation.
+
+### D38.3 — One kind, its performer, and the host's choice for a child not yet linked
+
+- **The kind** is `Linking.kind`: `fuaran.mvu/load-child`, a call answered by exactly one `ChildLoad`, determinism
+  `Network` (the answer depends on the host's loader), replies `loaded`, `load-failed`, `already-linked`.
+  `Linking.interpreter` registers it beside the host's kinds and the manifests', so the interpreter's kinds are still
+  fixed when it is created. Its performer is handed the host's loader (`ChildLoader`: an id, and a callback taking
+  the body or a reason) and does not know how code is fetched. A load for an id no registration names is refused
+  whole as an unregistered kind.
+- **The host's choice from Phase 883 holds.** Under `Refuse`, a message for a child that is not initialised is refused
+  and nothing is asked for; `Linking.initChild` asks for the body and initialises the child when it is linked. Under
+  `InitialiseAndDeliver`, the message is held in the model (`Requested of held`) and the body asked for once; later
+  demands join the held messages and ask nothing more. When the body is linked the child is initialised with flags
+  read from the host's model at that moment (D37.3) and handed the held messages in order, each with a stamp split
+  from the answer's by its position.
+- **Delivering the held messages is part of starting the child.** A throw while they are delivered, or a held message
+  that is not the child's, fails that child as a throwing `Init` does (`Failed`, the host's `OnInitFailed` steps,
+  none of the child's own steps), and the host's step commits with the link recorded. Refusing the whole step instead,
+  the runtime's rule for a throw in `update`, would leave the child `Requested` with the same held messages and the
+  body in the table, and every later answer would meet the same throw. The rule for a ready child is unchanged.
+- **A failed load is retried on demand.** `LoadFailed` records the reason (`LinkFailed`) and drops the held
+  messages; the next message or `initChild` for that child asks again. A late failure for an id already linked
+  changes nothing.
+- **Admission** is read again when the body is linked: a child the host no longer admits is linked and not
+  initialised, and its held messages are dropped (D37.3).
+
+No message type gains a function, and nothing in the kernel, `Runtime.fs` or `Gate.fs` changed. As in D37.3, the
+claims are laws on .NET and under Fable/Node (`CompositionLaws` laws 8, 9, 10 and the two manifest-only cases, one of
+which delivers a message through a body erased at its concrete site and linked through the table), not proved models.
+
+**Premises checked**, at `6e59d48`: `<Version>` 0.4.0 is the untagged draft above `v0.3.0` and already carries the
+breaking class (held); Phase 883 gave the body-at-registration path, `manifestOnly` and the not-ready choice (held,
+sharpened: `manifestOnly` exists and is refused without a table); laws 8 to 10 were absent and no `CompositionLaws`
+case is pinned in `proofs.json`, so no registration outside the law file was needed (held, sharpened); the surface
+guard over 883's and this phase's builds reads 55 additions and no removal (held).

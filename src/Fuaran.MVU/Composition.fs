@@ -378,7 +378,7 @@ module Composition =
         : EffectKind list =
         hostKinds @ comp.Kinds
 
-    let private freshUnregistered (knownKindIds: Set<string>) (candidate: string) : string =
+    let internal freshUnregistered (knownKindIds: Set<string>) (candidate: string) : string =
         let mutable name = candidate
 
         while knownKindIds.Contains name do
@@ -386,7 +386,24 @@ module Composition =
 
         name
 
-    let private liftChildSteps
+    /// An effect handed over under `kindName`, a kind no interpreter registers, so the runtime refuses the whole
+    /// step (`Refusal.Unregistered`) and performs nothing.
+    let internal rejected (kindName: string) (template: Invocation option) : Handled<'msg> =
+        let inv =
+            match template with
+            | Some i -> { i with Kind = kindName }
+            | None -> {
+                Kind = kindName
+                Args = None
+                Destination = Local
+              }
+
+        {
+            Invocation = inv
+            Perform = fun _ -> Signal ignore
+        }
+
+    let internal liftChildSteps
         (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
         (incarnation: int)
         (cases: ChildCases<'msg, 'effect, 'resource>)
@@ -415,7 +432,7 @@ module Composition =
                         }
                     ))
 
-    let private runInit
+    let internal runInit
         (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
         (body: ChildBody<'flags, 'view>)
@@ -449,7 +466,7 @@ module Composition =
             let steps = comp.Config.OnInitFailed id ex
             model', steps, None
 
-    let private deliverToReady
+    let internal deliverToReady
         (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
         (body: ChildBody<'flags, 'view>)
@@ -494,8 +511,12 @@ module Composition =
                     let model', steps, _ = runInit comp reg body model
                     model', steps
 
-    /// Deliver `target` to child `id` at `stamp`, checking admission, uninitialised policy and incarnation.
-    let deliver
+    /// `deliver` with the body read through `resolve`, and `absent` deciding what an admitted message for an
+    /// uninitialised child does when the host chose `InitialiseAndDeliver` and `resolve` finds no body.
+    let internal deliverWith
+        (resolve: ChildRegistration<'flags, 'msg, 'effect, 'view> -> 'model -> ChildBody<'flags, 'view> option)
+        (absent:
+            ChildRegistration<'flags, 'msg, 'effect, 'view> -> ChildValue -> 'model -> 'model * Step<'msg, 'effect> list)
         (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (stamp: Stamp)
         (target: ChildValue)
@@ -518,8 +539,8 @@ module Composition =
                         match comp.Config.OnUninitialised with
                         | Refuse -> invalidOp (sprintf "child %s is not initialised" id)
                         | InitialiseAndDeliver ->
-                            match reg.Body with
-                            | None -> invalidOp (sprintf "child %s has no body loaded" id)
+                            match resolve reg model with
+                            | None -> absent reg target model
                             | Some body ->
                                 let model', initSteps, startedInc = runInit comp reg body model
 
@@ -538,7 +559,7 @@ module Composition =
                                Incarnation = activeInc
                                Status = Ready childModel
                            } ->
-                        match reg.Body with
+                        match resolve reg model with
                         | None -> invalidOp (sprintf "child %s has no body loaded" id)
                         | Some body -> deliverToReady comp reg body stamp activeInc target.Value childModel model
             else
@@ -547,10 +568,25 @@ module Composition =
                            Incarnation = activeInc
                            Status = Ready childModel
                        } when activeInc = target.Incarnation ->
-                    match reg.Body with
+                    match resolve reg model with
                     | None -> invalidOp (sprintf "child %s has no body loaded" id)
                     | Some body -> deliverToReady comp reg body stamp activeInc target.Value childModel model
                 | _ -> invalidOp (sprintf "stale or inactive incarnation %d for child %s" target.Incarnation id)
+
+    /// Deliver `target` to child `id` at `stamp`, checking admission, uninitialised policy and incarnation.
+    let deliver
+        (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (stamp: Stamp)
+        (target: ChildValue)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        deliverWith
+            (fun reg _ -> reg.Body)
+            (fun reg _ _ -> invalidOp (sprintf "child %s has no body loaded" reg.Manifest.Id))
+            comp
+            stamp
+            target
+            model
 
     /// Route a host message through `comp` when `TryMsg` matches; `None` when the message belongs to the host.
     let step
@@ -602,30 +638,14 @@ module Composition =
         : int =
         ChildrenState.incarnation id (comp.Config.Get model)
 
-    /// Wrap the host's interpreter with `comp`'s manifests and child effect routing. Every kind from the child
-    /// manifests is added once; an invocation outside the emitting child's manifest is returned under an
-    /// unregistered kind so the runtime refuses the whole step (`Refusal.Unregistered`) without performing it.
-    let interpreter
+    /// `interpreter` with a child's body read through `resolve`.
+    let internal interpreterWith
+        (resolve: ChildRegistration<'flags, 'msg, 'effect, 'view> -> ChildBody<'flags, 'view> option)
         (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (own: Interpreter<'msg, 'effect, 'resource>)
         : Interpreter<'msg, 'effect, 'resource> =
         let allKinds = kinds own.Kinds comp
         let knownKindIds = allKinds |> List.map (fun k -> k.Id) |> Set.ofList
-
-        let reject (kindName: string) (template: Invocation option) : Handled<'msg> =
-            let inv =
-                match template with
-                | Some i -> { i with Kind = kindName }
-                | None -> {
-                    Kind = kindName
-                    Args = None
-                    Destination = Local
-                  }
-
-            {
-                Invocation = inv
-                Perform = fun _ -> Signal ignore
-            }
 
         {
             own with
@@ -638,12 +658,12 @@ module Composition =
                             match Map.tryFind item.Id comp.ById with
                             | None ->
                                 let kindName = freshUnregistered knownKindIds (sprintf "%s:unregistered" item.Id)
-                                reject kindName None
+                                rejected kindName None
                             | Some reg ->
-                                match reg.Body with
+                                match resolve reg with
                                 | None ->
                                     let kindName = freshUnregistered knownKindIds (sprintf "%s:not-loaded" item.Id)
-                                    reject kindName None
+                                    rejected kindName None
                                 | Some body ->
                                     let handled = body.Effect item.Value
                                     let kindId = handled.Invocation.Kind
@@ -663,5 +683,420 @@ module Composition =
                                             else
                                                 kindId
 
-                                        reject (freshUnregistered knownKindIds candidate) (Some handled.Invocation)
+                                        rejected (freshUnregistered knownKindIds candidate) (Some handled.Invocation)
+        }
+
+    /// Wrap the host's interpreter with `comp`'s manifests and child effect routing. Every kind from the child
+    /// manifests is added once; an invocation outside the emitting child's manifest is returned under an
+    /// unregistered kind so the runtime refuses the whole step (`Refusal.Unregistered`) without performing it.
+    let interpreter
+        (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (own: Interpreter<'msg, 'effect, 'resource>)
+        : Interpreter<'msg, 'effect, 'resource> =
+        interpreterWith (fun reg -> reg.Body) comp own
+
+/// The answer to loading a child's body, as the host receives it: the child's id, and a reason when the load
+/// failed. It never carries the body: a body is functions, and a message is a value (DECISIONS.md D38).
+type ChildLoad =
+    /// The body was linked into the table under the id.
+    | Loaded of id: string
+    /// No body could be loaded for the id; nothing was linked.
+    | LoadFailed of id: string * reason: string
+    /// The table already held a body for the id, and keeps it: a second body, if this load produced one, was
+    /// refused.
+    | AlreadyLinked of id: string
+
+/// Where a child registered by manifest alone stands in the host's model: its body asked for, with the messages
+/// held for it until it is linked; linked; or failed to load, with the reason.
+type ChildLink =
+    | Requested of held: ChildValue list
+    | Linked
+    | LinkFailed of reason: string
+
+/// The link state of the children registered by manifest alone, held inside the host's model.
+type ChildLinks = { Links: Map<string, ChildLink> }
+
+module ChildLinks =
+
+    /// No body asked for yet.
+    let empty: ChildLinks = { Links = Map.empty }
+
+    /// The link state of `id`, if its body has ever been asked for or answered.
+    let tryFind (id: string) (links: ChildLinks) : ChildLink option = Map.tryFind id links.Links
+
+/// The write-once table of child bodies a host owns: the load kind's performer links a body into it under the
+/// child's id, and a second body for an id it holds is refused. Nothing is ever removed or replaced, so the body
+/// an id resolves to never changes once linked. Written on the thread the runtime's answers arrive on.
+[<Sealed>]
+type ChildTable<'flags, 'view>() =
+    let mutable bodies: Map<string, ChildBody<'flags, 'view>> = Map.empty
+
+    /// The body linked under `id`.
+    member _.TryFind(id: string) : ChildBody<'flags, 'view> option = Map.tryFind id bodies
+
+    /// Whether a body is linked under `id`.
+    member _.Contains(id: string) : bool = Map.containsKey id bodies
+
+    /// Link `body` under `id`: `true` when the table held no body for `id`, `false` (and the table unchanged)
+    /// when it did.
+    member _.Link(id: string, body: ChildBody<'flags, 'view>) : bool =
+        if Map.containsKey id bodies then
+            false
+        else
+            bodies <- Map.add id body bodies
+            true
+
+/// How a host embeds loading into its own types: the answer as a message, and the request for a child's body as
+/// an effect carrying the child's id.
+type LoadCases<'msg, 'effect> = {
+    Msg: ChildLoad -> 'msg
+    TryMsg: 'msg -> ChildLoad option
+    Effect: string -> 'effect
+    TryEffect: 'effect -> string option
+}
+
+/// The host's loader: given a child's id, it hands the child's body, erased at its concrete site, or a reason it
+/// could not, to the callback. How the code is fetched is the loader's business.
+type ChildLoader<'flags, 'view> = string -> (Result<ChildBody<'flags, 'view>, string> -> unit) -> unit
+
+/// A composition whose children's bodies are read from a write-once table, so a child registered by manifest
+/// alone is loaded on demand. Its link state is held in the host's model through `Get` and `Set`.
+type Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view> = {
+    Composition: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>
+    Table: ChildTable<'flags, 'view>
+    Cases: LoadCases<'msg, 'effect>
+    Get: 'model -> ChildLinks
+    Set: ChildLinks -> 'model -> 'model
+}
+
+module Linking =
+
+    /// The kind that loads a child's body: a call answered by exactly one `ChildLoad`, whose outcome the host's
+    /// loader may read from the network. `interpreter` registers it and installs its performer.
+    let kind: EffectKind = {
+        Id = "fuaran.mvu/load-child"
+        Shape = Call
+        Classes = Set.empty
+        Determinism = Set.singleton Network
+        Answers = FirstParty
+        Replies = [ "loaded"; "load-failed"; "already-linked" ]
+    }
+
+    let private replyKind (load: ChildLoad) : string =
+        match load with
+        | Loaded _ -> "loaded"
+        | LoadFailed _ -> "load-failed"
+        | AlreadyLinked _ -> "already-linked"
+
+    /// A linking composition over `comp` and the host's `table`. Every body given at registration is linked into
+    /// the table now, so a host whose children are all present at start never loads; a table already holding
+    /// another body under a registered id is refused.
+    let create
+        (cases: LoadCases<'msg, 'effect>)
+        (get: 'model -> ChildLinks)
+        (set: ChildLinks -> 'model -> 'model)
+        (table: ChildTable<'flags, 'view>)
+        (comp: Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        : Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view> =
+        for reg in comp.Config.Registrations do
+            match reg.Body with
+            | Some body when not (table.Link(reg.Manifest.Id, body)) ->
+                match table.TryFind reg.Manifest.Id with
+                | Some linked when obj.ReferenceEquals(linked, body) -> ()
+                | _ ->
+                    invalidArg
+                        "table"
+                        (sprintf
+                            "the table holds another body under %s, which is registered with its body"
+                            reg.Manifest.Id)
+            | _ -> ()
+
+        {
+            Composition = comp
+            Table = table
+            Cases = cases
+            Get = get
+            Set = set
+        }
+
+    let private registration
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        : ChildRegistration<'flags, 'msg, 'effect, 'view> =
+        match Map.tryFind id linking.Composition.ById with
+        | Some reg -> reg
+        | None -> invalidOp (sprintf "unknown child: %s" id)
+
+    /// Where child `id`'s body stands in `model`: a body given at registration is `Linked` from the start; a child
+    /// registered by manifest alone has no state until its body is first asked for.
+    let status
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        (model: 'model)
+        : ChildLink option =
+        match (registration linking id).Body with
+        | Some _ -> Some Linked
+        | None -> ChildLinks.tryFind id (linking.Get model)
+
+    let private setLink
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        (link: ChildLink)
+        (model: 'model)
+        : 'model =
+        linking.Set
+            {
+                Links = Map.add id link (linking.Get model).Links
+            }
+            model
+
+    /// The body `update` may read for `reg`: one given at registration, or the table's when the host's model says
+    /// the id is linked, and never otherwise, so the same messages against the same table read the same code.
+    let private bodyOf
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
+        (model: 'model)
+        : ChildBody<'flags, 'view> option =
+        match reg.Body with
+        | Some body -> Some body
+        | None ->
+            match ChildLinks.tryFind reg.Manifest.Id (linking.Get model) with
+            | Some Linked ->
+                match linking.Table.TryFind reg.Manifest.Id with
+                | Some body -> Some body
+                | None ->
+                    invalidOp (
+                        sprintf
+                            "the model says child %s is linked and the table holds no body for it: messages replay only against the table they ran against"
+                            reg.Manifest.Id
+                    )
+            | Some(Requested _)
+            | Some(LinkFailed _)
+            | None -> None
+
+    /// Ask for `id`'s body, holding `held` for it: one load in flight per id, and asked again after a failure.
+    let private request
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        (held: ChildValue list)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        match ChildLinks.tryFind id (linking.Get model) with
+        | Some(Requested earlier) -> setLink linking id (Requested(earlier @ held)) model, []
+        | Some Linked -> invalidOp (sprintf "child %s is linked" id)
+        | Some(LinkFailed _)
+        | None -> setLink linking id (Requested held) model, [ Do(linking.Cases.Effect id) ]
+
+    /// Initialise child `id` from the host's model, when admitted: from its body when linked, otherwise by asking for
+    /// the body and initialising it when the body is linked.
+    let initChild
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        let comp = linking.Composition
+        let reg = registration linking id
+
+        if not (comp.Config.Admit model id) then
+            model, []
+        else
+            match bodyOf linking reg model with
+            | Some body ->
+                let model', steps, _ = Composition.runInit comp reg body model
+                model', steps
+            | None -> request linking id [] model
+
+    /// Deliver `target` as `Composition.deliver` does, reading the body through the table. Where the host chose
+    /// `InitialiseAndDeliver` and the body is not linked, the message is held and the body asked for; it is
+    /// delivered after the child is initialised, when the body is linked.
+    let deliver
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (stamp: Stamp)
+        (target: ChildValue)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        Composition.deliverWith
+            (bodyOf linking)
+            (fun reg held model -> request linking reg.Manifest.Id [ held ] model)
+            linking.Composition
+            stamp
+            target
+            model
+
+    /// Initialise a child whose body was just linked and deliver the messages held for it, in order. Delivering them
+    /// is part of starting the child: a throw there, or a held message that is not the child's, fails the child as a
+    /// throwing `Init` does, and the host's step commits with the link recorded.
+    let private start
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (reg: ChildRegistration<'flags, 'msg, 'effect, 'view>)
+        (body: ChildBody<'flags, 'view>)
+        (stamp: Stamp)
+        (held: ChildValue list)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        let comp = linking.Composition
+        let id = reg.Manifest.Id
+
+        match Composition.runInit comp reg body model with
+        | started, initSteps, Some incarnation ->
+            try
+                held
+                |> List.indexed
+                |> List.fold
+                    (fun (current, steps) (position, target) ->
+                        match ChildrenState.model id (comp.Config.Get current) with
+                        | Some childModel ->
+                            let next, more =
+                                Composition.deliverToReady
+                                    comp
+                                    reg
+                                    body
+                                    (Stamp.forChild (sprintf "held/%d" position) stamp)
+                                    incarnation
+                                    target.Value
+                                    childModel
+                                    current
+
+                            next, steps @ more
+                        | None -> invalidOp (sprintf "child %s is not ready" id))
+                    (started, initSteps)
+            with ex ->
+                let state = comp.Config.Get started
+
+                let failed = {
+                    Slots =
+                        Map.add
+                            id
+                            {
+                                Incarnation = incarnation
+                                Status = Failed ex.Message
+                            }
+                            state.Slots
+                }
+
+                comp.Config.Set failed started, comp.Config.OnInitFailed id ex
+        | failed, steps, None -> failed, steps
+
+    /// Receive the answer to a load. `Loaded` and `AlreadyLinked` both say the table holds a body for the id: the
+    /// host's model records the id as linked, and a child whose body was asked for is initialised and handed its held
+    /// messages. An id already linked is unchanged. `LoadFailed` records the reason and drops the held messages; the
+    /// next demand asks again.
+    let receive
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (stamp: Stamp)
+        (load: ChildLoad)
+        (model: 'model)
+        : 'model * Step<'msg, 'effect> list =
+        match load with
+        | Loaded id
+        | AlreadyLinked id ->
+            let reg = registration linking id
+
+            match reg.Body, ChildLinks.tryFind id (linking.Get model) with
+            | Some _, _
+            | None, Some Linked -> model, []
+            | None, link ->
+                let linked = setLink linking id Linked model
+                // Read now, so an answer replayed against a table that does not hold the body is refused here.
+                let body = bodyOf linking reg linked
+
+                match link, body with
+                | Some(Requested held), Some body when linking.Composition.Config.Admit linked id ->
+                    start linking reg body stamp held linked
+                | _ -> linked, []
+        | LoadFailed(id, reason) ->
+            let reg = registration linking id
+
+            match reg.Body, ChildLinks.tryFind id (linking.Get model) with
+            | Some _, _
+            | None, Some Linked -> model, []
+            | None, _ -> setLink linking id (LinkFailed reason) model, []
+
+    /// Route a host message through `linking`: an answer to a load, or a message for a child; `None` when the message
+    /// is the host's own.
+    let step
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (stamp: Stamp)
+        (msg: 'msg)
+        (model: 'model)
+        : ('model * Step<'msg, 'effect> list) option =
+        match linking.Cases.TryMsg msg with
+        | Some load -> Some(receive linking stamp load model)
+        | None ->
+            linking.Composition.Config.Cases.TryMsg msg
+            |> Option.map (fun target -> deliver linking stamp target model)
+
+    /// The view of child `id` when it is ready.
+    let view
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (id: string)
+        (model: 'model)
+        : 'view option =
+        let reg = registration linking id
+
+        match ChildrenState.model id (linking.Composition.Config.Get model) with
+        | Some childModel -> bodyOf linking reg model |> Option.map (fun body -> body.View childModel)
+        | None -> None
+
+    /// `Composition.interpreter` with each child's body read from the table, the load kind registered beside the
+    /// manifests' kinds, and its performer installed: handed the host's `loader`, it answers from the table when
+    /// the table already holds the id, otherwise links the body the loader hands back (`Loaded`, or `AlreadyLinked`
+    /// when the table refused it) or reports why there is none (`LoadFailed`, also for a loader that throws). A load
+    /// for an id no registration names is refused whole as an unregistered kind.
+    let interpreter
+        (linking: Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (loader: ChildLoader<'flags, 'view>)
+        (own: Interpreter<'msg, 'effect, 'resource>)
+        : Interpreter<'msg, 'effect, 'resource> =
+        let table = linking.Table
+
+        let children =
+            Composition.interpreterWith (fun reg -> table.TryFind reg.Manifest.Id) linking.Composition {
+                own with
+                    Kinds = own.Kinds @ [ kind ]
+            }
+
+        let knownKindIds = children.Kinds |> List.map (fun k -> k.Id) |> Set.ofList
+
+        let load (id: string) : Handled<'msg> =
+            if not (Map.containsKey id linking.Composition.ById) then
+                Composition.rejected
+                    (Composition.freshUnregistered knownKindIds (sprintf "%s:%s:unregistered" kind.Id id))
+                    None
+            else
+                {
+                    Invocation = {
+                        Kind = kind.Id
+                        Args = Some id
+                        Destination = Local
+                    }
+                    Perform =
+                        fun _ ->
+                            Reply(fun deliver ->
+                                let answer (load: ChildLoad) =
+                                    deliver (replyKind load) (linking.Cases.Msg load)
+
+                                if table.Contains id then
+                                    answer (AlreadyLinked id)
+                                else
+                                    try
+                                        loader id (fun result ->
+                                            match result with
+                                            | Ok body ->
+                                                if table.Link(id, body) then
+                                                    answer (Loaded id)
+                                                else
+                                                    answer (AlreadyLinked id)
+                                            | Error reason -> answer (LoadFailed(id, reason)))
+                                    with ex ->
+                                        answer (LoadFailed(id, ex.Message)))
+                }
+
+        {
+            children with
+                Effect =
+                    fun eff ->
+                        match linking.Cases.TryEffect eff with
+                        | Some id -> load id
+                        | None -> children.Effect eff
         }

@@ -41,6 +41,9 @@ line a breaking change advances the minor.
 - **`Fuaran.MVU` — erased composition (`Composition.fs`)** (Phase 883, `DECISIONS.md` D37, additive). New types and
   helpers for composing children whose model, message, effect and resource types the host does not know; no
   existing signature in `Fuaran.MVU` or the kernel moved.
+- **`Fuaran.MVU` — a child's body loaded on demand (`Composition.fs`)** (Phase 884, `DECISIONS.md` D38, additive). A
+  write-once table, one load kind with its performer, and a `Linking` composition beside Phase 883's that reads bodies
+  through the table; no 883 type changed shape and no 883 signature moved (the surface guard reads it as additive).
 
 ### `Fuaran.MVU` — erased composition (Phase 883, `DECISIONS.md` D37) — additive
 
@@ -55,6 +58,32 @@ line a breaking change advances the minor.
 
 Tested on .NET (`CompositionLaws`, `PortLaws` `port-c 14` to `19`) and under Fable/Node (`tests/Fuaran.MVU.Tests/Node`).
 No proved model is added (`DECISIONS.md` D37.3).
+
+### `Fuaran.MVU` — a child's body loaded on demand (Phase 884, `DECISIONS.md` D38) — additive
+
+| Surface | What it is |
+|---|---|
+| `ChildLoad` | The answer to a load, carrying the id and never the body: `Loaded of id` / `LoadFailed of id * reason` / `AlreadyLinked of id` (the table held a body for the id and kept it) |
+| `ChildLink`, `ChildLinks` | Where a manifest-only child's body stands in the host's model: `Requested of held: ChildValue list` / `Linked` / `LinkFailed of reason`; `{ Links: Map<string, ChildLink> }` and `ChildLinks.empty`, `tryFind` |
+| `ChildTable<'flags, 'view>` | The write-once table the host owns: `ChildTable()`, `TryFind`, `Contains`, `Link: id * body -> bool` (`false`, and the table unchanged, when the id has a body) |
+| `LoadCases<'msg, 'effect>`, `ChildLoader<'flags, 'view>` | Host prisms `{ Msg; TryMsg; Effect: string -> 'effect; TryEffect }`; the loader `string -> (Result<ChildBody, string> -> unit) -> unit` (an abbreviation) |
+| `Linking<'flags, 'model, 'msg, 'effect, 'resource, 'view>` | `{ Composition; Table; Cases; Get; Set }`; `Linking.kind` (`fuaran.mvu/load-child`, a call, `Network`, replies `loaded` / `load-failed` / `already-linked`), `create`, `status`, `initChild`, `deliver`, `receive`, `step`, `view`, `interpreter` (registers the kind and installs its performer) |
+
+The rules, as the laws hold them on .NET and under Fable/Node (`CompositionLaws` laws 8, 9 and 10 and the two
+manifest-only cases):
+
+- A second body for a linked id is refused by the table; the refusal reaches the host as `AlreadyLinked`, and the
+  running child is unchanged. A body given at registration is linked when `Linking.create` runs.
+- A failed load, or a loader that throws, reaches the host as `LoadFailed` with the id and the reason; the messages
+  held for that child are dropped, the host's other children are unchanged, and the next demand asks again.
+- `update` reads a body only for an id the host's model says is linked, so the same messages against the same table
+  give the same models and the same effects. A `Loaded` replayed against a table without the body is refused
+  (`UpdateThrew`) rather than answered with other code.
+- A message for a child whose body is not linked follows `OnUninitialised`: `Refuse` refuses it and asks for nothing;
+  `InitialiseAndDeliver` holds it and asks for the body once, and when the body is linked the child is initialised and
+  handed its held messages in order. A throw while they are delivered, or a held message that is not the child's,
+  fails that child as a throwing `Init` does (`Failed`, `OnInitFailed`), and the step commits with the link recorded.
+- Phase 883's `Composition` functions are unchanged: without a table, a manifest-only child is still refused.
 
 ### `Fuaran.MVU.Remote` (Phase 851, `DECISIONS.md` D36) — new
 

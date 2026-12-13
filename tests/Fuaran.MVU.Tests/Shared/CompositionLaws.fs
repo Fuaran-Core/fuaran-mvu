@@ -408,6 +408,215 @@ module private Lifecycle =
             | ChildResource v -> Some v
     }
 
+// ---- Laws 8-10: bodies loaded on demand through a write-once table (fuaran-core#884) ----------------------
+
+module private Linked =
+
+    type Msg =
+        | Add of int
+        | Boom
+
+    /// A second message type of `Msg`'s shape: a body recovers its own and refuses this one.
+    type Twin =
+        | Add of int
+        | Boom
+
+    type Model = { Flag: string; Total: int }
+
+    type Eff = Noted of int
+
+    /// A child over `Msg` whose `Add n` adds `scale * n` and emits `Noted n`, and whose `Boom` throws.
+    let child (scale: int) : Component<string, Model, Msg, Eff, NoResource, Model> =
+        Component.plain
+            (fun flag -> { Flag = flag; Total = 0 }, [])
+            (fun msg m ->
+                match msg with
+                | Msg.Add n -> { m with Total = m.Total + scale * n }, [ Do(Noted n) ]
+                | Msg.Boom -> failwith "boom")
+            (fun _ -> Map.empty)
+            id
+
+    /// The same child over `Twin`.
+    let twin: Component<string, Model, Twin, Eff, NoResource, Model> =
+        Component.plain
+            (fun flag -> { Flag = flag; Total = 0 }, [])
+            (fun msg m ->
+                match msg with
+                | Twin.Add n -> { m with Total = m.Total + n }, [ Do(Noted n) ]
+                | Twin.Boom -> failwith "boom")
+            (fun _ -> Map.empty)
+            id
+
+    let noteKind (id: string) : EffectKind = {
+        Id = id + "/note"
+        Shape = Shape.Signal
+        Classes = Set.empty
+        Determinism = Set.empty
+        Answers = FirstParty
+        Replies = []
+    }
+
+    let manifest (id: string) : ChildManifest = {
+        Id = id
+        Kinds = [ noteKind id ]
+        Uses = []
+    }
+
+    /// The child's effect handler: a performed note is logged as `<id>:<n>`.
+    let handle (performed: ResizeArray<string>) (id: string) (Noted n) : Handled<'m> = {
+        Invocation = {
+            Kind = id + "/note"
+            Args = Some(string n)
+            Destination = Local
+        }
+        Perform = fun _ -> Signal(fun () -> performed.Add(sprintf "%s:%d" id n))
+    }
+
+    /// The body a loader hands back, erased here, where the child's message type is concrete.
+    let body (performed: ResizeArray<string>) (id: string) (scale: int) : ChildBody<string, Model> =
+        ChildBody.eraseEffects (handle performed id) (child scale)
+
+    /// The `Twin` child's body, erased here.
+    let twinBody (performed: ResizeArray<string>) (id: string) : ChildBody<string, Model> =
+        ChildBody.eraseEffects (handle performed id) twin
+
+    type HostMsg =
+        | ChildMsg of ChildValue
+        | Load of ChildLoad
+        | Open of string
+        | Fetch of string
+        | Drop of string
+
+    type HostEffect =
+        | ChildEffect of ChildValue
+        | LoadChild of string
+
+    type HostResource = ChildResource of ChildValue
+
+    type HostModel = {
+        Children: ChildrenState
+        Links: ChildLinks
+        Answers: ChildLoad list
+    }
+
+    let childCases: ChildCases<HostMsg, HostEffect, HostResource> = {
+        Msg = ChildMsg
+        TryMsg =
+            function
+            | ChildMsg v -> Some v
+            | _ -> None
+        Effect = ChildEffect
+        TryEffect =
+            function
+            | ChildEffect v -> Some v
+            | LoadChild _ -> None
+        Resource = ChildResource
+        TryResource =
+            function
+            | ChildResource v -> Some v
+    }
+
+    let loadCases: LoadCases<HostMsg, HostEffect> = {
+        Msg = Load
+        TryMsg =
+            function
+            | Load answer -> Some answer
+            | _ -> None
+        Effect = LoadChild
+        TryEffect =
+            function
+            | LoadChild id -> Some id
+            | ChildEffect _ -> None
+    }
+
+    let compose
+        (policy: UninitialisedPolicy)
+        (registrations: ChildRegistration<string, HostMsg, HostEffect, Model> list)
+        =
+        Composition.create {
+            Cases = childCases
+            Registrations = registrations
+            Get = fun (m: HostModel) -> m.Children
+            Set = fun s (m: HostModel) -> { m with Children = s }
+            Flags = fun _ id -> "flag-" + id
+            Admit = fun _ _ -> true
+            OnUninitialised = policy
+            OnInitFailed = fun _ _ -> []
+        }
+
+    let link (table: ChildTable<string, Model>) comp =
+        Linking.create
+            loadCases
+            (fun (m: HostModel) -> m.Links)
+            (fun l (m: HostModel) -> { m with Links = l })
+            table
+            comp
+
+    /// The host: its own messages first; every answer to a load logged in its model, then everything else through
+    /// `Linking.step`.
+    let host
+        (linking: Linking<string, HostModel, HostMsg, HostEffect, HostResource, Model>)
+        : Component<unit, HostModel, HostMsg, HostEffect, HostResource, int> =
+        {
+            Init =
+                fun () ->
+                    {
+                        Children = ChildrenState.empty
+                        Links = ChildLinks.empty
+                        Answers = []
+                    },
+                    []
+            Update =
+                fun stamp msg model ->
+                    match msg with
+                    | Open id -> Linking.initChild linking id model
+                    | Fetch id -> model, [ Do(LoadChild id) ]
+                    | Drop id -> Composition.drop linking.Composition id model, []
+                    | Load _
+                    | ChildMsg _ ->
+                        let logged =
+                            match msg with
+                            | Load answer -> {
+                                model with
+                                    Answers = model.Answers @ [ answer ]
+                              }
+                            | _ -> model
+
+                        match Linking.step linking stamp msg logged with
+                        | Some stepped -> stepped
+                        | None -> logged, []
+            Resources = fun _ -> Map.empty
+            View = fun _ -> 0
+        }
+
+    let own: Interpreter<HostMsg, HostEffect, HostResource> =
+        Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no resources")
+
+    let run
+        (linking: Linking<string, HostModel, HostMsg, HostEffect, HostResource, Model>)
+        (loader: ChildLoader<string, Model>)
+        =
+        let rt =
+            Runtime(host linking, Linking.interpreter linking loader own, Host.create (fun () -> 1L) 1UL ignore, ())
+
+        rt.Start()
+        rt
+
+    /// A loader that holds every request until the law answers it.
+    let holding
+        (held: ResizeArray<string * (Result<ChildBody<string, Model>, string> -> unit)>)
+        : ChildLoader<string, Model> =
+        fun id reply -> held.Add(id, reply)
+
+    let total
+        (linking: Linking<string, HostModel, HostMsg, HostEffect, HostResource, Model>)
+        (id: string)
+        (model: HostModel)
+        =
+        Linking.view linking id model |> Option.map _.Total
+
+    let send (id: string) (msg: obj) : HostMsg = ChildMsg(Composition.toChild id msg)
+
 let cases: Case list = [
     case "t1: every registration path recovers a typed child's message on both hosts" (fun expect ->
         let manifest id = {
@@ -1546,4 +1755,348 @@ let cases: Case list = [
             expect
                 "revoked admission: total stayed 10"
                 (Composition.view comp "guarded" rt.Model |> Option.map _.Total = Some 10))
+
+    case
+        "manifest-only path: a body erased at its concrete site and linked through the table recovers its child's message on both hosts"
+        (fun expect ->
+            let performed = ResizeArray<string>()
+
+            let loader: ChildLoader<string, Linked.Model> =
+                fun id reply ->
+                    match id with
+                    | "plain" -> reply (Ok(Linked.body performed id 1))
+                    | _ -> reply (Ok(Linked.twinBody performed id))
+
+            let comp =
+                Linked.compose InitialiseAndDeliver [
+                    ChildRegistration.manifestOnly (Linked.manifest "plain")
+                    ChildRegistration.manifestOnly (Linked.manifest "twin")
+                ]
+
+            let linking = Linked.link (ChildTable()) comp
+            let rt = Linked.run linking loader
+            rt.Dispatch(Linked.Open "plain", User "u") |> ignore
+            rt.Dispatch(Linked.Open "twin", User "u") |> ignore
+            expect "both linked" (rt.Model.Answers = [ Loaded "plain"; Loaded "twin" ])
+
+            expect
+                "both initialised from the host's flags"
+                (Linking.view linking "plain" rt.Model |> Option.map _.Flag = Some "flag-plain")
+
+            rt.Dispatch(Linked.send "plain" (box (Linked.Msg.Add 3)), User "u") |> ignore
+            rt.Dispatch(Linked.send "twin" (box (Linked.Twin.Add 4)), User "u") |> ignore
+            expect "plain recovered its own message" (Linked.total linking "plain" rt.Model = Some 3)
+            expect "twin recovered its own message" (Linked.total linking "twin" rt.Model = Some 4)
+            expect "both children's effects performed" (List.ofSeq performed = [ "plain:3"; "twin:4" ])
+            expect "nothing refused yet" (rt.Refusals = [])
+
+            rt.Dispatch(Linked.send "plain" (box (Linked.Twin.Add 100)), User "u") |> ignore
+            rt.Dispatch(Linked.send "twin" (box (Linked.Msg.Add 100)), User "u") |> ignore
+            expect "a message of the same shape and another type is refused, each time" (rt.Refusals.Length = 2)
+            expect "plain unchanged" (Linked.total linking "plain" rt.Model = Some 3)
+            expect "twin unchanged" (Linked.total linking "twin" rt.Model = Some 4))
+
+    case
+        "law 8: a second body for a linked id is refused, the refusal is a message, and the running child is unchanged"
+        (fun expect ->
+            let performed = ResizeArray<string>()
+
+            let held =
+                ResizeArray<string * (Result<ChildBody<string, Linked.Model>, string> -> unit)>()
+
+            let table = ChildTable<string, Linked.Model>()
+
+            let comp =
+                Linked.compose InitialiseAndDeliver [
+                    ChildRegistration.manifestOnly (Linked.manifest "a")
+                    ChildRegistration.eraseEffects (Linked.manifest "r") (Linked.handle performed "r") (Linked.child 1)
+                ]
+
+            let linking = Linked.link table comp
+            let rt = Linked.run linking (Linked.holding held)
+            let first = Linked.send "a" (box (Linked.Msg.Add 5))
+
+            // A message for "a" asks for its body; a second request goes out while the first is in flight.
+            rt.Dispatch(first, User "u") |> ignore
+
+            expect
+                "a message for an unlinked child asks for its body and is held"
+                (Linking.status linking "a" rt.Model = Some(
+                    Requested [ Composition.toChild "a" (box (Linked.Msg.Add 5)) ]
+                ))
+
+            rt.Dispatch(Linked.Fetch "a", User "u") |> ignore
+            expect "two loads in flight" (held.Count = 2)
+
+            // The first answer links its body; the child is initialised and the held message delivered.
+            (snd held.[0]) (Ok(Linked.body performed "a" 1))
+            expect "linked" (Linking.status linking "a" rt.Model = Some Linked)
+            expect "held message delivered" (Linked.total linking "a" rt.Model = Some 5)
+            let running = rt.Model.Children
+
+            // The second answer brings another body: the table refuses it, and the refusal is a message.
+            (snd held.[1]) (Ok(Linked.body performed "a" 1000))
+            expect "the refusal is a message carrying the id" (rt.Model.Answers = [ Loaded "a"; AlreadyLinked "a" ])
+            expect "no step was refused" (rt.Refusals = [])
+            expect "the running child is unchanged" (rt.Model.Children = running)
+            expect "still linked" (Linking.status linking "a" rt.Model = Some Linked)
+            rt.Dispatch(Linked.send "a" (box (Linked.Msg.Add 1)), User "u") |> ignore
+            expect "the first body still runs the child" (Linked.total linking "a" rt.Model = Some 6)
+            expect "the table refuses a second body itself" (not (table.Link("a", Linked.body performed "a" 1000)))
+
+            // Asked again once linked, the performer answers from the table and never calls the loader.
+            rt.Dispatch(Linked.Fetch "a", User "u") |> ignore
+            expect "loader not called again" (held.Count = 2)
+            expect "answered as already linked" (List.last rt.Model.Answers = AlreadyLinked "a")
+            expect "the child is unchanged again" (Linked.total linking "a" rt.Model = Some 6)
+
+            // A body given at registration is in the table from the start.
+            rt.Dispatch(Linked.Fetch "r", User "u") |> ignore
+            expect "a registration body is linked" (Linking.status linking "r" rt.Model = Some Linked)
+            expect "a load for it is refused the same way" (List.last rt.Model.Answers = AlreadyLinked "r")
+            expect "and the loader is never called for it" (held.Count = 2)
+            expect "only the first body's effects ran" (List.ofSeq performed = [ "a:5"; "a:1" ])
+
+            // A table already holding another body under a registration's id is refused at creation.
+            let clash = ChildTable<string, Linked.Model>()
+            clash.Link("r", Linked.body performed "r" 1000) |> ignore
+
+            let refused =
+                try
+                    Linked.link clash comp |> ignore
+                    false
+                with _ ->
+                    true
+
+            expect "a table that disagrees with a registration is refused" refused)
+
+    case
+        "law 9: a failed load is a message carrying the id and a reason, and the host's other children are unaffected"
+        (fun expect ->
+            let performed = ResizeArray<string>()
+            let mutable attempts = 0
+
+            let loader: ChildLoader<string, Linked.Model> =
+                fun id reply ->
+                    match id with
+                    | "x" ->
+                        attempts <- attempts + 1
+
+                        if attempts = 1 then
+                            reply (Error "chunk missing")
+                        else
+                            reply (Ok(Linked.body performed id 1))
+                    | "t" -> failwith "loader threw"
+                    | _ -> reply (Ok(Linked.body performed id 1))
+
+            let table = ChildTable<string, Linked.Model>()
+
+            let comp =
+                Linked.compose InitialiseAndDeliver [
+                    ChildRegistration.manifestOnly (Linked.manifest "x")
+                    ChildRegistration.manifestOnly (Linked.manifest "y")
+                    ChildRegistration.manifestOnly (Linked.manifest "t")
+                    ChildRegistration.eraseEffects (Linked.manifest "z") (Linked.handle performed "z") (Linked.child 1)
+                ]
+
+            let linking = Linked.link table comp
+            let rt = Linked.run linking loader
+            rt.Dispatch(Linked.send "y" (box (Linked.Msg.Add 2)), User "u") |> ignore
+            rt.Dispatch(Linked.send "z" (box (Linked.Msg.Add 3)), User "u") |> ignore
+
+            let siblings () =
+                Linked.total linking "y" rt.Model, Linked.total linking "z" rt.Model
+
+            expect "siblings running" (siblings () = (Some 2, Some 3))
+            let before = rt.Model.Children
+
+            rt.Dispatch(Linked.send "x" (box (Linked.Msg.Add 7)), User "u") |> ignore
+
+            expect
+                "the failure is a message with the id and the reason"
+                (List.last rt.Model.Answers = LoadFailed("x", "chunk missing"))
+
+            expect "no step was refused" (rt.Refusals = [])
+
+            expect
+                "x failed to link and its held message is gone"
+                (Linking.status linking "x" rt.Model = Some(LinkFailed "chunk missing"))
+
+            expect "x is not initialised" (Composition.status comp "x" rt.Model = Uninitialised)
+            expect "nothing was linked for x" (not (table.Contains "x"))
+            expect "the other children are unaffected" (rt.Model.Children = before)
+
+            // A loader that throws is a failed load too.
+            rt.Dispatch(Linked.Open "t", User "u") |> ignore
+            expect "a throwing loader is a failed load" (List.last rt.Model.Answers = LoadFailed("t", "loader threw"))
+            expect "t failed to link" (Linking.status linking "t" rt.Model = Some(LinkFailed "loader threw"))
+            expect "still nothing refused" (rt.Refusals = [])
+
+            // The next demand for x asks again.
+            rt.Dispatch(Linked.send "x" (box (Linked.Msg.Add 4)), User "u") |> ignore
+            expect "asked again on the next demand" (attempts = 2)
+            expect "linked and delivered" (Linked.total linking "x" rt.Model = Some 4)
+            expect "the siblings still as they were" (siblings () = (Some 2, Some 3))
+
+            expect
+                "each child's effects ran, and none of the failed load's"
+                (List.ofSeq performed = [ "y:2"; "z:3"; "x:4" ]))
+
+    case "law 10: the same messages against the same table give the same models and the same effects" (fun expect ->
+        let performed = ResizeArray<string>()
+
+        let held =
+            ResizeArray<string * (Result<ChildBody<string, Linked.Model>, string> -> unit)>()
+
+        let table = ChildTable<string, Linked.Model>()
+
+        let comp =
+            Linked.compose InitialiseAndDeliver [
+                ChildRegistration.manifestOnly (Linked.manifest "p")
+                ChildRegistration.manifestOnly (Linked.manifest "q")
+                ChildRegistration.eraseEffects (Linked.manifest "r") (Linked.handle performed "r") (Linked.child 1)
+            ]
+
+        let linking = Linked.link table comp
+        let host = Linked.host linking
+
+        let recorded =
+            ResizeArray<Stamp * Linked.HostMsg * (Linked.HostModel * Step<Linked.HostMsg, Linked.HostEffect> list)>()
+
+        let recording = {
+            host with
+                Update =
+                    fun stamp msg model ->
+                        let result = host.Update stamp msg model
+                        recorded.Add(stamp, msg, result)
+                        result
+        }
+
+        let rt =
+            Runtime(
+                recording,
+                Linking.interpreter linking (Linked.holding held) Linked.own,
+                Host.create (fun () -> 1L) 1UL ignore,
+                ()
+            )
+
+        rt.Start()
+        rt.Dispatch(Linked.send "p" (box (Linked.Msg.Add 1)), User "u") |> ignore
+        rt.Dispatch(Linked.send "r" (box (Linked.Msg.Add 2)), User "u") |> ignore
+        rt.Dispatch(Linked.Open "q", User "u") |> ignore
+        rt.Dispatch(Linked.send "p" (box (Linked.Msg.Add 3)), User "u") |> ignore
+        (snd held.[1]) (Ok(Linked.body performed "q" 10))
+        (snd held.[0]) (Ok(Linked.body performed "p" 1))
+        rt.Dispatch(Linked.send "q" (box (Linked.Msg.Add 5)), User "u") |> ignore
+        rt.Dispatch(Linked.Drop "p", User "u") |> ignore
+        rt.Dispatch(Linked.send "p" (box (Linked.Msg.Add 7)), User "u") |> ignore
+        expect "the run committed every step" (rt.Refusals = [])
+        expect "p ran its held messages, then a fresh incarnation" (Linked.total linking "p" rt.Model = Some 7)
+        expect "q ran with its own body" (Linked.total linking "q" rt.Model = Some 50)
+        expect "the run recorded its updates" (recorded.Count = 9)
+
+        // The recorded messages, at their stamps, through the same update against the same table.
+        let replay
+            (update:
+                Stamp
+                    -> Linked.HostMsg
+                    -> Linked.HostModel
+                    -> Linked.HostModel * Step<Linked.HostMsg, Linked.HostEffect> list)
+            =
+            recorded
+            |> Seq.fold
+                (fun (model, same) (stamp, msg, (model', steps)) ->
+                    let replayed, replayedSteps = update stamp msg model
+                    replayed, same && replayed = model' && replayedSteps = steps)
+                (fst (host.Init()), true)
+
+        let final, same = replay host.Update
+        expect "every replayed step gives the same model and the same effects" same
+        expect "and the same final model" (final = rt.Model)
+
+        // A fresh model against the table that now holds p's body asks for it all the same: update reads a body
+        // only for an id its own model says is linked.
+        let stamp, msg, (_, steps) = recorded.[0]
+        let asked, askedSteps = host.Update stamp msg (fst (host.Init()))
+
+        expect
+            "the first step is the same against a filled table"
+            (askedSteps = steps && askedSteps = [ Do(Linked.LoadChild "p") ])
+
+        expect
+            "and holds the message"
+            (Linking.status linking "p" asked = Some(Requested [ Composition.toChild "p" (box (Linked.Msg.Add 1)) ]))
+
+        // The falsifier: the same messages against a table that never held the bodies do not replay.
+        let elsewhere = Linked.host (Linked.link (ChildTable()) comp)
+
+        let diverged =
+            try
+                replay elsewhere.Update |> ignore
+                false
+            with _ ->
+                true
+
+        expect "a replay against another table is refused, not invented" diverged)
+
+    case
+        "manifest-only path: messages held while a body loads are delivered in order after Init, a throw among them fails only that child, and Refuse asks for nothing"
+        (fun expect ->
+            let performed = ResizeArray<string>()
+
+            let held =
+                ResizeArray<string * (Result<ChildBody<string, Linked.Model>, string> -> unit)>()
+
+            let comp =
+                Linked.compose InitialiseAndDeliver [
+                    ChildRegistration.manifestOnly (Linked.manifest "a")
+                    ChildRegistration.manifestOnly (Linked.manifest "b")
+                ]
+
+            let linking = Linked.link (ChildTable()) comp
+            let rt = Linked.run linking (Linked.holding held)
+            rt.Dispatch(Linked.send "a" (box (Linked.Msg.Add 1)), User "u") |> ignore
+            rt.Dispatch(Linked.send "a" (box (Linked.Msg.Add 2)), User "u") |> ignore
+            rt.Dispatch(Linked.Open "a", User "u") |> ignore
+            expect "one load for any number of demands" (held.Count = 1)
+            (snd held.[0]) (Ok(Linked.body performed "a" 1))
+            expect "held messages delivered after Init" (Linked.total linking "a" rt.Model = Some 3)
+            expect "in the order they arrived" (List.ofSeq performed = [ "a:1"; "a:2" ])
+            expect "at the first incarnation" (Composition.incarnation comp "a" rt.Model = 1)
+
+            rt.Dispatch(Linked.send "b" (box (Linked.Msg.Add 1)), User "u") |> ignore
+            rt.Dispatch(Linked.send "b" (box Linked.Msg.Boom), User "u") |> ignore
+            rt.Dispatch(Linked.send "b" (box (Linked.Msg.Add 2)), User "u") |> ignore
+            (snd held.[1]) (Ok(Linked.body performed "b" 1))
+            expect "the link is committed" (Linking.status linking "b" rt.Model = Some Linked)
+
+            expect
+                "a throw among the held messages fails that child"
+                (Composition.status comp "b" rt.Model = Failed "boom")
+
+            expect "and refuses no step" (rt.Refusals = [])
+            expect "none of the failed child's effects ran" (List.ofSeq performed = [ "a:1"; "a:2" ])
+            expect "the other child is unaffected" (Linked.total linking "a" rt.Model = Some 3)
+
+            rt.Dispatch(Linked.Drop "b", User "u") |> ignore
+            rt.Dispatch(Linked.send "b" (box (Linked.Msg.Add 5)), User "u") |> ignore
+            expect "dropped and asked again, it starts from the table" (Linked.total linking "b" rt.Model = Some 5)
+            expect "without loading again" (held.Count = 2)
+
+            let refusing =
+                Linked.compose Refuse [ ChildRegistration.manifestOnly (Linked.manifest "c") ]
+
+            let strict = Linked.link (ChildTable()) refusing
+
+            let held' =
+                ResizeArray<string * (Result<ChildBody<string, Linked.Model>, string> -> unit)>()
+
+            let rt' = Linked.run strict (Linked.holding held')
+            rt'.Dispatch(Linked.send "c" (box (Linked.Msg.Add 1)), User "u") |> ignore
+            expect "Refuse: a message for an unloaded child is refused" (rt'.Refusals.Length = 1)
+            expect "and asks for nothing" (held'.Count = 0 && Linking.status strict "c" rt'.Model = None)
+            rt'.Dispatch(Linked.Open "c", User "u") |> ignore
+            expect "an explicit open asks for the body" (held'.Count = 1)
+            (snd held'.[0]) (Ok(Linked.body performed "c" 1))
+            expect "and initialises the child when it is linked" (Linked.total strict "c" rt'.Model = Some 0))
 ]

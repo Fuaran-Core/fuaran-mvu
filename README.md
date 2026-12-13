@@ -234,6 +234,45 @@ Every registration wrapper calling `ChildBody.erase` must stay `inline` down to 
 type test recovers child messages without warnings, and each child value carries its `Id` and `Incarnation` so
 dropped incarnations never receive late answers.
 
+#### Loading a child's body on demand
+
+A host with many children need not have every child's code at start (`DECISIONS.md` D38). It registers a child by
+its manifest alone and links the body into a write-once table the first time the child is needed. The answer to a
+load is a message carrying the child's id, never the body:
+
+```fsharp
+type Msg = | ChildMsg of ChildValue | Load of ChildLoad | ...
+type Effect = | ChildEffect of ChildValue | LoadChild of string | ...
+type Model = { Children: ChildrenState; Links: ChildLinks; ... }
+
+let comp =
+    Composition.create {
+        // ...as above, with `ChildRegistration.manifestOnly chartManifest` among the registrations
+        OnUninitialised = InitialiseAndDeliver
+    }
+
+let table = ChildTable<unit, View>()   // the host owns it; nothing in it is ever replaced
+
+let linking =
+    Linking.create
+        { Msg = Load; TryMsg = (function Load l -> Some l | _ -> None)
+          Effect = LoadChild; TryEffect = (function LoadChild id -> Some id | _ -> None) }
+        (fun m -> m.Links) (fun l m -> { m with Links = l }) table comp
+
+// The loader is the host's: it fetches the code however it likes and hands back a body erased where the child's
+// types are concrete, or a reason it could not.
+let loader: ChildLoader<unit, View> =
+    fun id reply -> fetchChunk id (fun chart -> reply (Ok(ChildBody.erasePlain chart))) (Error >> reply)
+
+let interpreter = Linking.interpreter linking loader ownInterpreter
+// In update: `Linking.step linking stamp msg model` routes `ChildMsg` and `Load`. A message for `chart` before its
+// body is linked is held and the body asked for; when `Load (Loaded "chart")` arrives the child is initialised and
+// handed the held messages, in order. `Load (LoadFailed (id, reason))` records the failure; the next demand asks again.
+```
+
+`update` reads a body only for an id the host's own model says is linked, so the same messages against the same table
+give the same models and the same effects. A replay therefore needs the bodies it ran against in the table first.
+
 ## Running
 
 ```
