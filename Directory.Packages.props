@@ -4,10 +4,11 @@
          estate's version-pinning rule), so the pins cannot drift apart. Public packages on nuget.org; the restore
          path is declared public in Directory.Build.props. Phase 648; raised from 0.43.0 to 0.44.1 in Phase 719, the
          Core version Fuaran.ClientEffects references, so the browser package's closure holds one Core version; raised
-         to 0.46.0 in Phase 768 (DECISIONS.md D33), and to 0.47.1 in Phase 789 (DECISIONS.md D35.6): a consumer on that
-         Core restores one Core version, and a consumer on a later Core needs this property raised again, because a
-         dependency's version is a floor and restore takes the lowest version a range admits. -->
-    <FuaranCoreVersion>0.47.1</FuaranCoreVersion>
+         to 0.46.0 in Phase 768 (DECISIONS.md D33), to 0.47.1 in Phase 789 (DECISIONS.md D35.6), and to 0.48.0 in
+         DECISIONS.md D41: a consumer on that Core restores one Core version, and a consumer on a later Core needs this
+         property raised again, because a dependency's version is a floor and restore takes the lowest version a range
+         admits. -->
+    <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <!-- The client effect vocabulary (Fuaran.MVU.Browser, Phase 719, DECISIONS.md D30): its own repository, so its own
          property. Public on nuget.org. 0.1.1 is the first version whose package names its Fable sources
          without a doubled slash (STABILITY.md, 0.3.1). -->

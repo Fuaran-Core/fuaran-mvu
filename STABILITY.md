@@ -11,6 +11,31 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.5.0 — draft
+
+Untagged and unpublished. **Class: breaking**, by its dependencies alone, as 0.2.0 was. Every `Fuaran.Core.*` package
+the repository pins moves from 0.47.1 to 0.48.0, at the one property `FuaranCoreVersion` (`DECISIONS.md` D41). 0.4.0
+is released as `v0.4.0`, so the raise cannot ride it. No source file changed and no public signature of the seven
+packages moved. The class comes from the floor: `Fuaran.MVU` and `Fuaran.MVU.Session` name Core's types in their
+surface, and Core 0.48.0 is a breaking release on the `0.x` line, so taking this version takes a breaking Core with
+it. Through the `0.x` line a breaking class advances the minor.
+
+- **Every package — the Core pin moves from 0.47.1 to 0.48.0** (D41). Every nuspec of the seven packages that names a
+  `Fuaran.Core.*` package names it at 0.48.0, and each restore graph of the repository holds one Core version, 0.48.0.
+  Of Core 0.48.0's entries, two reach the packages this repository references, and neither moves what it uses: the
+  function package and the op-stream package gain encoding-parameterised twins of existing entries (additive), and
+  the wire readers are total over a null input and keep their depth cap on an explicit stack (breaking in Core's
+  record, behavioural only; no answer to a non-null input moves). Core's other breaking entries are in packages this
+  repository does not reference (the interface definition and its code generator, the column model, the op-stream
+  DAG). `Fuaran.ClientEffects` stays at 0.1.1: its `Fuaran.Core.Wire` dependency is a floor, which the rest of the
+  browser package's closure lifts to 0.48.0.
+
+**What a consumer does.** Raise its own `Fuaran.Core.*` pins to 0.48.0 with this release, in the same change, so its
+graph holds one Core version; then adapt to Core 0.48.0's breaking entries where its own code meets them (Core's
+release notes name each one and what a consumer writes instead). Nothing changes in how it calls this repository's
+packages. A consumer on a later Core still needs this package raised, or pins `Fuaran.Core.AiSurface` and
+`Fuaran.Core.Function` at its own Core version until it is.
+
 ## 0.4.0 — released 2026-12-13 as `v0.4.0`
 
 **Class: breaking.** Opened on `0.3.1` as an additive draft (Phase 851) and promoted to

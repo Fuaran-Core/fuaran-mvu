@@ -2333,3 +2333,20 @@ the started, restarted and stopped keys at each step. Tested, not proved: no mod
 
 The surface is additive: two new functions and a changed behaviour of an unchanged signature, on a draft whose
 `Composition` is itself unreleased. `<Version>` stays at the `0.4.0` draft.
+
+## D41 — The Core pin moves to 0.48.0, on the 0.5.0 draft (2026-12-15)
+
+A consumer holds one `Fuaran.Core` version per restore graph, and a consumer on Core 0.48.0 that takes this
+repository's 0.4.0 is handed 0.47.1 beside it (D35.5, D35.6). So `FuaranCoreVersion` moves from 0.47.1 to 0.48.0, the
+newest Core on nuget.org. No source file changed. Of the Core packages this repository references, the public-surface
+baselines between v0.47.1 and v0.48.0 moved for the function and op-stream packages alone, each by additions (the
+encoding-parameterised twins of existing entries); the AI surface and the wire package did not move, and the wire
+readers' change is behavioural for a null input and a deep nesting only. The build, every law and the differential
+pass on 0.48.0 unchanged. The two Core proof files the ladder cites at v0.43.0 (`proofs/Capability.fst` and
+`proofs/Chain.fst`) did not change between v0.47.1 and v0.48.0, and nothing under Core's `proofs/kit/` moved, so both
+rows keep their citation and the proof-kit pin stays where it is.
+
+0.4.0 is released as `v0.4.0`, so the raise opens a slot. It is `0.5.0`, not `0.4.1`: Core 0.48.0 is a breaking
+release, and taking this package takes it, which is the class 0.2.0 carried by its dependencies alone; through the
+`0.x` line a breaking class advances the minor. A consumer on a later Core still needs this property raised again,
+for the reason D35.6 gives.
