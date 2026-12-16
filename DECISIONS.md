@@ -2350,3 +2350,89 @@ rows keep their citation and the proof-kit pin stays where it is.
 release, and taking this package takes it, which is the class 0.2.0 carried by its dependencies alone; through the
 `0.x` line a breaking class advances the minor. A consumer on a later Core still needs this property raised again,
 for the reason D35.6 gives.
+
+## D42 — A long job is a resource with a start, a stop and an end: `Run`, over resources (2026-12-16)
+
+Phase 899 (`fuaran-core#899`) gives a component one way to run a long job that reports as it goes and then ends (a
+model call, an import, a cell of code). Such a job already works with no extension: the model holds the run, the
+listing names it, its events arrive as messages, and a last message clears it. Every application wrote those steps by
+hand, though, and the two written so far each had a gap: one shared a single stop flag between runs, so starting a
+second run cleared the flag a stopped first run was still reading, and neither stopped cleanly on every path. `Run`
+(`src/Fuaran.MVU/Run.fs`) is the pattern written once. `Interpreter`, `Performance`, `Started` and the runtime do not
+change.
+
+### D42.1 — A helper over resources, not a new performance
+
+An effect answers once or not at all (`Performance` is `Reply` or `Signal`); the prototype's stream performance was
+removed on purpose by the design, and the checks that measured it now assert what stands in its place, a one-shot reply
+and a resource that stops when it is no longer listed (D26.12). A third performance would put it back. A job that
+streams is therefore a resource, and the runtime already does the hard part: a resource exists while the model lists it, the keyed diff stops it when it leaves, and a message
+from a stopped instance is refused (`Revoked`). What was left to each application was bookkeeping, so the answer is a
+helper, not a mechanism. It registers no kind and widens no `Replies`: the host declares the run's three message kinds
+on the kind it describes the run under, as for any resource, and a message kind it did not declare is refused as
+before. There is no queue, retry, progress type or scheduling of several jobs; an application that needs two runs at
+once holds two `Run` values.
+
+### D42.2 — The stop signal is a `CancellationToken`, and `Run.onStop` releases a wait alike on both hosts
+
+The job is an `Async` started with its own token, so the signal is the one F# and .NET already pass on: `Async`
+honours it at each step on both hosts, and a .NET job hands it to whatever it calls. A type of our own was considered:
+it would behave alike by construction, but a job would have to translate it at every call that takes a token. The
+token was chosen, and its behaviour under Fable 5 was measured, by running it, before the choice was recorded:
+
+- **Registration on a token already cancelled.** .NET calls the callback at once; Fable never calls it (a probe case
+  run on both hosts: one call on .NET, none under Fable). A job that registers its release after a stop it raced would
+  wait for ever under Fable. `Run.onStop` registers, then checks, and calls its release once either way; its laws hold
+  on both hosts.
+- **Disposing a registration.** `CancellationTokenRegistration.Dispose` does not compile under Fable ("not supported
+  by Fable"), while the same registration used as an `IDisposable` does, and unregisters. `Run.onStop` answers an
+  `IDisposable`, so a job written once compiles on both.
+- **Cancellation inside `Async`.** Under Fable every step of an `Async` checks the token, a `return` included; on .NET
+  a `return` after a resumed wait does not. So the helper never relies on the machinery to keep a stopped job quiet:
+  it decides the ending itself (D42.3).
+- **Waiting.** A token's wait handle has no Fable counterpart; a job waits on its own continuation and releases it
+  with `Run.onStop`. On .NET, disposing a registration while its callback is still running on another thread waits
+  for that callback, so a release should let the job go on, never wait for it.
+- **`lock`** compiles under Fable and runs its body; on .NET it is a monitor.
+
+The source behind each start is not disposed. It holds no timer and no wait handle unless a job asks for one, and the
+helper cannot know when a job that runs on past its ending has let go of it: on .NET a disposed source throws when its
+`Token` is read (the same probe), and under Fable disposing it does nothing.
+
+### D42.3 — One ending, decided by the helper
+
+Each start has one state, running, then stopped or ended, changed once under a lock. Whichever comes first is the
+run's only ending: a job that returns sends one end; a job that throws sends one fault; a job that was stopped sends
+neither, whatever it does afterwards; and a stop after the end does nothing, not even raise the signal. A job
+cancelled by something of its own (a token it was handed elsewhere, an awaited task cancelled) sends one fault, so the
+model is never left holding a run that will not end. An event the job emits after its stop is dropped by the helper
+itself, not left to the runtime: the laws hold over `Started` alone, and the runtime is not handed a message it would
+only refuse. On .NET the check and the delivery can still race a stop on another thread; the runtime's token, revoked
+before the instance is disposed, refuses that message, so the backstop is the runtime's existing rule. A job that
+completes inside `Start` delivers its events and its end before `Start` returns; the runtime issues the instance's
+token before it calls `Start`, so they are accepted.
+
+### D42.4 — The model's half: a number per run
+
+`Run<'input>` is `Idle of last` or `Running of number * input`. `Run.start` takes the next number, so the listing's
+entry (`Run.resource`, keyed `<name>/<number>`) is a new resource instance per start, and a start over a run in flight
+replaces it: its entry leaves the listing and the runtime stops it. `Run.finish n` ends the run numbered `n` and leaves
+any other alone, so a late end or fault from an older run cannot end a newer one. `Run.stop` ends the run in flight;
+it is what the Stop button sends, and the runtime then stops the resource, which raises that run's signal and no
+other's. The type is `RequireQualifiedAccess`, so its case names do not enter a consumer's scope with the namespace.
+
+### D42.5 — The laws, red first
+
+`tests/Fuaran.MVU.Tests/Shared/RunLaws.fs` holds them, on .NET and under Fable, with a stop racing the end on two
+threads on .NET alone. They were run first against a naive helper that shared one stop source between a resource's
+runs and cleared it on the next start, delivered every message the job sent and ignored the job's own cancellation.
+Six went red on both hosts: stopping one run raised another's signal; a stopped run that returned late sent its end;
+a stop followed by a return or a throw sent an end or a fault; an event after the stop was delivered; a cancellation
+the job was not asked for sent no ending; and, through the runtime, the end of a run raised its own signal when the
+runtime stopped its finished resource. The model's laws, the order of events, synchronous completion, stopping twice,
+`onStop` and the race held against it.
+
+### D42.6 — The version
+
+The change is additive: a new module and two new types in `Fuaran.MVU`, and no existing signature moves. 0.5.0 is
+released as `v0.5.0`, so it opens the next slot, 0.5.1, as a draft; an additive change rides a draft, as 0.3.1 did.

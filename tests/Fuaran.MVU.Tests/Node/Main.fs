@@ -15,6 +15,7 @@ let private failed =
     + runAll "gate-laws" GateLaws.cases
     + runAll "session-laws" SessionLaws.cases
     + runAll "composition-laws" CompositionLaws.cases
+    + runAll "run-laws" RunLaws.cases
     + runAll "oracle" Differential.cases
     + runAll "oracle" StepDifferential.cases
     + runAll "oracle" GateDifferential.cases

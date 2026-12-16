@@ -11,9 +11,35 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.5.0 — draft
+## 0.5.1 — draft
 
-Untagged and unpublished. **Class: breaking**, by its dependencies alone, as 0.2.0 was. Every `Fuaran.Core.*` package
+Untagged and unpublished. **Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an
+additive change rides a draft, as `0.3.1` did (`DECISIONS.md` D42.6). No existing public signature of the seven
+packages moves.
+
+### `Fuaran.MVU` — a long job as a resource: `Run` (Phase 899, `DECISIONS.md` D42) — additive
+
+- **New: `Run<'input>`** (`Idle of last` | `Running of number * input`, qualified access) and **`RunKinds`** (`Event`,
+  `End`, `Fault`: the message kinds a run's messages are handed over as).
+- **New: the `Run` module.** The model's half: `idle`, `number`, `isRunning`, `start` (the next number), `finish` (ends
+  the run it names and leaves any other alone), `stop` and `resource` (the listing's entry, keyed `<name>/<number>`,
+  or none when idle). The host's half: `started`, from an `Invocation`, the kinds, the end and fault messages and a job
+  `CancellationToken -> ('msg -> unit) -> Async<'result>`, to a `Started<'msg>`; and `onStop`, which releases what a
+  job waits on once, at once if the signal is already raised, alike on .NET and under Fable.
+- **What it guarantees** (laws in `tests/Fuaran.MVU.Tests/Shared/RunLaws.fs`, on both hosts): each start has its own
+  signal; one ending per run, an end when the job returns, a fault when it throws or is cancelled by something of its
+  own, neither once it was stopped; no event after the stop; a stop after the end does nothing; on .NET a stop racing
+  the end gives at most one ending.
+- **What it does not do.** It registers no kind and widens no `Replies`: the host declares the three message kinds on
+  the kind it describes the run under. No queue, retry, progress type or scheduling of several jobs. A timer, a
+  listener or a subscription has no end and stays a plain resource.
+
+**What a consumer does.** Nothing, unless it wants the helper. One that does may move a hand-written run (a resource
+keyed by a run number, a shared stop flag, an end and a fault message) onto `Run`.
+
+## 0.5.0 — released 2026-12-15 as `v0.5.0`
+
+**Class: breaking**, by its dependencies alone, as 0.2.0 was. Every `Fuaran.Core.*` package
 the repository pins moves from 0.47.1 to 0.48.0, at the one property `FuaranCoreVersion` (`DECISIONS.md` D41). 0.4.0
 is released as `v0.4.0`, so the raise cannot ride it. No source file changed and no public signature of the seven
 packages moved. The class comes from the floor: `Fuaran.MVU` and `Fuaran.MVU.Session` name Core's types in their

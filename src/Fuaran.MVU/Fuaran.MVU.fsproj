@@ -6,8 +6,9 @@
     (Envelope.fs), kinds and the interpreter (Interpreter.fs), the decision seam with its allow-all default
     (Decision.fs), the chain computed whole (Chain.fs) and the step machine over the kernel's queue and diff
     (Runtime.fs), Phase 647; the gate over Core's registry (Gate.fs: a principal's registry, the step decided through
-    Core's guarded submission and approval, and the grant), Phase 648. References the kernel by project, FSharp.Core,
-    and the published Fuaran.Core.Function and Fuaran.Core.AiSurface packages.
+    Core's guarded submission and approval, and the grant), Phase 648; a long job as a resource (Run.fs: the run in the
+    model, one stop signal per start and one ending), Phase 899. References the kernel by project, FSharp.Core, and the
+    published Fuaran.Core.Function and Fuaran.Core.AiSurface packages.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -23,6 +24,7 @@
     <Compile Include="Envelope.fs" />
     <Compile Include="Component.fs" />
     <Compile Include="Interpreter.fs" />
+    <Compile Include="Run.fs" />
     <Compile Include="Composition.fs" />
     <Compile Include="Decision.fs" />
     <Compile Include="Chain.fs" />

@@ -19,6 +19,7 @@
     <Compile Include="../../../src/Fuaran.MVU/Envelope.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Component.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Interpreter.fs" />
+    <Compile Include="../../../src/Fuaran.MVU/Run.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Composition.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Decision.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Chain.fs" />
@@ -50,6 +51,7 @@
     <Compile Include="../Shared/GateLaws.fs" />
     <Compile Include="../Shared/SessionLaws.fs" />
     <Compile Include="../Shared/CompositionLaws.fs" />
+    <Compile Include="../Shared/RunLaws.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
   <ItemGroup>

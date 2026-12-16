@@ -80,6 +80,51 @@ let effect (Save note) : Handled<Msg> =
             Reply(fun deliver -> store.Save(key, note, fun () -> deliver "Saved" (Saved note.Id))) }
 ```
 
+### A long job that streams and then ends
+
+An effect has one answer or none, so a job that reports as it goes (a model call, an import, a cell of code) is a
+resource: the model holds the run, the listing names it, its events arrive as messages, and its last message clears
+it. `Run` is that pattern written once (`DECISIONS.md` D42). In the model, `Run.start` takes the next number,
+`Run.finish` ends the run it names and leaves any other alone, `Run.stop` ends the one in flight, and `Run.resource`
+lists it under its number. At the host, `Run.started` turns a job into a resource: each start hands the job its own
+stop signal (a `CancellationToken`) and an emitter, and sends one end when the job returns, one fault when it throws,
+and neither once it was stopped.
+
+```fsharp
+type Msg = Ask of string | Stop | Token of int * string | Answered of int * string | Failed of int * string
+type Resource = Generation of number: int * prompt: string
+
+let update msg model =
+    match msg with
+    | Ask prompt -> { model with Job = Run.start prompt model.Job }, []      // the button: a new run, a new number
+    | Stop -> { model with Job = Run.stop model.Job }, []                     // the run leaves the listing
+    | Token(_, text) -> { model with Text = model.Text + text }, []
+    | Answered(n, _) | Failed(n, _) -> { model with Job = Run.finish n model.Job }, []
+
+let resources model =
+    Run.resource "generation" (fun n prompt -> Generation(n, prompt)) model.Job |> Option.toList |> Map.ofList
+
+let kinds = { Event = "token"; End = "answered"; Fault = "failed" }   // the kind's Replies declares all three
+
+let resource _ (Generation(n, prompt)) : Started<Msg> =
+    Run.started { Kind = "model/generate"; Args = Some prompt; Destination = Local } kinds
+        (fun answer -> Answered(n, answer)) (fun ex -> Failed(n, ex.Message))
+        (fun stop emit ->
+            async {
+                let! stream = client.Generate(prompt, stop)                 // pass the signal on where it is taken
+                for token in stream do
+                    if not stop.IsCancellationRequested then emit (Token(n, token))
+                use _ = Run.onStop stop (fun () -> review.Decline())       // a stop releases what the job waits on
+                return! review.Wait()                                    // the answer, once a person has read it
+            })
+```
+
+Pressing Stop makes the model idle, so the run's entry leaves the listing and the runtime stops its resource, which
+raises that run's signal and no other's. Stopping is asked, not forced: a job that cannot stop part-way runs on, and
+nothing it sends after the stop is delivered. Use `Run.onStop` to release a wait rather than registering on the token
+yourself: under Fable a registration made after the stop is never called. Do not use `Run` for a timer, a listener
+or a subscription: those have no end, and a resource listed while the model wants it is already the whole pattern.
+
 ### A registry per principal, and a grant
 
 The gate registers the host's kinds once in Core's capability registry, tightens it per principal, and decides

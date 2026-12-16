@@ -29,6 +29,7 @@
     <Compile Include="Shared/GateLaws.fs" />
     <Compile Include="Shared/SessionLaws.fs" />
     <Compile Include="Shared/CompositionLaws.fs" />
+    <Compile Include="Shared/RunLaws.fs" />
     <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. Before the ladder, which holds its rows to these cases. -->
     <Compile Include="RemoteTests.fs" />
     <Compile Include="Ladder.fs" />
