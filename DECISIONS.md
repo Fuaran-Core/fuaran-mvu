@@ -2366,11 +2366,11 @@ change.
 An effect answers once or not at all (`Performance` is `Reply` or `Signal`); the prototype's stream performance was
 removed on purpose by the design, and the checks that measured it now assert what stands in its place, a one-shot reply
 and a resource that stops when it is no longer listed (D26.12). A third performance would put it back. A job that
-streams is therefore a resource, and the runtime already does the hard part: a resource exists while the model lists it, the keyed diff stops it when it leaves, and a message
-from a stopped instance is refused (`Revoked`). What was left to each application was bookkeeping, so the answer is a
-helper, not a mechanism. It registers no kind and widens no `Replies`: the host declares the run's three message kinds
-on the kind it describes the run under, as for any resource, and a message kind it did not declare is refused as
-before. There is no queue, retry, progress type or scheduling of several jobs; an application that needs two runs at
+streams is therefore a resource, and the runtime already does the hard part: a resource exists while the model lists
+it, the keyed diff stops it when it leaves, and a message from a stopped instance is refused (`Revoked`). What was left
+to each application was bookkeeping, so the answer is a helper, not a mechanism. It registers no kind and widens no
+`Replies`: the host declares the run's end, its fault and every event kind on the kind it describes the run under, as
+for any resource, and a message kind it did not declare is refused as before (D42.7). There is no queue, retry, progress type or scheduling of several jobs; an application that needs two runs at
 once holds two `Run` values.
 
 ### D42.2 — The stop signal is a `CancellationToken`, and `Run.onStop` releases a wait alike on both hosts
@@ -2405,8 +2405,8 @@ Each start has one state, running, then stopped or ended, changed once under a l
 run's only ending: a job that returns sends one end; a job that throws sends one fault; a job that was stopped sends
 neither, whatever it does afterwards; and a stop after the end does nothing, not even raise the signal. A job
 cancelled by something of its own (a token it was handed elsewhere, an awaited task cancelled) sends one fault, so the
-model is never left holding a run that will not end. An event the job emits after its stop is dropped by the helper
-itself, not left to the runtime: the laws hold over `Started` alone, and the runtime is not handed a message it would
+model is never left holding a run that will not end. An event the job emits after its stop, of whatever kind, is
+dropped by the helper itself, not left to the runtime: the laws hold over `Started` alone, and the runtime is not handed a message it would
 only refuse. On .NET the check and the delivery can still race a stop on another thread; the runtime's token, revoked
 before the instance is disposed, refuses that message, so the backstop is the runtime's existing rule. A job that
 completes inside `Start` delivers its events and its end before `Start` returns; the runtime issues the instance's
@@ -2430,9 +2430,24 @@ Six went red on both hosts: stopping one run raised another's signal; a stopped 
 a stop followed by a return or a throw sent an end or a fault; an event after the stop was delivered; a cancellation
 the job was not asked for sent no ending; and, through the runtime, the end of a run raised its own signal when the
 runtime stopped its finished resource. The model's laws, the order of events, synchronous completion, stopping twice,
-`onStop` and the race held against it.
+`onStop` and the race held against it. When the emitter came to take the kind (D42.7), the laws were run again first
+against a helper that delivered every event under one kind, the run's own: seven went red on both hosts, among them
+events of several kinds arriving each under its own kind, and, through the runtime, an undeclared event kind refused
+as `ReplyUndeclared` while the run's declared kinds arrive (with one kind, every event was refused).
 
 ### D42.6 — The version
 
 The change is additive: a new module and two new types in `Fuaran.MVU`, and no existing signature moves. 0.5.0 is
 released as `v0.5.0`, so it opens the next slot, 0.5.1, as a draft; an additive change rides a draft, as 0.3.1 did.
+
+### D42.7 — The job names the kind of each event
+
+The job's emitter is `Deliver<'msg>`, the message kind and then the message, the type a resource's own `Start` is
+handed, and `RunKinds` names only the end and the fault. A run's events are not all of one kind: the agent loop this
+was written for sends four (a timeline entry, a session advance, a panel change and a question) before its end, and a
+cell of code sends its progress lines. A kind is how a host declares what a resource may answer with and what the
+runtime checks at acceptance (D35.1), so a helper that collapsed every event to one kind would make the declaration say
+less than the job does, and a host could no longer declare, nor the runtime refuse, one event kind apart from another.
+Taking the kind from the job keeps `Run` a thin layer over a resource: what a performer could say before, a run says
+now. A single-kind overload was not added: one kind is the same call with the same string at each emit, and a second
+shape of the same helper would be a choice with nothing to choose.

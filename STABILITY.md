@@ -19,20 +19,23 @@ packages moves.
 
 ### `Fuaran.MVU` — a long job as a resource: `Run` (Phase 899, `DECISIONS.md` D42) — additive
 
-- **New: `Run<'input>`** (`Idle of last` | `Running of number * input`, qualified access) and **`RunKinds`** (`Event`,
-  `End`, `Fault`: the message kinds a run's messages are handed over as).
+- **New: `Run<'input>`** (`Idle of last` | `Running of number * input`, qualified access) and **`RunKinds`** (`End`,
+  `Fault`: the message kinds a run's end and its fault are handed over as; the job names the kind of each event).
 - **New: the `Run` module.** The model's half: `idle`, `number`, `isRunning`, `start` (the next number), `finish` (ends
   the run it names and leaves any other alone), `stop` and `resource` (the listing's entry, keyed `<name>/<number>`,
   or none when idle). The host's half: `started`, from an `Invocation`, the kinds, the end and fault messages and a job
-  `CancellationToken -> ('msg -> unit) -> Async<'result>`, to a `Started<'msg>`; and `onStop`, which releases what a
-  job waits on once, at once if the signal is already raised, alike on .NET and under Fable.
+  `CancellationToken -> Deliver<'msg> -> Async<'result>` (its emitter takes each event with its message kind, as a
+  resource's does), to a `Started<'msg>`; and `onStop`, which releases what a job waits on once, at once if the signal
+  is already raised, alike on .NET and under Fable.
 - **What it guarantees** (laws in `tests/Fuaran.MVU.Tests/Shared/RunLaws.fs`, on both hosts): each start has its own
-  signal; one ending per run, an end when the job returns, a fault when it throws or is cancelled by something of its
-  own, neither once it was stopped; no event after the stop; a stop after the end does nothing; on .NET a stop racing
-  the end gives at most one ending.
-- **What it does not do.** It registers no kind and widens no `Replies`: the host declares the three message kinds on
-  the kind it describes the run under. No queue, retry, progress type or scheduling of several jobs. A timer, a
-  listener or a subscription has no end and stays a plain resource.
+  signal; each event arrives under the kind the job named, in order, before the end; one ending per run, an end when
+  the job returns, a fault when it throws or is cancelled by something of its own, neither once it was stopped; no
+  event after the stop, whatever its kind; an event of a kind the host did not declare is refused as
+  `ReplyUndeclared` and the run goes on; a stop after the end does nothing; on .NET a stop racing the end gives at most
+  one ending.
+- **What it does not do.** It registers no kind and widens no `Replies`: the host declares the end, the fault and
+  every event kind on the kind it describes the run under. No queue, retry, progress type or scheduling of several
+  jobs. A timer, a listener or a subscription has no end and stays a plain resource.
 
 **What a consumer does.** Nothing, unless it wants the helper. One that does may move a hand-written run (a resource
 keyed by a run number, a shared stop flag, an end and a fault message) onto `Run`.

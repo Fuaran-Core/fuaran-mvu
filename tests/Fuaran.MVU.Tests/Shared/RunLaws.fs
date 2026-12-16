@@ -14,14 +14,11 @@ open Fuaran.MVU.Tests.Check
 
 type private Msg =
     | Event of int
+    | Progress of int
     | Ended of string
     | Faulted of string
 
-let private kinds: RunKinds = {
-    Event = "event"
-    End = "end"
-    Fault = "fault"
-}
+let private kinds: RunKinds = { End = "end"; Fault = "fault" }
 
 let private invocation: Invocation = {
     Kind = "run"
@@ -90,7 +87,7 @@ let private recorder () =
     let got = ResizeArray<string * Msg>()
     got, (fun (kind: string) (msg: Msg) -> lock got (fun () -> got.Add(kind, msg)))
 
-let private startedOf (job: CancellationToken -> (Msg -> unit) -> Async<string>) : Started<Msg> =
+let private startedOf (job: CancellationToken -> Deliver<Msg> -> Async<string>) : Started<Msg> =
     Run.started invocation kinds Ended (fun ex -> Faulted ex.Message) job
 
 let private endings (got: ResizeArray<string * Msg>) =
@@ -131,9 +128,9 @@ let private host: Case list = [
 
         let started =
             startedOf (fun _ emit -> async {
-                emit (Event 1)
+                emit "event" (Event 1)
                 do! latch.Wait
-                emit (Event 2)
+                emit "event" (Event 2)
                 return "done"
             })
 
@@ -208,7 +205,7 @@ let private host: Case list = [
         let got, deliver = recorder ()
 
         (startedOf (fun _ emit -> async {
-            emit (Event 1)
+            emit "event" (Event 1)
             failwith "boom"
             return "never"
         }))
@@ -257,7 +254,7 @@ let private host: Case list = [
         finished.Dispose()
         expect "the one end, and nothing after it" (List.ofSeq ended = [ "end", Ended "done" ]))
     case "an event the job emits after it was stopped is not delivered: the helper drops it" (fun expect ->
-        let mutable emitter: Msg -> unit = ignore
+        let mutable emitter: Deliver<Msg> = fun _ _ -> ()
         let got, deliver = recorder ()
 
         let handle =
@@ -267,16 +264,41 @@ let private host: Case list = [
                 .Start
                 deliver
 
-        emitter (Event 1)
+        emitter "event" (Event 1)
         handle.Dispose()
-        emitter (Event 2)
-        expect "only the event before the stop" (List.ofSeq got = [ "event", Event 1 ]))
+        emitter "event" (Event 2)
+        emitter "progress" (Progress 3)
+        expect "only the event before the stop, whatever kind came after" (List.ofSeq got = [ "event", Event 1 ]))
+    case "a job's events of several kinds each arrive under their own kind, in order, before the end" (fun expect ->
+        let latch = Latch()
+        let got, deliver = recorder ()
+
+        let started =
+            startedOf (fun _ emit -> async {
+                emit "progress" (Progress 1)
+                emit "event" (Event 2)
+                do! latch.Wait
+                emit "progress" (Progress 3)
+                return "done"
+            })
+
+        started.Start deliver |> ignore
+        latch.Release()
+
+        expect
+            (sprintf "each under its own kind, then the end: got %A" (List.ofSeq got))
+            (List.ofSeq got = [
+                "progress", Progress 1
+                "event", Event 2
+                "progress", Progress 3
+                "end", Ended "done"
+            ]))
     case "a job that completes inside Start still gives its events and one end" (fun expect ->
         let got, deliver = recorder ()
 
         (startedOf (fun _ emit -> async {
-            emit (Event 1)
-            emit (Event 2)
+            emit "event" (Event 1)
+            emit "event" (Event 2)
             return "at once"
         }))
             .Start
@@ -323,7 +345,7 @@ let private runtimeCases: Case list = [
         let pendings =
             System.Collections.Generic.Dictionary<int, Pending * CancellationToken>()
 
-        let emitters = System.Collections.Generic.Dictionary<int, JobMsg -> unit>()
+        let emitters = System.Collections.Generic.Dictionary<int, Deliver<JobMsg>>()
 
         let comp: Component<unit, JobModel, JobMsg, unit, int * string, unit> =
             Component.plain
@@ -357,7 +379,7 @@ let private runtimeCases: Case list = [
             Classes = Set.empty
             Determinism = Set.empty
             Answers = FirstParty
-            Replies = [ kinds.Event; kinds.End; kinds.Fault ]
+            Replies = [ "line"; kinds.End; kinds.Fault ]
         }
 
         let interpreter =
@@ -366,7 +388,7 @@ let private runtimeCases: Case list = [
                     let pending = Pending()
                     pendings[n] <- (pending, stop)
                     emitters[n] <- emit
-                    emit (Line(n, "started " + input))
+                    emit "line" (Line(n, "started " + input))
                     pending.Job))
 
         let reports = ResizeArray<Report<JobMsg, unit, int * string>>()
@@ -382,7 +404,8 @@ let private runtimeCases: Case list = [
         runtime.Dispatch(Go "a", user) |> ignore
         expect "running" (runtime.Model.Job = Run.Running(1, "a"))
         expect "its resource runs" (runtime.Running.Count = 1)
-        emitters[1](Line(1, "half way"))
+        let first = emitters[1]
+        first "line" (Line(1, "half way"))
         (fst pendings[1]).Return "a done"
         expect "idle after the end" (runtime.Model.Job = Run.Idle 1)
         expect "its resource stopped" (runtime.Running.IsEmpty)
@@ -392,7 +415,8 @@ let private runtimeCases: Case list = [
         runtime.Dispatch(Stop, user) |> ignore
         expect "the stop raised the second run's signal" (snd pendings[2]).IsCancellationRequested
         expect "idle after the stop" (runtime.Model.Job = Run.Idle 2)
-        emitters[2](Line(2, "too late"))
+        let second = emitters[2]
+        second "line" (Line(2, "too late"))
         (fst pendings[2]).Return "b done"
 
         expect
@@ -408,7 +432,84 @@ let private runtimeCases: Case list = [
                  | _ -> true)))
 ]
 
-let cases: Case list = model @ host @ runtimeCases
+let private undeclared: Case list = [
+    case
+        "through the runtime: an event kind the host did not declare is refused, and the run's declared kinds arrive"
+        (fun expect ->
+            let pending = Pending()
+
+            let comp: Component<unit, JobModel, JobMsg, unit, int * string, unit> =
+                Component.plain
+                    (fun () -> { Job = Run.idle; Lines = [] }, [])
+                    (fun msg m ->
+                        match msg with
+                        | Go input -> { m with Job = Run.start input m.Job }, []
+                        | Line(_, line) -> { m with Lines = m.Lines @ [ line ] }, []
+                        | Done(n, result) ->
+                            {
+                                Job = Run.finish n m.Job
+                                Lines = m.Lines @ [ result ]
+                            },
+                            []
+                        | _ -> m, [])
+                    (fun m ->
+                        Run.resource "job" (fun n input -> n, input) m.Job
+                        |> Option.toList
+                        |> Map.ofList)
+                    ignore
+
+            let kind: EffectKind = {
+                Id = "run"
+                Shape = Stream
+                Classes = Set.empty
+                Determinism = Set.empty
+                Answers = FirstParty
+                Replies = [ "line"; kinds.End; kinds.Fault ]
+            }
+
+            let interpreter =
+                Interpreter.create [ kind ] (fun () -> invalidOp "no effects") (fun _ (n, _) ->
+                    Run.started
+                        invocation
+                        kinds
+                        (fun r -> Done(n, r))
+                        (fun ex -> Failed(n, ex.Message))
+                        (fun _ emit ->
+                            emit "line" (Line(n, "declared"))
+                            emit "chatter" (Line(n, "undeclared"))
+                            emit "line" (Line(n, "declared again"))
+                            pending.Job))
+
+            let reports = ResizeArray<Report<JobMsg, unit, int * string>>()
+
+            let host = {
+                Host.create (fun () -> 1L) 1UL ignore with
+                    Report = reports.Add
+            }
+
+            let runtime = Runtime(comp, interpreter, host, ())
+            runtime.Start()
+            runtime.Dispatch(Go "a", User "u") |> ignore
+            pending.Return "done"
+
+            let refused =
+                reports
+                |> Seq.choose (fun r ->
+                    match r with
+                    | EnvelopeNotAccepted(ReplyUndeclared(kind, reply), _, _) -> Some(kind, reply)
+                    | _ -> None)
+                |> List.ofSeq
+
+            expect (sprintf "one refusal, of the undeclared kind: got %A" refused) (refused = [ "run", "chatter" ])
+
+            expect
+                (sprintf "the declared events and the end arrived: got %A" runtime.Model.Lines)
+                (runtime.Model.Lines = [ "declared"; "declared again"; "done" ])
+
+            expect "the run ended" (runtime.Model.Job = Run.Idle 1))
+]
+
+let cases: Case list = model @ host @ runtimeCases @ undeclared
 
 #if !FABLE_COMPILER
 /// .NET only: a stop racing the end, on two threads, gives at most one ending.

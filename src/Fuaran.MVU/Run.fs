@@ -16,13 +16,10 @@ type Run<'input> =
     /// The run numbered `number`, started on `input`.
     | Running of number: int * input: 'input
 
-/// The message kinds a run's messages are handed over as: its events, its one end and its one fault. The kind the
-/// run's resource is described under declares each of them in its `Replies`, as for any resource.
-type RunKinds = {
-    Event: string
-    End: string
-    Fault: string
-}
+/// The message kinds a run's ending is handed over as: its one end and its one fault. The job names the kind of each
+/// event itself. The kind the run's resource is described under declares every one of them in its `Replies`, as for
+/// any resource.
+type RunKinds = { End: string; Fault: string }
 
 /// Where one start of a run stands: running, then stopped or ended, once.
 type private RunState =
@@ -103,18 +100,19 @@ module Run =
 
         registration :> IDisposable
 
-    /// A run's resource, from its invocation, the kinds its messages are handed over as, the message its result
-    /// ends with, the message a fault becomes, and the job. Each start hands the job a stop signal of its own and an
-    /// emitter for its events. One ending: a job that returns sends one end, a job that throws (or is cancelled
-    /// without being asked) sends one fault, and a job that was stopped sends neither, nor any event after the stop.
-    /// Stopping is asked, not forced: the job polls the signal, or releases what it waits on with `onStop`, or
-    /// passes it on; a job that cannot stop part-way runs on, and nothing it sends after the stop is delivered.
+    /// A run's resource, from its invocation, the kinds its ending is handed over as, the message its result ends
+    /// with, the message a fault becomes, and the job. Each start hands the job a stop signal of its own and an
+    /// emitter that takes each event with its message kind, as a resource's own emitter does (DECISIONS.md D42.7).
+    /// One ending: a job that returns sends one end, a job that throws (or is cancelled without being asked) sends
+    /// one fault, and a job that was stopped sends neither, nor any event of any kind after the stop. Stopping is
+    /// asked, not forced: the job polls the signal, or releases what it waits on with `onStop`, or passes it on; a job
+    /// that cannot stop part-way runs on, and nothing it sends after the stop is delivered.
     let started
         (invocation: Invocation)
         (kinds: RunKinds)
         (ended: 'result -> 'msg)
         (faulted: exn -> 'msg)
-        (job: CancellationToken -> ('msg -> unit) -> Async<'result>)
+        (job: CancellationToken -> Deliver<'msg> -> Async<'result>)
         : Started<'msg> =
         {
             Invocation = invocation
@@ -135,9 +133,9 @@ module Run =
 
                             wasRunning)
 
-                    let emit msg =
+                    let emit kind msg =
                         if lock gate (fun () -> state = Running) then
-                            deliver kinds.Event msg
+                            deliver kind msg
 
                     let finishWith kind msg =
                         if leave Ended then
