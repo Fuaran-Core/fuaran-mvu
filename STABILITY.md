@@ -11,9 +11,9 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.5.1 — draft
+## 0.5.1 — released 2026-12-16 as `v0.5.1`
 
-Untagged and unpublished. **Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an
+**Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an
 additive change rides a draft, as `0.3.1` did (`DECISIONS.md` D42.6). No existing public signature of the seven
 packages moves.
 
