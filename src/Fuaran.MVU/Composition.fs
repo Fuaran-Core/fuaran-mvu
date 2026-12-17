@@ -327,6 +327,14 @@ type Composition<'flags, 'model, 'msg, 'effect, 'resource, 'view> = {
     Kinds: EffectKind list
 }
 
+/// A message pinned to an incarnation of a child that is not the live one: the child was dropped, or re-initialised
+/// under a newer incarnation, after the effect that carries the message was started. The refusal is the runtime working
+/// as designed, so a host may report it as stale rather than as an error. It is the exception `update` throws, and so
+/// the one a `UpdateThrew` refusal carries.
+exception StaleIncarnation of childId: string * incarnation: int with
+    override this.Message =
+        sprintf "stale or inactive incarnation %d for child %s" this.incarnation this.childId
+
 module Composition =
 
     /// Build a composition from `config`, refusing empty or repeated child ids.
@@ -586,7 +594,7 @@ module Composition =
                     match resolve reg model with
                     | None -> invalidOp (sprintf "child %s has no body loaded" id)
                     | Some body -> deliverToReady comp reg body stamp activeInc target.Value childModel model
-                | _ -> invalidOp (sprintf "stale or inactive incarnation %d for child %s" target.Incarnation id)
+                | _ -> raise (StaleIncarnation(id, target.Incarnation))
 
     /// Deliver `target` to child `id` at `stamp`, checking admission, uninitialised policy and incarnation.
     let deliver

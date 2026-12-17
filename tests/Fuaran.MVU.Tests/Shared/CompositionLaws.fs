@@ -1930,6 +1930,13 @@ let cases: Case list = [
             // First stale callback arrives while w is dropped: refused, and must NOT re-initialise w.
             callbacks.[0] 100
             expect "stale reply while dropped refused" (rt.Refusals.Length = 1)
+
+            expect
+                "and it is refused as a stale incarnation, which a host may word as stale rather than as an error"
+                (match rt.Refusals with
+                 | [ UpdateThrew(StaleIncarnation("w", 1)) ] -> true
+                 | _ -> false)
+
             expect "dropped child was not re-initialised" (Composition.status comp "w" rt.Model = Uninitialised)
 
             // Re-initialise w: becomes incarnation 2.

@@ -851,6 +851,21 @@ let cases: Case list = [
             ResourceLost(ResourceKey.constant "tick", Every("tick", 1), exn "no timers")
 
         expect "a lost resource is" ((BrowserHost.describe lost).IsSome))
+
+    case
+        "an answer for an incarnation already left is stale, not an error; any other refused update is still worded"
+        (fun expect ->
+            let step: StepOf<Msg> = BootStep(Stamp.forTest 0L)
+
+            let stale: Report<Msg, StandardEffect, StandardResource> =
+                StepRefused(step, UpdateThrew(StaleIncarnation("w", 1)))
+
+            expect "a stale incarnation is not reported as an error" (BrowserHost.describe stale = None)
+
+            let threw: Report<Msg, StandardEffect, StandardResource> =
+                StepRefused(step, UpdateThrew(exn "update bug"))
+
+            expect "an update that threw otherwise is" ((BrowserHost.describe threw).IsSome))
 ]
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -12,12 +12,15 @@ open Fuaran.MVU
 module BrowserHost =
 
     /// A report as a sentence for the developer, or `None` for one that is the runtime working as designed: a yield,
-    /// and an envelope refused at acceptance (a late answer from a revoked source, a dispatch after termination). An
+    /// an envelope refused at acceptance (a late answer from a revoked source, a dispatch after termination), and a
+    /// step refused because its message was pinned to an incarnation of a child the visitor has since left (a late
+    /// answer for a dropped or replaced child: stale, not an error). An
     /// answer of a kind its kind does not declare is a performer's defect, and is worded.
     let describe (report: Report<'msg, 'effect, 'resource>) : string option =
         match report with
         | Report.PerformerThrew(cause, effect, ex) ->
             Some(sprintf "Fuaran.MVU: the performer of %A (step %d) threw: %s" effect cause ex.Message)
+        | Report.StepRefused(_, UpdateThrew(StaleIncarnation _)) -> None
         | Report.StepRefused(step, refusal) ->
             Some(sprintf "Fuaran.MVU: step %d was refused: %A" (StepOf.sequence step) refusal)
         | ResourceLost(key, resource, ex) ->
