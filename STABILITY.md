@@ -11,6 +11,23 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.5.2 — draft slot (untagged)
+
+**Class: additive.** 0.5.1 is released as `v0.5.1`, so the change opens the next slot. No existing public signature
+moves.
+
+### `Fuaran.MVU` — a late answer for a child the visitor has left is named as stale — additive
+
+- **New: `exception StaleIncarnation of childId * incarnation`** in `Composition`. A message pinned to a child
+  incarnation that was dropped or replaced is refused with it, under `UpdateThrew`, with the same message text as
+  before. Composition law 15 asserts the refusal on both hosts.
+- **`Fuaran.MVU.Browser`:** the host's report leaves that refusal out of the console's error channel, as it does a
+  late answer from a revoked source; every other `UpdateThrew` is still reported. The refusal is still counted and
+  kept in the step log.
+
+**What a consumer does.** Nothing. A consumer that matched on the old exception type by its message keeps working:
+the text did not change.
+
 ## 0.5.1 — released 2026-12-16 as `v0.5.1`
 
 **Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an
