@@ -368,6 +368,35 @@ let cases: Case list = [
         let timer = Standard.invocation (After("t", 5))
         expect "the timer's arguments are canonical" (timer.Args = Some """{"label":"t","milliseconds":5}"""))
 
+    // Phase 857, DECISIONS.md D43: the destination is the WHATWG parser's reading (Fuaran.ClientEffects' `Url`), not a
+    // prefix match, so a URL the browser takes off-origin is never decided as local.
+    case "a URL goes where the browser's parser takes it, and a refused scheme is never local" (fun expect ->
+        let goes url = Standard.destinationOf url
+
+        expect "a network-path reference is remote" (goes "//evil.example/path" = Remote "//evil.example")
+        expect "behind a C0 control" (goes "\u0001//evil.example/path" = Remote "//evil.example")
+        expect "behind a space and a tab" (goes " \t//evil.example/path" = Remote "//evil.example")
+        expect "with backslashes" (goes "\\\\evil.example/path" = Remote "//evil.example")
+        expect "with a slash and a backslash" (goes "/\\evil.example/path" = Remote "//evil.example")
+        expect "with a tab inside the slashes" (goes "/\t/evil.example/path" = Remote "//evil.example")
+        expect "a special scheme with no slashes" (goes "https:evil.example/x" = Remote "https://evil.example")
+        expect "mailto leaves the page" (goes "mailto:a@b.example" = Remote "mailto:")
+        expect "a script URL split by a tab" (goes "java\tscript:alert(1)" = Remote "javascript:")
+        expect "a script URL behind a C0 control" (goes "\u0000javascript:alert(1)" = Remote "javascript:")
+        expect "a data URL" (goes "data:text/html,x" = Remote "data:")
+        expect "a vbscript URL" (goes "vbscript:msgbox(1)" = Remote "vbscript:")
+        expect "a blob URL" (goes "blob:https://app.test/0" = Remote "blob:")
+        expect "a path" (goes "/a/b" = Local)
+        expect "a relative path" (goes "a/b" = Local)
+        expect "a query" (goes "?q" = Local)
+        expect "a fragment" (goes "#h" = Local)
+        expect "the empty reference" (goes "" = Local)
+
+        let away =
+            Standard.invocation (Client(Navigate("\\\\evil.example/p", NavigateTarget.Self)))
+
+        expect "an invocation reads the same" (away.Destination = Remote "//evil.example"))
+
     case "under the scripted interpreter each standard effect is a value compared without a browser" (fun expect ->
         // An application's own effect type, with the standard vocabulary as one case.
         let comp: Component<unit, string list, Msg, Choice<StandardEffect, string>, NoResource, unit> =
@@ -521,6 +550,45 @@ let cases: Case list = [
 
         expect "nothing was answered" (r.Model.Answers = [])
         expect "nothing went wrong" (s.Errors = []))
+
+    // Phase 857, DECISIONS.md D43: a navigation and a download refuse every scheme their policy does not name, read
+    // as the browser reads it, so a control character, a tab or a newline does not smuggle one past.
+    case "a navigation or a download refuses a scheme its policy does not name, however it is written" (fun expect ->
+        let hostile = [
+            "\u0000javascript:alert(1)"
+            "\u001fjavascript:alert(1)"
+            "java\tscript:alert(1)"
+            "java\nscript:alert(1)"
+            "java\rscript:alert(1)"
+            "data:text/html,x"
+            "vbscript:msgbox(1)"
+            "blob:https://app.test/0"
+        ]
+
+        let s, _ =
+            run [
+                for url in hostile do
+                    Client(Navigate(url, NavigateTarget.Self))
+                    Client(Navigate(url, NavigateTarget.Blank))
+                    Client(Download(url, "x"))
+                Client(Download("mailto:a@b.example", "x"))
+                Client(Navigate("mailto:a@b.example", NavigateTarget.Self))
+                Client(Download("//cdn.example/f.csv", "f.csv"))
+            ]
+
+        expect
+            "only the allowed ones reached the DOM"
+            (s.Performed = [ "assign mailto:a@b.example"; "download //cdn.example/f.csv f.csv" ])
+
+        expect "each refusal was reported" (List.length s.Errors = 3 * List.length hostile + 1)
+        expect "each names the refusal" (s.Errors |> List.forall (fun e -> e.Contains "URL is refused"))
+
+        expect
+            "each names the scheme as the parser reads it"
+            (s.Errors
+             |> List.forall (fun e ->
+                 [ "javascript:"; "data:"; "vbscript:"; "blob:"; "mailto:" ]
+                 |> List.exists (fun scheme -> e.Contains scheme))))
 
     case "a confirmation asks once and answers once, with its token, authored by the host" (fun expect ->
         let s = StandIn()
