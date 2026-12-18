@@ -2451,3 +2451,72 @@ less than the job does, and a host could no longer declare, nor the runtime refu
 Taking the kind from the job keeps `Run` a thin layer over a resource: what a performer could say before, a run says
 now. A single-kind overload was not added: one kind is the same call with the same string at each emit, and a second
 shape of the same helper would be a choice with nothing to choose.
+
+## D43 — A navigation's and a download's URL is read by `Fuaran.ClientEffects`' classifier (2026-12-18)
+
+Phase 857 (`fuaran-core#857`). The browser package read a URL with two prefix matches of its own: the performers
+refused a URL that, trimmed and lower-cased, started with `javascript:` (D30.3), and `Standard.destinationOf` gave
+`Remote` to a URL that started with `https://`, `http://` or `//` and `Local` to everything else (D30.2). A browser
+does not read a URL that way. The WHATWG URL parser strips C0 controls and spaces from both ends and removes every
+tab and newline from anywhere before it reads the scheme, and it reads a backslash as a slash under a special scheme
+and under the document's own. So `java\tscript:alert(1)` and `\u0000javascript:alert(1)` ran script past the refusal,
+and `\\evil.example/p`, `/\evil.example/p` and `https:evil.example` left the origin while the gate was told `Local`.
+`Fuaran.ClientEffects` 0.2.0 (`fuaran-core#853`) carries one classifier, `Url`, written for both hosts, that reads a
+URL as the parser does. This package now asks it, and its own heuristics are gone.
+
+### D43.1 — The performers refuse every scheme the policy does not name
+
+`Navigate` (either target) asks `Url.classifyNavigation`, which allows `http`, `https` and `mailto`; `Download` asks
+`Url.classifyDownload`, which allows `http` and `https`. A `RefusedScheme` throws, as the `javascript:` refusal did,
+naming the scheme as the parser read it (`Navigate: a javascript: URL is refused`); the runtime reports it and goes on
+with the step's next effect. So `data:`, `vbscript:`, `blob:`, `file:`, `tel:` and every other unnamed scheme are
+refused with `javascript:`, and a download of a `mailto:` URL is refused. The allow-list is the classifier's, not
+this package's: a scheme the vocabulary allows is a change to `Fuaran.ClientEffects`, decided once for every client
+that performs these effects, which is why this package keeps no list of its own.
+
+Lost: **refuse only script-running schemes here** (`javascript:`, `vbscript:`, `data:`), and let any other scheme
+through. It keeps a second list that a host classifying the same effect with `Url` would not share, so a performer
+and a host could disagree about one URL, which is the disagreement the shared classifier exists to end. A client
+that needs a scheme the policy does not name asks for it in the vocabulary.
+
+### D43.2 — Where a URL goes, and a refused scheme is never `Local`
+
+`destinationOf` keeps its signature, `string -> Destination`, and maps the navigation policy's answer:
+
+| `Url.classifyNavigation` | `Destination` |
+|---|---|
+| `SafeLocal` | `Local` |
+| `SafeRemote(Some scheme, Some authority)` | `Remote "<scheme>://<authority>"`, lower-cased |
+| `SafeRemote(None, Some authority)`, a network-path reference | `Remote "//<authority>"`, lower-cased |
+| `SafeRemote(Some scheme, None)`, as `mailto:` | `Remote "<scheme>:"` |
+| `RefusedScheme scheme` | `Remote "<scheme>:"` |
+
+The forms D30.2 named read as before (`Remote "https://example.com:8443"`, `Remote "//cdn.example"`, `Local` for a
+route). `SafeRemote(None, None)` is a case the classifier never answers (a network-path reference always has an
+authority, possibly empty); it maps to `Remote "//"` so the match is total without a throw.
+
+A refused scheme is `Remote` of its scheme, not `Local`. `destinationOf` cannot refuse, and changing it to answer a
+refusal would move a public signature for a case the performer already refuses. What it must not do is tell a host's
+gate that a `javascript:` or `data:` URL stays on the origin, as it did, so a gate that admits `Local` and refuses
+what is off-origin refuses such an effect before it is performed, and the performer's refusal is the second line, not
+the only one. `mailto:` is `Remote "mailto:"` for the same reason: it leaves the page for another handler.
+
+Lost: **`Local` for a refused scheme**, on the ground that the performer refuses it anyway. It tells the gate
+something false, and a step decided on a false destination is decided wrongly whatever the performer does after.
+
+### D43.3 — The laws, and the Fable leg
+
+Two laws in `tests/Fuaran.MVU.Browser.Tests/BrowserLaws.fs`, run on .NET and, through the gate's Fable stage, under
+Node. They were committed red first against the prefix matches: the destination law failed on the network-path
+references behind a C0 control, split by a tab or written with backslashes (the one behind a space and a tab, which
+`Trim` removed, passed), on `https:evil.example`, `mailto:` and each refused scheme; the performer law failed on `data:`, `vbscript:`, `blob:`, the `mailto:` download and the C0-prefixed and tab- and newline-split
+`javascript:`. The classifier's own suite runs on .NET only, so this package's Node leg is the first to run it as
+JavaScript; it passes there unchanged.
+
+### D43.4 — The version
+
+`FuaranClientEffectsVersion` moves from 0.1.1 to 0.2.0, an additive release of that package (a new module, two
+documentation comments; its wire form and its dependencies are 0.1.1's). Its `Fuaran.Core.Wire` floor is still
+0.44.1, which the closure lifts to 0.48.0, so each restore graph of the repository still holds one Core version. No
+public signature of this repository moves, so the change rides the 0.5.2 draft. The behaviour does move: a URL the
+prefix matches let through, or called `Local`, is now refused or `Remote`, and STABILITY.md says what a consumer does.

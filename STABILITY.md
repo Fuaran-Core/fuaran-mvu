@@ -28,6 +28,27 @@ moves.
 **What a consumer does.** Nothing. A consumer that matched on the old exception type by its message keeps working:
 the text did not change.
 
+### `Fuaran.MVU.Browser` — URLs read by `Fuaran.ClientEffects`' classifier (Phase 857, `DECISIONS.md` D43) — behavioural
+
+- **Dependency: `Fuaran.ClientEffects` moves from 0.1.1 to 0.2.0**, an additive release of that package (its `Url`
+  module). Its `Fuaran.Core.Wire` floor is unchanged, and each restore graph still holds one Core version, 0.48.0.
+- **The navigation and download performers refuse every scheme their policy does not name**, read as the browser's
+  URL parser reads it: `Navigate` allows `http`, `https` and `mailto`; `Download` allows `http` and `https`. A
+  `javascript:` URL behind a C0 control or split by a tab or newline is refused, as are `data:`, `vbscript:`, `blob:`,
+  `file:`, `tel:` and every other unnamed scheme, and a `mailto:` download. The refusal is reported as before
+  (`PerformerThrew`), naming the scheme.
+- **`Standard.destinationOf`** keeps its signature and reads the URL the same way: a backslash or C0-disguised
+  network-path reference and `https:host` are `Remote`, a URL with no authority (`mailto:`) is `Remote "<scheme>:"`,
+  and a refused scheme is `Remote "<scheme>:"`, never `Local`. The forms that were already `Remote` or `Local` answer
+  as before.
+
+No public signature moves, so the change rides this draft.
+
+**What a consumer does.** Nothing, unless it navigated to or downloaded a scheme the policy does not name (a `data:`
+or `blob:` download of client-made content, a `tel:` link): that effect is now refused, and the vocabulary's policy is
+where such a scheme would be asked for. A host gate keyed on `Local` now sees `mailto:` and refused schemes as
+`Remote`.
+
 ## 0.5.1 — released 2026-12-16 as `v0.5.1`
 
 **Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an

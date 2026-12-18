@@ -11,8 +11,9 @@
     <FuaranCoreVersion>0.48.0</FuaranCoreVersion>
     <!-- The client effect vocabulary (Fuaran.MVU.Browser, Phase 719, DECISIONS.md D30): its own repository, so its own
          property. Public on nuget.org. 0.1.1 is the first version whose package names its Fable sources
-         without a doubled slash (STABILITY.md, 0.3.1). -->
-    <FuaranClientEffectsVersion>0.1.1</FuaranClientEffectsVersion>
+         without a doubled slash (STABILITY.md, 0.3.1); 0.2.0 adds the URL classifier (`Url`) the navigation and
+         download performers and `Standard.destinationOf` delegate to (Phase 857, DECISIONS.md D43). -->
+    <FuaranClientEffectsVersion>0.2.0</FuaranClientEffectsVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- The kernel references FSharp.Core and nothing else. The version is <FSharpCoreVersion> in

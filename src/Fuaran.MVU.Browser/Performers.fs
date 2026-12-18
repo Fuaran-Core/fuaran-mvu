@@ -78,11 +78,15 @@ module Performers =
     let private answering (deliver: Deliver<'msg>) (answer: StandardAnswer -> 'msg) (value: StandardAnswer) =
         deliver (replyOf value) (answer value)
 
-    /// Refuse a URL whose scheme runs script (`javascript:`), which a navigation or a download would execute in the
-    /// page. The refusal throws, so the runtime reports the performer and goes on with the step's next effect.
-    let private refuseScript (what: string) (url: string) =
-        if url.Trim().ToLowerInvariant().StartsWith "javascript:" then
-            invalidOp (sprintf "%s: a javascript: URL is refused" what)
+    /// Refuse a URL whose scheme the policy does not name (DECISIONS.md D43): `javascript:` would run script in the
+    /// page, and `data:`, `vbscript:`, `blob:` and every other unnamed scheme are refused with it. The scheme is read
+    /// as the browser reads it, by `Fuaran.ClientEffects`' classifier. The refusal throws, so the runtime reports the
+    /// performer and goes on with the step's next effect.
+    let private refuseScheme (what: string) (classification: UrlClassification) =
+        match classification with
+        | UrlClassification.RefusedScheme scheme -> invalidOp (sprintf "%s: a %s: URL is refused" what scheme)
+        | UrlClassification.SafeLocal
+        | UrlClassification.SafeRemote _ -> ()
 
     /// The clipboard: write the text. No answer.
     let writeToClipboard (dom: Dom) (text: string) : Performance<'msg> =
@@ -91,7 +95,7 @@ module Performers =
     /// Navigation: this browsing context, or a fresh one with no opener and no referrer. No answer.
     let navigate (dom: Dom) (route: string) (target: NavigateTarget) : Performance<'msg> =
         Signal(fun () ->
-            refuseScript "Navigate" route
+            refuseScheme "Navigate" (Url.classifyNavigation route)
 
             match target with
             | NavigateTarget.Self -> dom.Assign route
@@ -110,7 +114,7 @@ module Performers =
     /// Download: the URL under the suggested name. No answer.
     let download (dom: Dom) (url: string) (name: string) : Performance<'msg> =
         Signal(fun () ->
-            refuseScript "Download" url
+            refuseScheme "Download" (Url.classifyDownload url)
             dom.Download url name)
 
     /// File read: one answer, the body of the file selected at the addressed element, or why it was not read.

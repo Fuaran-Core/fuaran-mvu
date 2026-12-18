@@ -154,30 +154,20 @@ module Standard =
         | StorageArea.Local -> "Local"
         | StorageArea.Session -> "Session"
 
-    /// Where a URL goes (DECISIONS.md D30.2): `Remote` of its origin, lower-cased, when it is an absolute `http` or
-    /// `https` URL or a scheme-relative one; `Local` otherwise, which is every relative route.
+    /// Where a URL goes (DECISIONS.md D30.2, D43), read as the browser's parser reads it (`Fuaran.ClientEffects`'
+    /// `Url.classifyNavigation`): `Local` for a reference that stays on the document's origin; otherwise `Remote`,
+    /// lower-cased, of `<scheme>://<authority>` for an absolute URL with an authority, `//<authority>` for a
+    /// network-path reference, and `<scheme>:` for a URL with no authority (`mailto:`) or a scheme the policy refuses
+    /// (`javascript:`, `data:`), which the performer then refuses. A refused scheme is never `Local`.
     let destinationOf (url: string) : Destination =
-        let lower = url.Trim().ToLowerInvariant()
-
-        let authorityFrom (start: int) =
-            let rest = lower.Substring start
-
-            let stop =
-                [ '/'; '?'; '#' ]
-                |> List.map (fun c -> rest.IndexOf c)
-                |> List.filter (fun i -> i >= 0)
-                |> List.fold min rest.Length
-
-            rest.Substring(0, stop)
-
-        if lower.StartsWith "https://" then
-            Remote("https://" + authorityFrom 8)
-        elif lower.StartsWith "http://" then
-            Remote("http://" + authorityFrom 7)
-        elif lower.StartsWith "//" then
-            Remote("//" + authorityFrom 2)
-        else
-            Local
+        match Url.classifyNavigation url with
+        | UrlClassification.SafeLocal -> Local
+        | UrlClassification.SafeRemote(Some scheme, Some authority) ->
+            Remote(scheme + "://" + authority.ToLowerInvariant())
+        | UrlClassification.SafeRemote(None, Some authority) -> Remote("//" + authority.ToLowerInvariant())
+        | UrlClassification.SafeRemote(Some scheme, None)
+        | UrlClassification.RefusedScheme scheme -> Remote(scheme + ":")
+        | UrlClassification.SafeRemote(None, None) -> Remote "//"
 
     /// The invocation an effect is decided as: its kind, its arguments in canonical text and its destination. A
     /// client effect's arguments are its wire encoding (`ClientEffect.encode`); a storage or timer effect's are Core's
