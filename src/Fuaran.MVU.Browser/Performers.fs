@@ -78,7 +78,7 @@ module Performers =
     let private answering (deliver: Deliver<'msg>) (answer: StandardAnswer -> 'msg) (value: StandardAnswer) =
         deliver (replyOf value) (answer value)
 
-    /// Refuse a URL whose scheme the policy does not name (DECISIONS.md D43): `javascript:` would run script in the
+    /// Refuse a URL whose scheme the policy does not name (DECISIONS.md D44): `javascript:` would run script in the
     /// page, and `data:`, `vbscript:`, `blob:` and every other unnamed scheme are refused with it. The scheme is read
     /// as the browser reads it, by `Fuaran.ClientEffects`' classifier. The refusal throws, so the runtime reports the
     /// performer and goes on with the step's next effect.

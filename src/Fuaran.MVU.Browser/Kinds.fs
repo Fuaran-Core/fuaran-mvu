@@ -154,7 +154,7 @@ module Standard =
         | StorageArea.Local -> "Local"
         | StorageArea.Session -> "Session"
 
-    /// Where a URL goes (DECISIONS.md D30.2, D43), read as the browser's parser reads it (`Fuaran.ClientEffects`'
+    /// Where a URL goes (DECISIONS.md D30.2, D44), read as the browser's parser reads it (`Fuaran.ClientEffects`'
     /// `Url.classifyNavigation`): `Local` for a reference that stays on the document's origin; otherwise `Remote`,
     /// lower-cased, of `<scheme>://<authority>` for an absolute URL with an authority, `//<authority>` for a
     /// network-path reference, and `<scheme>:` for a URL with no authority (`mailto:`) or a scheme the policy refuses

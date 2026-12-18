@@ -114,5 +114,19 @@ module ResourceDiff =
 
     /// Whether two models are the same instance: the one condition under which a host may skip the diff.
     /// `plan_twice_empty` in the model is what makes the skip sound: the plan against the same wanted
-    /// descriptions, computed again, is empty.
-    let sameInstance (last: 'model) (current: 'model) = obj.ReferenceEquals(last, current)
+    /// descriptions, computed again, is empty. A value one host does not hold by reference is never the same
+    /// instance (DECISIONS.md D43.3): .NET boxes a value type afresh at each comparison, and JavaScript compares a
+    /// number, a string, a boolean or a bigint by value, so identity would answer differently on the two hosts. The
+    /// answer is `false` for such a value on both, which only ever costs a diff or a render that could be skipped.
+    let sameInstance (last: 'model) (current: 'model) =
+        match box last with
+#if FABLE_COMPILER
+        | :? string
+        | :? float
+        | :? bool
+        | :? int64 -> false
+#else
+        | :? System.ValueType
+        | :? string -> false
+#endif
+        | _ -> obj.ReferenceEquals(last, current)

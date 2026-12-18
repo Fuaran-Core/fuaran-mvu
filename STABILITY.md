@@ -11,10 +11,11 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.5.2 — draft slot (untagged)
+## 0.6.0 — draft slot (untagged)
 
-**Class: additive.** 0.5.1 is released as `v0.5.1`, so the change opens the next slot. No existing public signature
-moves.
+**Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
+tagged, and advanced to 0.6.0 because the URL change below refuses effects that 0.5.1 performed. No existing public
+signature moves.
 
 ### `Fuaran.MVU` — a late answer for a child the visitor has left is named as stale — additive
 
@@ -28,7 +29,26 @@ moves.
 **What a consumer does.** Nothing. A consumer that matched on the old exception type by its message keeps working:
 the text did not change.
 
-### `Fuaran.MVU.Browser` — URLs read by `Fuaran.ClientEffects`' classifier (Phase 857, `DECISIONS.md` D43) — behavioural
+### `Fuaran.MVU` and `Fuaran.MVU.Kernel` — three behaviour fixes (Phase 856, `DECISIONS.md` D43) — no signature moves
+
+- **`Gate.decideUnder` reads each further ceiling, and the approver, as itself acting** (D43.1): its registry is
+  decided as before and again under a context naming it as `Actor`, with the surface reading its own `Policy`; the two
+  are joined. A behaviour change: a step a ceiling's own policy refuses, or a gate keyed on the ceiling acting refuses,
+  is now refused. Never looser than before.
+- **A reply performer that throws synchronously spends its answer** (D43.2): its token is revoked and leaves the
+  in-flight set at once, so an answer through a callback it kept is refused as `Revoked`. The in-flight set is keyed by
+  token id.
+- **`ResourceDiff.sameInstance` answers `false` for a value one host does not hold by reference** (D43.3): a .NET value
+  type or string; under Fable a number, string, boolean or bigint. The boot drain renders again only when a commit ran
+  an `update` that left another instance, so a value-type model renders as many times on both hosts, and its resource
+  plan is computed at every step on both. `Fuaran.MVU.React`'s store publishes such a model at every render. A struct
+  record, union or tuple, a `DateTime`, a `decimal` and an option of a primitive can still differ between the hosts
+  (D43.3 names how).
+
+**What a consumer does.** Nothing, unless it relied on one of the defects: a ceiling whose own policy went unread, or
+a callback answered after its performer threw.
+
+### `Fuaran.MVU.Browser` — URLs read by `Fuaran.ClientEffects`' classifier (Phase 857, `DECISIONS.md` D44) — behavioural
 
 - **Dependency: `Fuaran.ClientEffects` moves from 0.1.1 to 0.2.0**, an additive release of that package (its `Url`
   module). Its `Fuaran.Core.Wire` floor is unchanged, and each restore graph still holds one Core version, 0.48.0.
@@ -42,7 +62,7 @@ the text did not change.
   and a refused scheme is `Remote "<scheme>:"`, never `Local`. The forms that were already `Remote` or `Local` answer
   as before.
 
-No public signature moves, so the change rides this draft.
+No public signature moves. The change is behavioural, and it is why this slot is 0.6.0.
 
 **What a consumer does.** Nothing, unless it navigated to or downloaded a scheme the policy does not name (a `data:`
 or `blob:` download of client-made content, a `tel:` link): that effect is now refused, and the vocabulary's policy is

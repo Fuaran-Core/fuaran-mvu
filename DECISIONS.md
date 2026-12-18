@@ -2452,7 +2452,95 @@ Taking the kind from the job keeps `Run` a thin layer over a resource: what a pe
 now. A single-kind overload was not added: one kind is the same call with the same string at each emit, and a second
 shape of the same helper would be a choice with nothing to choose.
 
-## D43 — A navigation's and a download's URL is read by `Fuaran.ClientEffects`' classifier (2026-12-18)
+## D43 — A further ceiling read as itself acting, a reply performer's throw spends its answer, and identity a value cannot have on both hosts (2026-12-18)
+
+Phase 856 fixes three defects in `Fuaran.MVU`. Each was pinned by a law that went red before the change, on .NET and
+under Fable, where the defect reaches that host: `GateLaws` (the ceiling), `RuntimeLaws` (the throwing performer, the
+value-type models) and the kernel's `Laws` (the identity rule).
+
+### D43.1 — A further ceiling is read as itself acting, beside the reading that names the author
+
+`Gate.decideUnder` decided each further ceiling through that principal's registry (D27.10), but under the context
+naming the step's AUTHOR as `Actor` and with the surface reading the policy of the principal acting on the step (the
+author, or the approver with a grant). A ceiling principal's own `Policy` was never read, and a gate keyed on who acts
+read the author: a user's ceiling whose policy refuses a save, or a host gate refusing that user a send, let the step
+through. The red law put an author who is allowed everything under three such ceilings and saw all three allowed.
+
+Each further ceiling, and the approver (D34.1), is now decided twice through its registry and the two readings are
+joined: as before, and as the principal itself acting, the context's `Actor` being the principal and the surface
+reading the principal's own policy. With a grant presented, Core's approval lifts a needs-approval from either reading
+for exactly the step, as it does the author's, and a denial from either stands. The author's own reading is unchanged.
+`DecisionContext.Actor` is now documented as who is acting.
+
+Two alternatives lost. **Replacing the old reading with the new** (the context's `Actor` set to the principal in place
+of the author) would LOOSEN a gate on the ceiling's registry that reads who wrote the step, such as "no agent acts
+through this user": a law keeps that gate read. **Reading the ceiling's policy alone**, with the author left as `Actor`,
+would leave a gate keyed on the ceiling acting unread. The join of both is never looser than the decision before the
+change, nor than the ceiling deciding the step as its own author, which the red law asserts for every step and
+ceiling it draws.
+
+The gate's model (D27.11) takes one policy verdict and a context with no actor. The differential's policy reads the
+request alone and its gates read no actor, so each new reading equals one the model already makes, the join is
+idempotent, and the differential agrees unchanged. A model with a policy per principal and an actor in the context
+would state as a theorem what the laws test here; it is not part of this change. D34.1's closing sentence, that every
+further ceiling's context names the author, describes the state before this decision. The question D34.1 leaves open is
+unchanged.
+
+### D43.2 — A reply performer's synchronous throw spends its answer
+
+`Runtime.perform` added a reply's token to the in-flight set before calling the performer, and a performer that threw
+was reported as `PerformerThrew` and its refusal handed to the interpreter, but the token stayed live and in the set.
+The set grew by one for every such throw until termination, and a callback the performer had kept was still accepted
+later: a second outcome for an effect the runtime had already refused. The red law saw the late answer reach `update`.
+
+The throw is the effect's one outcome. The token is revoked and removed from the in-flight set before the throw is
+reported, so a later answer through the kept callback is refused at acceptance as `Revoked`. The set is a dictionary
+keyed by the token's id, so an answer, a throw and termination each remove a token in one step, where the list was
+searched. The throw is not raised again: the report and the interpreter's refusal message are the runtime's
+established path for a performer that throws (rule 8), and raising would leave the commit's remaining effects unhanded.
+
+### D43.3 — Identity a value cannot have on both hosts
+
+`ResourceDiff.sameInstance` was `obj.ReferenceEquals`. On .NET a value type is boxed afresh for each comparison, so a
+value-type model was never the same instance, even unchanged; under Fable a number, a string, a boolean or a bigint is
+compared by value, so it was the same instance whenever equal. The runtime reads the answer in two places, the boot
+drain's second render (D26.8) and the resource plan's identity skip (rule 22), and `Fuaran.MVU.React`'s store reads it
+before it publishes. An `int` model with no `Init` steps rendered twice at boot on .NET and once under Fable; one whose
+boot ran an `update` that left it equal rendered twice on .NET and once under Fable, and its resource plan was computed
+at every step on .NET and once under Fable.
+
+`sameInstance` now answers `false` for a value one host does not hold by reference, on both hosts: on .NET a value type
+or a string, under Fable a number, a string, a boolean or a bigint. Otherwise it is identity, as before. The runtime
+tracks whether a commit moved the model: a commit moves it when its chain ran an `update` and left an instance other
+than the one installed. The boot drain renders again only when a commit moved the model and the model is not the
+instance painted. A boot whose `Init` sends nothing therefore renders once whatever the model's type, as D26.8 says;
+a value-type or string model whose `update` ran renders again, on both hosts; a reference model left the same instance
+renders once, as before. The plan's skip reads the same rule, so a value-type model's plan is computed at every step on
+both hosts. The store publishes a value-type model at every render under Fable, where it skipped an equal one.
+
+Two alternatives lost. **Comparing a value type by its equality** would skip work on .NET that identity never skipped,
+answer differently on the two hosts for a float that is not a number, and trust an equality a type may define loosely.
+**Rendering at the end of every boot drain** is D26.8's lost alternative.
+
+What it does not close, measured: a type the two hosts represent differently beyond those primitives. Fable compiles a
+struct record, union or tuple, a `DateTime` and a `decimal` to objects, so when `update` hands back the object it was
+given Fable answers "the same instance" where .NET never does; and Fable erases an option to its payload, so `Some 5`
+held unchanged is the same instance on .NET and not under Fable. For such a model one render at the end of a boot
+drain, and how often a pure `Resources` is called, still depend on the host; the plan does not. Closing it needs the
+model's representation known where `sameInstance` is called, which no value carries at run time under Fable; that is a
+question for a later change, not a rule decided here.
+
+### D43.4 — Premises, and the version
+
+The registry was already the ceiling principal's: the policy and the actor were not (D43.1). The performer's call was
+already guarded and its throw reported; the token was what leaked, and removal was a linear search, not a scan of every
+entry (D43.2). The drain compares no models itself; `sameInstance` is read at the boot render and the plan skip (D43.3).
+A diff over value-type keys and descriptions was suspected of the same divergence; it compares keys through the map's
+ordering and descriptions with `=`, never by identity, and a law now pins the same plan on both hosts.
+
+No public signature moves. The three changes are behaviour, and ride the `0.5.2` draft, whose class stays additive.
+
+## D44 — A navigation's and a download's URL is read by `Fuaran.ClientEffects`' classifier (2026-12-18)
 
 Phase 857 (`fuaran-core#857`). The browser package read a URL with two prefix matches of its own: the performers
 refused a URL that, trimmed and lower-cased, started with `javascript:` (D30.3), and `Standard.destinationOf` gave
@@ -2464,7 +2552,7 @@ and `\\evil.example/p`, `/\evil.example/p` and `https:evil.example` left the ori
 `Fuaran.ClientEffects` 0.2.0 (`fuaran-core#853`) carries one classifier, `Url`, written for both hosts, that reads a
 URL as the parser does. This package now asks it, and its own heuristics are gone.
 
-### D43.1 — The performers refuse every scheme the policy does not name
+### D44.1 — The performers refuse every scheme the policy does not name
 
 `Navigate` (either target) asks `Url.classifyNavigation`, which allows `http`, `https` and `mailto`; `Download` asks
 `Url.classifyDownload`, which allows `http` and `https`. A `RefusedScheme` throws, as the `javascript:` refusal did,
@@ -2479,7 +2567,7 @@ through. It keeps a second list that a host classifying the same effect with `Ur
 and a host could disagree about one URL, which is the disagreement the shared classifier exists to end. A client
 that needs a scheme the policy does not name asks for it in the vocabulary.
 
-### D43.2 — Where a URL goes, and a refused scheme is never `Local`
+### D44.2 — Where a URL goes, and a refused scheme is never `Local`
 
 `destinationOf` keeps its signature, `string -> Destination`, and maps the navigation policy's answer:
 
@@ -2504,7 +2592,7 @@ the only one. `mailto:` is `Remote "mailto:"` for the same reason: it leaves the
 Lost: **`Local` for a refused scheme**, on the ground that the performer refuses it anyway. It tells the gate
 something false, and a step decided on a false destination is decided wrongly whatever the performer does after.
 
-### D43.3 — The laws, and the Fable leg
+### D44.3 — The laws, and the Fable leg
 
 Two laws in `tests/Fuaran.MVU.Browser.Tests/BrowserLaws.fs`, run on .NET and, through the gate's Fable stage, under
 Node. They were committed red first against the prefix matches: the destination law failed on the network-path
@@ -2513,10 +2601,13 @@ references behind a C0 control, split by a tab or written with backslashes (the 
 `javascript:`. The classifier's own suite runs on .NET only, so this package's Node leg is the first to run it as
 JavaScript; it passes there unchanged.
 
-### D43.4 — The version
+### D44.4 — The version
 
 `FuaranClientEffectsVersion` moves from 0.1.1 to 0.2.0, an additive release of that package (a new module, two
 documentation comments; its wire form and its dependencies are 0.1.1's). Its `Fuaran.Core.Wire` floor is still
 0.44.1, which the closure lifts to 0.48.0, so each restore graph of the repository still holds one Core version. No
-public signature of this repository moves, so the change rides the 0.5.2 draft. The behaviour does move: a URL the
+public signature of this repository moves. The behaviour does move: a URL the
 prefix matches let through, or called `Local`, is now refused or `Remote`, and STABILITY.md says what a consumer does.
+
+Because effects that 0.5.1 performed are now refused, the draft slot advances from 0.5.2, which was never tagged, to
+0.6.0, and carries what 0.5.2 held (D43 included).
