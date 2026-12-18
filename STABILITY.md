@@ -28,6 +28,25 @@ moves.
 **What a consumer does.** Nothing. A consumer that matched on the old exception type by its message keeps working:
 the text did not change.
 
+### `Fuaran.MVU` and `Fuaran.MVU.Kernel` — three behaviour fixes (Phase 856, `DECISIONS.md` D43) — no signature moves
+
+- **`Gate.decideUnder` reads each further ceiling, and the approver, as itself acting** (D43.1): its registry is
+  decided as before and again under a context naming it as `Actor`, with the surface reading its own `Policy`; the two
+  are joined. A behaviour change: a step a ceiling's own policy refuses, or a gate keyed on the ceiling acting refuses,
+  is now refused. Never looser than before.
+- **A reply performer that throws synchronously spends its answer** (D43.2): its token is revoked and leaves the
+  in-flight set at once, so an answer through a callback it kept is refused as `Revoked`. The in-flight set is keyed by
+  token id.
+- **`ResourceDiff.sameInstance` answers `false` for a value one host does not hold by reference** (D43.3): a .NET value
+  type or string; under Fable a number, string, boolean or bigint. The boot drain renders again only when a commit ran
+  an `update` that left another instance, so a value-type model renders as many times on both hosts, and its resource
+  plan is computed at every step on both. `Fuaran.MVU.React`'s store publishes such a model at every render. A struct
+  record, union or tuple, a `DateTime`, a `decimal` and an option of a primitive can still differ between the hosts
+  (D43.3 names how).
+
+**What a consumer does.** Nothing, unless it relied on one of the defects: a ceiling whose own policy went unread, or
+a callback answered after its performer threw.
+
 ## 0.5.1 — released 2026-12-16 as `v0.5.1`
 
 **Class: additive.** 0.5.0 is released as `v0.5.0`, so the change opens the next slot, and an

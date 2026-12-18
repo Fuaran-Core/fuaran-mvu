@@ -234,10 +234,13 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     let mutable refusedAtAcceptance = 0
     // The model the last resource plan was computed against: the identity skip (rule 22).
     let mutable lastDiffed: 'model option = None
+    // Whether a commit moved the model since the drain began: what the boot drain's second render reads (D43.3).
+    let mutable modelMoved = false
     let mutable running: Map<ResourceKey, 'resource * Instance> = Map.empty
     let mutable held: Map<ResourceKey, 'resource> = Map.empty
     let mutable parked: ParkedStep<'model, 'msg, 'effect, 'resource> list = []
-    let inflight = ResizeArray<Token>()
+    // The in-flight replies' tokens, by id: each removed in one step when its answer arrives or its performer throws.
+    let inflight = Collections.Generic.Dictionary<int, Token>()
     // The step log (DECISIONS.md D28.12) and the refusals held (D34.4): each the kernel's fixed ring at its bound,
     // none at a bound of zero. When one is full its oldest entry is dropped and counted; the sink receives every
     // record all the same.
@@ -472,16 +475,20 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     /// Hand one committed effect to its performer, once (rule 8), with its placement. A reply is accepted as a new
     /// envelope, authored from its kind, through a one-shot token, only of a message kind its kind declares; it names
     /// the effect's placement (its position as the source, the step that emitted it as the cause). A performer that
-    /// throws is reported, under `cause`, the step that handed the effect over.
+    /// throws is reported, under `cause`, the step that handed the effect over; the throw is the effect's one outcome,
+    /// so a reply's token is revoked and dropped at once, and an answer through the callback it kept is refused
+    /// (DECISIONS.md D43.2).
     let perform (cause: int64) (placement: Placement) (handled: Handled<'msg>) (effect: 'effect) =
         let kind = handled.Invocation.Kind
+        let mutable pending: Token = null
 
         try
             match handled.Perform placement with
             | Signal run -> run ()
             | Reply run ->
                 let token = newToken ()
-                inflight.Add token
+                pending <- token
+                inflight.[token.Id] <- token
 
                 run (fun reply msg ->
                     acceptChecked
@@ -494,9 +501,13 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                     |> ignore
 
                     token.Revoke()
-                    inflight.Remove token |> ignore
+                    inflight.Remove token.Id |> ignore
                     openDrain ())
         with ex ->
+            if not (isNull pending) then
+                pending.Revoke()
+                inflight.Remove pending.Id |> ignore
+
             let refusal = Refusal.PerformerThrew(effect, ex)
             addRefusal refusal
             host.Report(Report.PerformerThrew(cause, effect, ex))
@@ -515,6 +526,11 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         (plan: ResourceDiff.Plan<ResourceKey, 'resource>)
         (effects: (Handled<'msg> * 'effect) list)
         =
+        // Moved: an `update` ran, and what it left is not the instance installed (DECISIONS.md D43.3). A chain that
+        // ran none (a boot whose `Init` sends nothing) leaves the model as it was, value type or not.
+        if chain.Messages > 0 && not (ResourceDiff.sameInstance model chain.Model) then
+            modelMoved <- true
+
         model <- chain.Model
         recordWith grant step Committed
         let cause = StepOf.sequence step
@@ -613,7 +629,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         if not terminated then
             terminated <- true
 
-            for token in inflight do
+            for token in inflight.Values do
                 token.Revoke()
 
             inflight.Clear()
@@ -645,6 +661,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
         try
             let modelAtStart = model
+            modelMoved <- false
             let mutable firstPass = isBoot
             first ()
             let mutable again = true
@@ -675,8 +692,11 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
                 if not terminated then
                     // One render per drain. The boot drain painted the `Init` model before anything ran, and
-                    // renders again only if a step moved the model since that paint.
-                    if not firstPass || not (ResourceDiff.sameInstance modelAtStart model) then
+                    // renders again only if a step moved the model since that paint and left it another instance.
+                    if
+                        not firstPass
+                        || modelMoved && not (ResourceDiff.sameInstance modelAtStart model)
+                    then
                         render ()
 
                     firstPass <- false

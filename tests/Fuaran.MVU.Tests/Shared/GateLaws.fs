@@ -497,4 +497,121 @@ let cases: Case list = [
                             other
                             both)
                         (rank both >= rank own && rank both >= rank other))
+    case
+        "Phase 856: a further ceiling is decided under its own policy and as itself acting, and never looser than before"
+        (fun expect ->
+            // The delegating principals: carol's policy refuses every save; mallory may not send, by a host gate
+            // that reads who is acting; dave's own registry refuses a save while dave is acting. Alice, the author,
+            // is permissive throughout.
+            let carol = User "carol"
+            let mallory = User "mallory"
+            let dave = User "dave"
+
+            let notMallory: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+                Policy = "mallory-sends-nothing"
+                Decide =
+                    fun ctx capability _ ->
+                        if ctx.Actor = mallory && capability.Id = "send" then
+                            PolicyDecision.deny "mallory may not send"
+                        else
+                            PolicyDecision.Allow
+            }
+
+            let daveActing: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+                Policy = "dave-saves-nothing"
+                Decide =
+                    fun ctx capability _ ->
+                        if ctx.Actor = dave && capability.Id = "save" then
+                            PolicyDecision.deny "dave may not save"
+                        else
+                            PolicyDecision.Allow
+            }
+
+            // A gate on the author's identity, on carol's registry: the reading the change must keep.
+            let noAgentThroughCarol: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+                Policy = "no-agent-through-carol"
+                Decide =
+                    fun ctx _ _ ->
+                        match ctx.Actor with
+                        | Agent _ -> PolicyDecision.deny "no agent acts through carol"
+                        | _ -> PolicyDecision.Allow
+            }
+
+            let delegating (principal: Principal) : Restriction list =
+                match principal with
+                | User "dave" -> [ Gated daveActing ]
+                | User "carol" -> [ Gated noAgentThroughCarol ]
+                | other -> restrictions other
+
+            let policy (principal: Principal) (p: Proposal<Eff, NoResource>) : PolicyDecision =
+                let saves =
+                    p.Effects
+                    |> List.exists (fun (_, e) ->
+                        match e with
+                        | Save _ -> true
+                        | _ -> false)
+
+                if principal = carol && saves then
+                    PolicyDecision.deny "carol's policy refuses a save"
+                else
+                    PolicyDecision.Allow
+
+            let strict =
+                match Gate.create kinds [ egressAllowList; notMallory ] delegating policy with
+                | Ok g -> g
+                | Error why -> failwith why
+
+            let denied (d: Decision) =
+                match d with
+                | Deny _ -> true
+                | _ -> false
+
+            expect "alice alone may save" (Gate.decide strict (proposal user [ Save 1 ]) = Allow)
+
+            expect
+                "under carol's ceiling, carol's policy refuses alice's save"
+                (denied (Gate.decideUnder strict [ carol ] (proposal user [ Save 1 ])))
+
+            expect
+                "under mallory's ceiling, the host gate refuses the send as mallory's"
+                (denied (Gate.decideUnder strict [ mallory ] (proposal user [ Send("trusted.example", 2) ])))
+
+            expect
+                "under dave's ceiling, dave's own registry refuses the save as dave's"
+                (denied (Gate.decideUnder strict [ dave ] (proposal user [ Save 3 ])))
+
+            expect
+                "under a permissive ceiling the step is allowed"
+                (Gate.decideUnder strict [ Host ] (proposal user [ Save 4 ]) = Allow)
+
+            expect
+                "carol's gate on the author's identity is still read: an agent's step under carol's ceiling is refused"
+                (denied (Gate.decideUnder strict [ carol ] (proposal agent [ Call 5 ])))
+
+            // With a grant presented, a ceiling's denial is not lifted: carol's policy still refuses the save.
+            let parked = proposal agent [ Save 6 ]
+
+            let granted = {
+                parked with
+                    Grant = Some(Grant.mint 1 parked approver 5000L strict.Generation)
+            }
+
+            expect "the grant alone allows the agent's save" (Gate.decide strict granted = Allow)
+            expect "carol's ceiling refuses it, grant or none" (denied (Gate.decideUnder strict [ carol ] granted))
+
+            // For every step and every ceiling: never looser than the ceiling deciding the step as its author.
+            for p in proposals do
+                for ceiling in [ Host; user; agent; Foreign "feed"; carol; mallory; dave ] do
+                    let asAuthor = Gate.decide strict { p with Author = ceiling }
+                    let both = Gate.decideUnder strict [ ceiling ] p
+
+                    expect
+                        (sprintf
+                            "under %A and %A on %A: as author %A, both %A"
+                            p.Author
+                            ceiling
+                            (List.map snd p.Effects)
+                            asAuthor
+                            both)
+                        (rank both >= rank asAuthor))
 ]

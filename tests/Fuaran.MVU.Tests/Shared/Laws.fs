@@ -358,6 +358,34 @@ let private diffCases = [
         expect
             "a structurally equal other instance is not the same instance"
             (not (ResourceDiff.sameInstance model (List.map id model))))
+    case
+        "diff (Phase 856): a value both hosts do not hold by reference is never the same instance, on either host"
+        (fun expect ->
+            let n = 3
+            let s = "ab"
+            expect "an int is never the same instance, even itself" (not (ResourceDiff.sameInstance n n))
+            expect "a float is never the same instance" (not (ResourceDiff.sameInstance 2.5 2.5))
+            expect "a bool is never the same instance" (not (ResourceDiff.sameInstance true true))
+            expect "a char is never the same instance" (not (ResourceDiff.sameInstance 'c' 'c'))
+            expect "an int64 is never the same instance" (not (ResourceDiff.sameInstance 4L 4L))
+            expect "a string is never the same instance, even itself" (not (ResourceDiff.sameInstance s s))
+            expect "unit is the same instance" (ResourceDiff.sameInstance () ())
+            let map = Map.ofList [ "a", 1 ]
+            expect "a map is the same instance as itself" (ResourceDiff.sameInstance map map))
+    case "diff (Phase 856): value-type keys and descriptions plan by value, alike on both hosts" (fun expect ->
+        // Keys and descriptions are compared by value (the map's ordering, `=` on descriptions), never by
+        // identity: the same plan on .NET and under Fable.
+        let running = Map.ofList [ 1, (10L, "1"); 2, (20L, "2"); 3, (30L, "3") ]
+        let wanted = Map.ofList [ 2, 20L; 3, 31L; 4, 40L ]
+        let plan = ResourceDiff.plan running (Map.ofList [ 4, 40L ]) wanted
+        expect "stops: 1 vanished, 3 changed" (plan.Stops = [ 1; 3 ])
+        expect "keeps: 2 rebuilt equal" (plan.Keeps = [ 2 ])
+        expect "starts: 3 restarted; 4 held with the same description" (plan.Starts = [ 3, 31L ])
+
+        let again =
+            ResourceDiff.plan (Map.ofList [ 2, (20L, "2"); 3, (31L, "3") ]) (Map.ofList [ 4, 40L ]) wanted
+
+        expect "the plan computed again is empty" (ResourceDiff.isEmpty again))
 ]
 
 /// Every law, in one list.

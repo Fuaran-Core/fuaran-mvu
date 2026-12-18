@@ -5,11 +5,11 @@ namespace Fuaran.MVU
 
 open Fuaran.Core
 
-/// The decision context this runtime passes to Core's gates (DECISIONS.md D27.3): who wrote the step, the grant
+/// The decision context this runtime passes to Core's gates (DECISIONS.md D27.3): who is acting, the grant
 /// presented if a parked step is being approved, the host's clock as data, and the registry generation the gate
 /// stands at. Every field is a value, so a gate that reads it stays total and free of side effects.
 type DecisionContext = {
-    /// The envelope's author: the principal whose registry decides the step.
+    /// Who is acting: the envelope's author, or a further ceiling or the approver read as itself acting (D43.1).
     Actor: Principal
     /// The grant presented, if any. Its expiry and generation are read here, by the gate every registry carries.
     Grant: Fuaran.MVU.Grant option
@@ -245,9 +245,11 @@ module Gate =
     /// A step as Core's state-aware guarded witness sees it (DECISIONS.md D27.3): the operation is the proposal,
     /// whose chain the runtime has already computed and whose plan it has already drawn, so the dry run passes and
     /// applies nothing (the runtime commits), and the effects-of are the step's invocations — each effect's and each
-    /// start's kind with its bindings. The surface's decision is the domain's policy for the principal acting.
+    /// start's kind with its bindings. The surface's decision is the domain's policy for `policyOf` the proposal:
+    /// the principal acting on it, or a ceiling principal itself (D43.1).
     let private witness
         (gate: Gate<'effect, 'resource>)
+        (policyOf: Proposal<'effect, 'resource> -> Principal)
         : StateAwareGuardedWitness<unit, Proposal<'effect, 'resource>, string> =
         {
             Surface = {
@@ -255,7 +257,7 @@ module Gate =
                 OpKinds = []
                 KindOfOp = fun _ -> "step"
                 Patterns = []
-                Decide = fun _ proposal -> gate.Policy (acting proposal) proposal
+                Decide = fun _ proposal -> gate.Policy (policyOf proposal) proposal
                 Apply = fun _ () -> Ok()
                 Explain = fun reason -> { Message = reason; Alternatives = [] }
             }
@@ -273,31 +275,28 @@ module Gate =
         Generation = gate.Generation
     }
 
-    /// Core's decision for a step through `principal`'s registry (DECISIONS.md D27.3). Without a grant it is
-    /// `Proposals.decideGuardedIn`: the policy for the author joined with the registry's decision, under the
-    /// context, for every invocation of the step — an unregistered kind is a denial, a class gate answers as
-    /// registered. With a grant it is `Proposals.approveGuardedIn` over the parked step: Core refuses an approver
-    /// who is the author, reads the policy for the approver, presents the grant for exactly each invocation the
-    /// step makes — so the registry's needs-approval is lifted for those and nothing else, and a denial is lifted by
-    /// none — and the grant gate reads the expiry and the generation from the context.
-    let decideFor
+    /// Core's decision for a step through `principal`'s registry under `ctx`, the surface reading the policy of
+    /// `policyOf` the proposal: `decideFor`'s body, and a ceiling's reading as itself acting (D43.1).
+    let private decideIn
         (gate: Gate<'effect, 'resource>)
         (principal: Principal)
+        (ctx: DecisionContext)
+        (policyOf: Proposal<'effect, 'resource> -> Principal)
         (proposal: Proposal<'effect, 'resource>)
         : PolicyDecision =
         let registry = registryOf gate principal
-        let ctx = contextOf gate proposal
+        let witness = witness gate policyOf
         let at = string proposal.At
         let author = Principal.actorId proposal.Author
 
         // The grant verdict is read once per step, whatever the step invokes, and joined with Core's decision.
         PolicyDecision.join (grantVerdict ctx)
         <| match proposal.Grant with
-           | None -> Proposals.decideGuardedIn (witness gate) registry ctx author proposal ()
+           | None -> Proposals.decideGuardedIn witness registry ctx author proposal ()
            | Some grant ->
                let staged: Proposals.StagedOp<Proposal<'effect, 'resource>> = {
                    Op = proposal
-                   Invocations = (witness gate).EffectsOf proposal ()
+                   Invocations = witness.EffectsOf proposal ()
                }
 
                match Proposals.proposeWithId author at grant.Parked None [ staged ] Proposals.Queue.empty with
@@ -305,7 +304,7 @@ module Gate =
                | Ok queue ->
                    match
                        Proposals.approveGuardedIn
-                           (witness gate)
+                           witness
                            registry
                            ctx
                            (Principal.actorId grant.Approver)
@@ -327,6 +326,41 @@ module Gate =
                    | Error(Proposals.StagedApprovalFailure.StaleEffects _) ->
                        PolicyDecision.deny "the step's invocations moved since it was parked"
 
+    /// Core's decision for a step through `principal`'s registry (DECISIONS.md D27.3). Without a grant it is
+    /// `Proposals.decideGuardedIn`: the policy for the author joined with the registry's decision, under the
+    /// context, for every invocation of the step — an unregistered kind is a denial, a class gate answers as
+    /// registered. With a grant it is `Proposals.approveGuardedIn` over the parked step: Core refuses an approver
+    /// who is the author, reads the policy for the approver, presents the grant for exactly each invocation the
+    /// step makes — so the registry's needs-approval is lifted for those and nothing else, and a denial is lifted by
+    /// none — and the grant gate reads the expiry and the generation from the context.
+    let decideFor
+        (gate: Gate<'effect, 'resource>)
+        (principal: Principal)
+        (proposal: Proposal<'effect, 'resource>)
+        : PolicyDecision =
+        decideIn gate principal (contextOf gate proposal) acting proposal
+
+    /// A ceiling's decision (DECISIONS.md D43.1): `decideFor` through its registry, joined with the same registry
+    /// decided as the ceiling itself acting — the context naming it as `Actor`, the surface reading its own policy.
+    /// The first reading keeps every gate that reads who wrote the step; the second holds the step to every rule the
+    /// ceiling's own policy and gates set for it acting. The stricter of the two, so never looser than either.
+    let private ceilingFor
+        (gate: Gate<'effect, 'resource>)
+        (principal: Principal)
+        (proposal: Proposal<'effect, 'resource>)
+        : PolicyDecision =
+        PolicyDecision.join
+            (decideFor gate principal proposal)
+            (decideIn
+                gate
+                principal
+                {
+                    contextOf gate proposal with
+                        Actor = principal
+                }
+                (fun _ -> principal)
+                proposal)
+
     let private toDecision (decision: PolicyDecision) : Decision =
         match decision with
         | PolicyDecision.Allow -> Allow
@@ -341,14 +375,15 @@ module Gate =
     /// with each further principal's — the stricter of them all, which is how an effect a hosted program lowers to
     /// is decided under the program's author as well as the message's. With a grant presented the approver's
     /// registry is one more ceiling (D34.1): Core lifts its needs-approval for exactly the step, as it does the
-    /// author's, and its denial refuses the approval, prefixed `ApproverCeilingRefuses`. With no further principal
-    /// and no grant it is `decide`.
+    /// author's, and its denial refuses the approval, prefixed `ApproverCeilingRefuses`. Every principal but the
+    /// author is read as itself acting too, under its own policy (D43.1). With no further principal and no grant it
+    /// is `decide`.
     let decideUnder (gate: Gate<'effect, 'resource>) (ceilings: Principal list) : Decide<'effect, 'resource> =
         fun proposal ->
             let approver =
                 match proposal.Grant with
                 | Some grant ->
-                    match decideFor gate grant.Approver proposal with
+                    match ceilingFor gate grant.Approver proposal with
                     | PolicyDecision.Deny guidance -> [
                         PolicyDecision.Deny {
                             guidance with
@@ -358,8 +393,8 @@ module Gate =
                     | decision -> [ decision ]
                 | None -> []
 
-            (proposal.Author :: ceilings
-             |> List.map (fun principal -> decideFor gate principal proposal))
+            decideFor gate proposal.Author proposal
+            :: (ceilings |> List.map (fun principal -> ceilingFor gate principal proposal))
             @ approver
             |> PolicyDecision.all
             |> toDecision

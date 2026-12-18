@@ -770,11 +770,146 @@ let private placements: Case list = [
             ])
 ]
 
+/// A performer that throws after taking its reply callback (Phase 856): the throw is the effect's one outcome, so the
+/// reply's token is revoked and dropped from the in-flight set at once, and the callback it kept answers nothing.
+let private throwingReplies: Case list = [
+    case
+        "Phase 856: a reply performer that throws synchronously spends its answer; a later call of its callback is refused as revoked"
+        (fun expect ->
+            let mutable kept: Deliver<Msg> option = None
+
+            let probe =
+                Probe(
+                    answer =
+                        (fun n ->
+                            if n = 1 then
+                                Fuaran.MVU.Reply(fun deliver ->
+                                    kept <- Some deliver
+                                    failwith "the performer threw after taking its callback")
+                            else
+                                Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n)))
+                )
+
+            let comp =
+                subject
+                    (fun msg _ ->
+                        match msg with
+                        | M n -> [ Do(E n) ]
+                        | _ -> [])
+                    noWants
+
+            let runtime, _, reports = start comp probe id
+            runtime.Dispatch(M 1, user) |> ignore
+            same expect "the throw is refused and the interpreter's message decided" runtime.Model.Seen [ 1; -2 ]
+
+            expect
+                "the throw is reported under the step that handed the effect over"
+                (reports
+                 |> Seq.exists (fun r ->
+                     match r with
+                     | Report.PerformerThrew(1L, E 1, _) -> true
+                     | _ -> false))
+
+            expect "the performer kept its callback" kept.IsSome
+            let before = runtime.RefusedAtAcceptance
+            kept.Value Replied (Reply 1)
+            same expect "a late answer from the thrown performer never reaches update" runtime.Model.Seen [ 1; -2 ]
+            expect "refused at acceptance" (runtime.RefusedAtAcceptance = before + 1)
+
+            expect
+                "refused as revoked"
+                (reports
+                 |> Seq.exists (fun r ->
+                     match r with
+                     | EnvelopeNotAccepted(Revoked, _, Answer("first-party", 0)) -> true
+                     | _ -> false))
+
+            runtime.Dispatch(M 2, user) |> ignore
+            same expect "a later reply is accounted as before" runtime.Model.Seen [ 1; -2; 2; 1002 ])
+]
+
+/// A value-type or string model (Phase 856, DECISIONS.md D43): the boot drain renders a second time only when an
+/// `update` ran and the model is not the instance painted, and a value both hosts do not hold by reference is never
+/// that instance; the resource plan's identity skip reads the same rule. One count on .NET and under Fable.
+let private valueModels: Case list =
+    let probe () = Probe()
+
+    let runModel (comp: Component<unit, 'model, Msg, Eff, Res, int>) =
+        let views = ResizeArray<int>()
+        let host = Host.create (fun () -> 1L) 1UL views.Add
+        let runtime = Runtime(comp, (probe ()).Interpreter, host, ())
+        runtime.Start()
+        runtime, views
+
+    /// An `int` model whose `Init` sends `boot` messages and whose `update` leaves the model as it is; `Resources` is
+    /// counted.
+    let counting (boot: Msg list) (resources: ResizeArray<int>) : Component<unit, int, Msg, Eff, Res, int> =
+        Component.plain
+            (fun () -> 7, boot |> List.map Then)
+            (fun _ model -> model, [])
+            (fun model ->
+                resources.Add model
+                Map.empty)
+            id
+
+    [
+        case "Phase 856: an int model with no Init steps renders once at boot" (fun expect ->
+            let runtime, views = runModel (counting [] (ResizeArray()))
+            same expect "one paint, no second render" (List.ofSeq views) [ 7 ]
+            expect "the model" (runtime.Model = 7))
+        case
+            "Phase 856: an int model whose boot ran update renders again, though update left the value as it was"
+            (fun expect ->
+                let _, views = runModel (counting [ M 0 ] (ResizeArray()))
+                same expect "the paint, then the boot drain's render" (List.ofSeq views) [ 7; 7 ])
+        case "Phase 856: an int model's resource plan is computed at every step that ran update" (fun expect ->
+            let resources = ResizeArray<int>()
+            let runtime, _ = runModel (counting [] resources)
+
+            for n in 1..3 do
+                runtime.Dispatch(M n, user) |> ignore
+
+            same expect "the boot's plan and one per step" resources.Count 4)
+        case "Phase 856: a string model rebuilt equal by update is moved on both hosts" (fun expect ->
+            let comp: Component<unit, string, Msg, Eff, Res, int> =
+                Component.plain
+                    (fun () -> "ab", [ Then(M 0) ])
+                    (fun _ model -> (model + "x").Substring(0, model.Length), [])
+                    (fun _ -> Map.empty)
+                    String.length
+
+            let _, views = runModel comp
+            same expect "the paint, then the boot drain's render" (List.ofSeq views) [ 2; 2 ])
+        case
+            "Phase 856: a record model left the same instance by update is not moved: the identity skip holds"
+            (fun expect ->
+                let resources = ResizeArray<int>()
+
+                let comp: Component<unit, Model, Msg, Eff, Res, int> =
+                    Component.plain
+                        (fun () -> empty, [ Then(M 0) ])
+                        (fun _ model -> model, [])
+                        (fun _ ->
+                            resources.Add 0
+                            Map.empty)
+                        (fun m -> m.Seen.Length)
+
+                let runtime, views = runModel comp
+
+                for n in 1..3 do
+                    runtime.Dispatch(M n, user) |> ignore
+
+                same expect "one paint at boot, then one render per drain" views.Count 4
+                same expect "the plan computed once, at boot" resources.Count 1)
+    ]
+
 let cases: Case list =
     surface
     @ stepLog
     @ bounds
     @ replies
+    @ throwingReplies
+    @ valueModels
     @ placements
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
