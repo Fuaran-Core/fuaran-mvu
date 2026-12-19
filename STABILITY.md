@@ -43,7 +43,8 @@ the text did not change.
   an `update` that left another instance, so a value-type model renders as many times on both hosts, and its resource
   plan is computed at every step on both. `Fuaran.MVU.React`'s store publishes such a model at every render. A struct
   record, union or tuple, a `DateTime`, a `decimal` and an option of a primitive can still differ between the hosts
-  (D43.3 names how).
+  (D43.3 names how). That is an accepted host limit: it changes one boot render and how often a pure `Resources` is
+  called, never the resource plan, and wrapping such a model in a reference record removes it.
 
 **What a consumer does.** Nothing, unless it relied on one of the defects: a ceiling whose own policy went unread, or
 a callback answered after its performer threw.

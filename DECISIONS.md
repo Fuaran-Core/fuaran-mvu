@@ -2527,8 +2527,13 @@ struct record, union or tuple, a `DateTime` and a `decimal` to objects, so when 
 given Fable answers "the same instance" where .NET never does; and Fable erases an option to its payload, so `Some 5`
 held unchanged is the same instance on .NET and not under Fable. For such a model one render at the end of a boot
 drain, and how often a pure `Resources` is called, still depend on the host; the plan does not. Closing it needs the
-model's representation known where `sameInstance` is called, which no value carries at run time under Fable; that is a
-question for a later change, not a rule decided here.
+model's representation known where `sameInstance` is called, which no value carries at run time under Fable.
+
+**Accepted as a host limit (2026-12-18).** The difference stands, and is documented, not closed. What it costs is one
+render and some calls of a pure function; what the application is told to hold, the resource plan, is the same on both
+hosts. Closing it would add a public way to declare the model's type to the runtime, a larger change than the
+difference it removes. A model of one of those types that must render and plan alike on both hosts is wrapped in a
+reference record. The question reopens if a consumer shows an effect beyond the two named here.
 
 ### D43.4 — Premises, and the version
 
