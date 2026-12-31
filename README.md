@@ -3,6 +3,8 @@
 A model-update-view runtime whose message loop is formally proved, whose components are pure, and
 whose effects are values.
 
+[Build and test a counter component](docs/getting-started.md) - A runnable F# example.
+
 **Status: the runtime, its gate, its session log, its React adapter, its browser package and its remote session.** Seven packages. `Fuaran.MVU.Kernel` holds the proved parts
 the loop is built from: a drain buffer (the queue for single-threaded hosts), a fixed-capacity ring (the
 queue for hosts that must refuse) and a keyed resource diff. `Fuaran.MVU` is the runtime: the component,
