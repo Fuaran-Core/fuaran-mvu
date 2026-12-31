@@ -160,9 +160,14 @@ presented, and every refusal of the host's registry stands for every principal.
 Nothing is recorded unless the host attaches a sink. The log is a Core op-stream; the host decides what each field
 discloses, and a withheld value is recorded as a keyed commitment. The runtime itself keeps only the recent steps in
 memory: `Runtime.Log` is a ring of `Fuel.Log` records (1,024 by default; zero keeps none), and `Runtime.LogDropped`
-says how many it dropped, so the whole history is the sink's. Its other in-memory holdings are bounded the same way:
-at most `Fuel.Parked` steps await approval (256 by default; a step beyond it is denied), and `Runtime.Refusals` keeps
-the most recent `Fuel.Refusals` refusals (1,024 by default), counting the rest in `Runtime.RefusalsDropped`.
+says how many it dropped, so the whole history is the sink's. Two more holdings are bounded by the
+fuel: at most `Fuel.Parked` steps await approval (256 by default; a step beyond it is denied), and `Runtime.Refusals`
+keeps the most recent `Fuel.Refusals` refusals (1,024 by default), counting the rest in `Runtime.RefusalsDropped`.
+The rest grow with the host's own work, and no fuel limits them. The runtime holds one token for each effect whose
+reply is outstanding, until the reply arrives, its performer throws or the runtime terminates. It holds one entry for
+each resource the model asks for, whether running or held because its start threw. The queue of waiting messages is
+the host's choice: `Queue.bounded` refuses a message beyond its capacity, and the default, `Queue.growing`, grows with
+what is waiting, up to 2^30 slots.
 
 ```fsharp
 open Fuaran.MVU.Session
