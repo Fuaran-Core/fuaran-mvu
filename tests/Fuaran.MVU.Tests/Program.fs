@@ -27,8 +27,14 @@ let private tests =
         ofCases "CompositionLaws" CompositionLaws.cases
         ofCases "RunLaws" (RunLaws.cases @ RunLaws.dotnetCases)
         ofCases "AuditLaws" AuditLaws.cases
+        ofCases "EventSourcingLaws" EventSourcingLaws.cases
         ofCases "RemoteLaws" RemoteTests.cases
-        ofCases "Proofs.Oracle" (Differential.cases @ StepDifferential.cases @ GateDifferential.cases)
+        ofCases
+            "Proofs.Oracle"
+            (Differential.cases
+             @ StepDifferential.cases
+             @ GateDifferential.cases
+             @ DeciderDifferential.cases)
         ofCases "Proofs.Ladder" Ladder.cases
         ofCases "Packages" PackageTests.cases
     ]

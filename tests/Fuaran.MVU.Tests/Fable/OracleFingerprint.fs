@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Diametrical Ltd
 
-/// The models' cross-host fingerprint: the six extracted models driven over one fixed generated
+/// The models' cross-host fingerprint: the seven extracted models driven over one fixed generated
 /// corpus, every answer folded into one number. The .NET host and the Fable runner both compute it and
 /// hold it to `expected`, so Fable's transpilation of each model is held to the .NET run of it. This
 /// file reaches the extracted modules and nothing else (it sits in the Fable oracle directory, which the
@@ -11,7 +11,7 @@ module OracleFingerprint
 
 /// The fingerprint the two hosts last agreed on. A model edit that changes any answer moves it, and the
 /// leg says so on both hosts.
-let expected: bigint = 47942641I
+let expected: bigint = 853545560I
 
 let private modulus: bigint = 1000000007I
 
@@ -367,6 +367,163 @@ let private authorityRound (h: bigint) (seed: bigint) : bigint =
 
     fold h3 (outcomeCode (Authority.present joinMax authorityKinds authorityHostGate rs policy ctx 1I request))
 
+/// The event-sourcing model's subject: an order-sensitive fold, a decision that reads the state, and a chain hash that
+/// reads every part of a record.
+let deciderSubject: Decider.decider<bigint, bigint, bigint, bigint> = {
+    Decider.decider.initial = 1I
+    Decider.decider.decide =
+        fun command state ->
+            if (command + state) % 5I = 0I then Decider.Rejects state
+            elif command % 7I = 0I then Decider.Events []
+            else Decider.Events [ command; (command + state) % 11I; 3I ]
+    Decider.decider.evolve = fun state event -> (state * 31I + event) % modulus
+}
+
+let deciderLink (seq: bigint) (prev: bigint) (actor: bigint) (fact: Decider.fact<bigint, bigint>) : bigint =
+    (prev * 131I
+     + seq * 17I
+     + actor * 7I
+     + fact.event * 3I
+     + fact.key * 5I
+     + fact.place * 11I
+     + 1I) % modulus
+
+let rec private deciderActs
+    (state: bigint)
+    (n: int)
+    (acc: Decider.act<bigint, bigint, bigint> list)
+    : Decider.act<bigint, bigint, bigint> list =
+    if n = 0 then
+        acc
+    else
+        let s = next state
+
+        let act =
+            if s % 10I < 4I then
+                Decider.Read((s / 10I) % 3I)
+            else
+                Decider.Ask((s / 10I) % 3I, s % 2I = 0I, 4I, (s / 100I) % 12I, (s / 1000I) % 50I)
+
+        deciderActs s (n - 1) (act :: acc)
+
+let private recordCode (r: Decider.record<bigint, bigint, bigint, bigint>) : bigint =
+    (r.seq
+     + r.hash * 3I
+     + r.prev * 5I
+     + r.op.key * 7I
+     + r.op.place * 11I
+     + r.op.event * 13I) % modulus
+
+let private heldCode (c: Decider.current<bigint, bigint, bigint>) : bigint =
+    (c.state + c.head.at * 3I + c.head.tip * 5I + Decider.length c.keys * 7I) % modulus
+
+let private storedCode (answer: Decider.stored<bigint, bigint, bigint, bigint, bigint, bigint>) : bigint =
+    match answer with
+    | Decider.SAppended(current, records) -> 1I + heldCode current + Decider.length records
+    | Decider.SDuplicate existing -> 2I + existing.first
+    | Decider.SAlreadyStored receipt -> 3I + receipt.at
+    | Decider.SRejected why -> 4I + why
+    | Decider.SStale(expected, actual) -> 5I + expected + actual
+    | Decider.SDetached -> 6I
+
+let private deciderRead: Decider.read_model<bigint, bigint, bigint> = {
+    Decider.read_model.reads = fun stream -> stream <> 2I
+    Decider.read_model.first_view = 1I
+    Decider.read_model.apply = fun view entry -> (view * 31I + entry.position + entry.body) % modulus
+}
+
+let rec private feedOf
+    (position: bigint)
+    (rows: Decider.record<bigint, bigint, bigint, bigint> list)
+    : Decider.entry<bigint, bigint> list =
+    match rows with
+    | [] -> []
+    | r :: rest ->
+        {
+            Decider.entry.position = position
+            Decider.entry.stream = r.op.key % 3I
+            Decider.entry.body = r.op.event
+        }
+        :: feedOf (position + 1I + r.seq % 2I) rest
+
+let private deciderRound (h: bigint) (seed: bigint) : bigint =
+    let started: Decider.world<bigint, bigint, bigint, bigint, bigint> = {
+        Decider.world.shared = {
+            Decider.store.rows = []
+            Decider.store.receipts = []
+        }
+        Decider.world.writers = [
+            Decider.initial_of 9I deciderSubject
+            Decider.initial_of 9I deciderSubject
+            Decider.initial_of 9I deciderSubject
+        ]
+    }
+
+    let world =
+        Decider.run deciderLink 9I deciderSubject started (deciderActs (seed + 3I) 40 [])
+
+    let h1 = foldAll recordCode h world.shared.rows
+    let h2 = foldAll heldCode h1 world.writers
+
+    let others (act: bigint) (store: Decider.store<bigint, bigint, bigint, bigint>) =
+        if act = 3I then
+            store
+        else
+            (Decider.handle_stored
+                false
+                deciderLink
+                9I
+                deciderSubject
+                5I
+                (100I + act)
+                (seed + act)
+                (Decider.rehydrate 9I deciderSubject store.rows)
+                store)
+                .second
+
+    let retried =
+        Decider.handle_within
+            (seed % 2I = 0I)
+            deciderLink
+            9I
+            deciderSubject
+            others
+            0I
+            2I
+            4I
+            50I
+            (seed + 2I)
+            (Decider.rehydrate 9I deciderSubject world.shared.rows)
+            world.shared
+
+    let h3 = foldAll recordCode (fold h2 (storedCode retried.first)) retried.second.rows
+    let feed = feedOf 1I retried.second.rows
+
+    let viewed =
+        Decider.catch_ups
+            deciderRead
+            []
+            {
+                Decider.checkpoint.upto = 0I
+                Decider.checkpoint.view = 1I
+            }
+            [
+                {
+                    Decider.page.grown = Decider.take 5I feed
+                    Decider.page.count = 3I
+                }
+                {
+                    Decider.page.grown = Decider.drop 5I feed
+                    Decider.page.count = seed % 7I
+                }
+                {
+                    Decider.page.grown = []
+                    Decider.page.count = 100I
+                }
+            ]
+
+    fold (fold h3 viewed.second.upto) viewed.second.view
+
 let rec private rounds (h: bigint) (seed: bigint) (n: int) : bigint =
     if n = 0 then
         h
@@ -380,8 +537,9 @@ let rec private rounds (h: bigint) (seed: bigint) (n: int) : bigint =
         let h5 = diffRound h4 seed
         let h6 = machineRound h5 seed
         let h7 = authorityRound h6 seed
-        rounds h7 (seed + 13I) (n - 1)
+        let h8 = deciderRound h7 seed
+        rounds h8 (seed + 13I) (n - 1)
 
-/// The fingerprint of the six models over the fixed corpus: 40 rounds of a drain run, a ring run, a diff
-/// round, a step-machine round (the chain is driven through the machine) and a gate round each.
+/// The fingerprint of the seven models over the fixed corpus: 40 rounds of a drain run, a ring run, a diff
+/// round, a step-machine round (the chain is driven through the machine), a gate round and an event-sourcing round each.
 let fingerprint () : bigint = rounds 17I 1I 40

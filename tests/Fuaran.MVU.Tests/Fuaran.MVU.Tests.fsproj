@@ -33,6 +33,9 @@
     <Compile Include="Shared/CompositionLaws.fs" />
     <Compile Include="Shared/RunLaws.fs" />
     <Compile Include="Shared/AuditLaws.fs" />
+    <!-- Event sourcing (Phase 874): its laws, and the differential against its model, which shares their subject. -->
+    <Compile Include="Shared/EventSourcingLaws.fs" />
+    <Compile Include="Shared/DeciderDifferential.fs" />
     <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. Before the ladder, which holds its rows to these cases. -->
     <Compile Include="RemoteTests.fs" />
     <Compile Include="Ladder.fs" />
@@ -46,6 +49,7 @@
     <ProjectReference Include="../../src/Fuaran.MVU.Session/Fuaran.MVU.Session.fsproj" />
     <ProjectReference Include="../../src/Fuaran.MVU.Testing/Fuaran.MVU.Testing.fsproj" />
     <ProjectReference Include="../../src/Fuaran.MVU.Remote/Fuaran.MVU.Remote.fsproj" />
+    <ProjectReference Include="../../src/Fuaran.MVU.EventSourcing/Fuaran.MVU.EventSourcing.fsproj" />
     <ProjectReference Include="../../proofs/oracle/Custard.fsproj" />
   </ItemGroup>
   <ItemGroup>

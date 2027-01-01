@@ -167,6 +167,35 @@ expect
         1I
         request = Authority.Refused)
 
+/// The event-sourcing model, outright: a command stores its whole decision, a retry by a writer who has not read it stores
+/// nothing, and that writer's next command is stale until it catches up.
+let private ledger: Decider.world<bigint, bigint, bigint, bigint, bigint> =
+    Decider.run
+        OracleFingerprint.deciderLink
+        9I
+        OracleFingerprint.deciderSubject
+        {
+            Decider.world.shared = {
+                Decider.store.rows = []
+                Decider.store.receipts = []
+            }
+            Decider.world.writers = [
+                Decider.initial_of 9I OracleFingerprint.deciderSubject
+                Decider.initial_of 9I OracleFingerprint.deciderSubject
+            ]
+        }
+        [
+            Decider.Ask(0I, true, 4I, 1I, 1I)
+            Decider.Ask(1I, true, 4I, 1I, 1I)
+            Decider.Ask(1I, false, 4I, 2I, 2I)
+        ]
+
+expect
+    "Decider: one command stored whole, once, and a stale one not at all"
+    (Decider.length ledger.shared.rows = 3I
+     && (Decider.nth 0I (Decider.initial_of 0I OracleFingerprint.deciderSubject) ledger.writers).head.at = 3I
+     && (Decider.nth 1I (Decider.initial_of 0I OracleFingerprint.deciderSubject) ledger.writers).head.at = 0I)
+
 let private actual = OracleFingerprint.fingerprint ()
 
 expect

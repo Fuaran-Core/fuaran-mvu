@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The kernel and the runtime under Fable: this project compiles the kernel's and the runtime's sources,
-       the session log, the testing library, the committed extractions over the derived stand-in, and the host-neutral laws and
+       the session log, the event-sourcing package, the testing library, the committed extractions over the derived stand-in, and the host-neutral laws and
        differential, and Main.fs runs them under Node. It is a
        test HOST, so it may reach production — the proof leg's independence guard binds the oracle directories,
        not this one. `pwsh ./run.ps1`'s fable stage transpiles it with the repository's `fable` tool and runs it.
@@ -36,6 +36,12 @@
     <Compile Include="../../../src/Fuaran.MVU.Session/Entry.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Session/Store.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Session/Session.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Decider.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Fact.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Aggregate.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Stored.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/ReadModel.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Scenario.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Harness.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Law.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Audit.fs" />
@@ -45,6 +51,7 @@
     <Compile Include="../../../proofs/oracle/StepChain.fs" />
     <Compile Include="../../../proofs/oracle/StepMachine.fs" />
     <Compile Include="../../../proofs/oracle/Authority.fs" />
+    <Compile Include="../../../proofs/oracle/Decider.fs" />
     <Compile Include="../Shared/Check.fs" />
     <Compile Include="../Shared/Rand.fs" />
     <Compile Include="../Shared/Laws.fs" />
@@ -61,6 +68,8 @@
     <Compile Include="../Shared/CompositionLaws.fs" />
     <Compile Include="../Shared/RunLaws.fs" />
     <Compile Include="../Shared/AuditLaws.fs" />
+    <Compile Include="../Shared/EventSourcingLaws.fs" />
+    <Compile Include="../Shared/DeciderDifferential.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -71,5 +80,8 @@
     <!-- The session log (Phase 649) is Core's op-stream, compiled under Fable from the package's fable/ sources;
          in the memory store, which is the browser's default. -->
     <PackageReference Include="Fuaran.Core.OpStream" />
+    <!-- Event sourcing (Phase 874) is over the stream-store library's port, its binding and its memory store. -->
+    <PackageReference Include="Fuaran.StreamStore" />
+    <PackageReference Include="Fuaran.StreamStore.Bound" />
   </ItemGroup>
 </Project>

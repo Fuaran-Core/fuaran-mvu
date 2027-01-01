@@ -12,6 +12,10 @@
          without a doubled slash (STABILITY.md, 0.3.1); 0.2.0 adds the URL classifier (`Url`) the navigation and
          download performers and `Standard.destinationOf` delegate to (Phase 857, DECISIONS.md D44). -->
     <FuaranClientEffectsVersion>0.2.0</FuaranClientEffectsVersion>
+    <!-- The stream-store library (Fuaran.MVU.EventSourcing, Phase 874, DECISIONS.md D53): its own repository, so its own
+         property. Public on nuget.org. 0.1.0 names Fuaran.Core.OpStream 0.48.0 as its floor; the direct pin on
+         FuaranCoreVersion lifts it, so one Core version restores. -->
+    <FuaranStreamStoreVersion>0.1.0</FuaranStreamStoreVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- The kernel references FSharp.Core and nothing else. The version is <FSharpCoreVersion> in
@@ -34,6 +38,10 @@
          declared once in its own library. Its Fuaran.Core.Wire floor is lower, and the closure lifts it to
          FuaranCoreVersion. -->
     <PackageVersion Include="Fuaran.ClientEffects" Version="$(FuaranClientEffectsVersion)" />
+    <!-- Event sourcing (Fuaran.MVU.EventSourcing, Phase 874, DECISIONS.md D53): the store's port and capabilities, and the
+         binding of a hash-chained record to a store. No store beyond the library's memory store is referenced. -->
+    <PackageVersion Include="Fuaran.StreamStore" Version="$(FuaranStreamStoreVersion)" />
+    <PackageVersion Include="Fuaran.StreamStore.Bound" Version="$(FuaranStreamStoreVersion)" />
     <!-- TEST-ONLY. -->
     <PackageVersion Include="Expecto" Version="10.2.3" />
   </ItemGroup>

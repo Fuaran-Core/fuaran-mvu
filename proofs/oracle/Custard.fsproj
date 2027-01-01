@@ -17,6 +17,7 @@
     <Compile Include="StepMachine.fs" />
     <Compile Include="Authority.fs" />
     <Compile Include="ArrayRing.fs" />
+    <Compile Include="Decider.fs" />
   </ItemGroup>
 </Project>
 

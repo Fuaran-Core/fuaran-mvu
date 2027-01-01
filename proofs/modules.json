@@ -104,6 +104,17 @@
       "fastestPhase": "fuaran-core#717",
       "phase": "fuaran-core#717",
       "note": "The fixed-capacity ring as array code in Pulse: a vector, two boxed 32-bit heads and a boxed flag, each operation proved to commute with the list model's under one abstraction. Four step lemmas on plain values at fuel 1, then the heap code at fuel 0. Its extraction is the ring the kernel ships. Seeded from two cold runs with --quake 3, 12s and 11s, both on a machine the leg called contended: the budget is twice the slower, rounded up."
+    },
+    {
+      "module": "Decider",
+      "kind": "extracted",
+      "opens": [],
+      "budgetSeconds": 90,
+      "measuredSeconds": 35,
+      "fastestSeconds": 35,
+      "fastestPhase": "fuaran-core#874",
+      "phase": "fuaran-core#874",
+      "note": "Event sourcing: a decider's fold, the key index, the batch compare-and-append, a store's guarded append plain and keyed, the bounded retry with other writers between its acts, a run of interleaved writers, and a read model caught up over a growing feed. Concrete lists throughout, every theorem by induction at fuel 1 over list lemmas of its own; no hash assumption, because a holder's history is a prefix of the store's. Most of the time is the records' type parameters in the encoding, not any one query."
     }
   ]
 }

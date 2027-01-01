@@ -348,7 +348,7 @@
     {
       "id": "models-fingerprint-across-hosts",
       "level": "tested",
-      "statement": "The six extracted models, driven over one fixed corpus, fold every answer into one number that is the same on .NET and under Fable: Fable's transpilation of each model is held to the .NET run of it. The step machine's round drives the chain through the machine; the gate's round decides drawn steps under drawn restrictions, under two ceilings, as dispatches and as presentations of drawn grants, with the join written out as Core defines it.",
+      "statement": "The seven extracted models, driven over one fixed corpus, fold every answer into one number that is the same on .NET and under Fable: Fable's transpilation of each model is held to the .NET run of it. The step machine's round drives the chain through the machine; the gate's round decides drawn steps under drawn restrictions, under two ceilings, as dispatches and as presentations of drawn grants, with the join written out as Core defines it.",
       "boundary": "One corpus; a transpilation defect that changes no answer on it is not seen.",
       "phase": "fuaran-core#647",
       "evidence": {
@@ -1357,6 +1357,240 @@
         "family": "Suite:RemoteLaws.cases",
         "cases": [
           "threads: a checked session refuses a second thread inside it, admits re-entry, and a serialised one checks nothing"
+        ]
+      }
+    },
+    {
+      "id": "es-state-is-the-fold",
+      "level": "proved",
+      "statement": "After ANY run of any number of writers asking commands of one stream and catching up, every aggregate a writer holds is exactly the rehydration of a prefix of the stream: the state is the fold of Evolve over that prefix's events from Initial, the tip is its last record's place and hash, and the key index is the one its records rebuild. An append that is stored, and a catch-up, leave the writer's aggregate the rehydration of the whole stream as it then is.",
+      "boundary": "About `Stored.handle` and `Stored.catchUp` over `Aggregate`'s fold. That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). The chain's hash is any function: nothing rests on its being injective, because a store's head is a count and a hash and a writer's history is a prefix of the store's. A stream compacted or retired under a reader is not in the model; the package refuses what it leaves, by type (tested, es-laws-on-both-hosts).",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "state_is_the_fold",
+        "supporting": [
+          "perform_keeps",
+          "catch_up_is_whole",
+          "at_the_head_holds_the_whole",
+          "advance_append",
+          "advance_keys"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-handle-whole-or-nothing",
+      "level": "proved",
+      "statement": "A command handled over a stream, by a writer who has read any prefix of it, either appends exactly the events it decided, every one and nothing else, decided on the state of the whole stream it is appended to, in order, under its key, numbered from zero and chained from the stream's head; or it leaves the store exactly as it was. It answers that the command had already landed only when the stream holds its key, with or without a store that takes keys.",
+      "boundary": "About `Stored.handle` with the store's guarded append, and by `handle_is_a_batch` about `Aggregate.handle` over values. That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). That a store keeps the rows of one append together or keeps none is the port's law and the model's definition of a store, not a result here; a store that answers that it cannot say is outside it (tested).",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "handle_whole_or_nothing",
+        "supporting": [
+          "handle_is_a_batch",
+          "chain_is_chained",
+          "chain_events",
+          "receipt_is_of_a_key"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-replay-never-decides",
+      "level": "proved",
+      "statement": "Two deciders with the same Initial and an Evolve that agrees on every state and event, whatever their commands, rejections and decisions, rehydrate every stream to the same aggregate, a stream written under either of them included. So a change of the rules never changes what a stored stream means.",
+      "boundary": "The model's rehydrate is handed the whole decider, so this is a theorem about what it reads and not about its type; that the shipped `Aggregate.rehydrate` calls no `Decide` is what the differential and the laws hold it to (a rehydrate that asks is on the roster). A change to `Evolve` does change what a stream means, and nothing here prevents one.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "replay_never_decides",
+        "supporting": [
+          "advance_alike"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-retry-decides-on-what-it-appends-to",
+      "level": "proved",
+      "statement": "With other writers free to append before every one of its acts on the store, what a bounded retry stores was decided on the fold of exactly the records it is stored after, and is every event of that decision; its catch-ups always succeed; and when it answers that the command had landed, the stream holds its key.",
+      "boundary": "About `Stored.handleWithin` for any bound. That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). The other writers are any function that only appends well-chained records to the stream. That it decides at most once more than it may retry is the recursion's own bound, and the laws count it. A retry that spends its bound answers Stale: no progress is promised under contention.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "retry_decides_on_what_it_appends_to",
+        "supporting": [
+          "handle_whole_or_nothing",
+          "prefix_survives",
+          "catch_up_is_whole",
+          "whole_is_a_prefix"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-idempotent-command",
+      "level": "proved",
+      "statement": "Once a stream holds a command's key, no run of any number of writers, retries of that command among them, each having read any prefix of the stream, over a store that takes keys and one that does not, adds a record under that key or takes one away. So however often a command is handled, the events of one decision are in the stream under its key.",
+      "boundary": "That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). It is about one key: that two commands do not share one is the caller's, and the key is made of a writer's name the host gives, a stamp whose ids are unique within one seed, and a position. A command that decides no events stores nothing and takes no key, so a retry of it is decided again. Within one stream only.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "a_key_is_stored_once",
+        "supporting": [
+          "perform_stores_once",
+          "handle_whole_or_nothing",
+          "under_append_other",
+          "chain_has_key"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-read-model-catch-up",
+      "level": "proved",
+      "statement": "From any run of catch-ups of any sizes, with the feed growing between them, a read model's view is the fold of its Apply over the feed's entries at or before the position reached, each once and in the feed's order, those of the streams it reads alone. So where each catch-up stopped makes no difference, and one that answers the position it was given has the view of the whole feed.",
+      "boundary": "About `ReadModel.advance` and `ReadModel.catchUp`, over a feed whose positions rise and which only grows at its end: both are the store port's laws and hypotheses here. A row that does not decode stops the catch-up and is not in the model (tested). That a host writes a view and its position together is the host's.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "theorem": "catch_up_is_the_fold",
+        "supporting": [
+          "page_reaches",
+          "caught_up_is_the_whole",
+          "view_upto_append"
+        ],
+        "model": "proofs/Decider.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-host-serialises-a-stream",
+      "level": "assumed",
+      "class": "premise",
+      "statement": "A store takes the acts made on one stream one at a time: a guarded append reads the head, compares it and keeps the rows as one step, so of two appends expecting one head at most one is kept, and between compactions nothing but an append changes a stream. The model's store is one value that one act at a time changes.",
+      "boundary": "The stream-store library's port states it and its law kit tests a store against it; this package names no store, and a host passes the one it trusts. Two stores holding one stream's name, or a store written round its port, are outside it.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "assumption": "every store handed to this package serialises the appends to a stream"
+      }
+    },
+    {
+      "id": "es-evolve-is-a-function",
+      "level": "assumed",
+      "class": "premise",
+      "statement": "An application's Evolve and Decide, and a read model's Apply, are total functions of their arguments: they read no clock, no random source and no state of their own, and they return. Every theorem of the model takes them so, and a decision reads the time and its fresh ids from the stamp it is handed.",
+      "boundary": "Nothing in the types prevents the contrary. `Scenario.deterministic` runs each twice over an application's scenarios and can only find a difference it happens to meet.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "assumption": "an application's Evolve, Decide and Apply are total functions of their arguments"
+      }
+    },
+    {
+      "id": "es-agrees-with-model",
+      "level": "tested",
+      "statement": "The extracted model and the shipped package, handed Core's own chain hash, answer alike over generated command sequences: three writers of one stream, each with its own aggregate, asking commands, asking earlier ones again, catching up, retrying within a bound while others append between their acts, over the memory store with its keyed append and without it, and the transaction over values alone; and a read model stopped and resumed as the feed of several streams grows. After every operation the answer, every row's place and hash, every writer's state, tip and key index, and the view are compared, and at the end every record whole and the stream rehydrated under two sets of rules. The sequences are required to meet every answer there is. The only evidence that the proved model is about the code that ships. That the comparison can tell is the roster: nine variants, each the shipped code with one proved rule broken from outside, and each refused, on .NET and under Fable. Every proved property has one.",
+      "boundary": "Agreement over the inputs drawn (80 seeds of 40 operations on .NET and under Fable), never over all inputs, and over the memory store alone. Writers are interleaved and never simultaneous. A variant shows that the comparison sees one way of breaking a rule, not every way. A failing store, an undecodable row, a compacted stream and event versions are not drawn: they are the laws' (es-laws-on-both-hosts).",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "family": "Proofs.Oracle",
+        "cases": [
+          "Proofs.Oracle decider: the extracted model and the event-sourcing package answer alike over generated command sequences with interleaved writers"
+        ],
+        "roster": {
+          "count": 9,
+          "variants": [
+            {
+              "row": "es-state-is-the-fold",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-state-is-the-fold: an append that answers the aggregate as it was before it",
+                "Proofs.Oracle decider go-red, es-state-is-the-fold: a catch-up that forgets the keys of the tail"
+              ]
+            },
+            {
+              "row": "es-handle-whole-or-nothing",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-handle-whole-or-nothing: a store that keeps part of a batch",
+                "Proofs.Oracle decider go-red, es-handle-whole-or-nothing: an append at whatever head the store has"
+              ]
+            },
+            {
+              "row": "es-replay-never-decides",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-replay-never-decides: a rehydrate that asks the rules whether each event may still happen"
+              ]
+            },
+            {
+              "row": "es-retry-decides-on-what-it-appends-to",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-retry-decides-on-what-it-appends-to: a retry that appends what it decided the first time"
+              ]
+            },
+            {
+              "row": "es-idempotent-command",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-idempotent-command: a retry that stores the command's events a second time"
+              ]
+            },
+            {
+              "row": "es-read-model-catch-up",
+              "cases": [
+                "Proofs.Oracle decider go-red, es-read-model-catch-up: a catch-up that passes over the record after its checkpoint",
+                "Proofs.Oracle decider go-red, es-read-model-catch-up: a catch-up that takes the record at its checkpoint again"
+              ]
+            }
+          ],
+          "without": []
+        },
+        "model": "proofs/Decider.fst"
+      }
+    },
+    {
+      "id": "es-laws-on-both-hosts",
+      "level": "tested",
+      "statement": "The event-sourcing package's laws over its public surface and the memory store, with keyed append and without: a decision reads its stamp, and a command's key repeats with the stamp and never equals an id the decision mints; a fact's text holds its event's text and reads back; a rehydrate asks no rules, and two deciders with one Evolve rehydrate every generated stream alike; the aggregate is Core's own replay, head and key index, in any split; records that do not follow are refused; a decision is one append of every event, keyed and numbered; a rejected and a stale command store nothing; a command handled twice is stored once, is not decided again, and is safe to retry when the store's answer was lost; an empty decision takes no key; a bounded retry decides on the stream it appends to and no more often than it may; an altered row, a compacted stream and a retired one are refused and never folded; a read model resumes at every record and stops, by position, at a row it cannot read; and the scenario helper finds a decider that decides something else, or reads something else. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "Tests over chosen and generated inputs, never over all of them, and over one small aggregate. Only the memory store is run.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "family": "Suite:EventSourcingLaws.cases",
+        "cases": [
+          "Phase 874: a decision reads the stamp, and its events are a function of the command and the stamp",
+          "Phase 874: a command's key is its writer, its stamp and its place, and never an id the decision mints",
+          "Phase 874: a fact's text holds its event's text as the codec wrote it, and reads back",
+          "Phase 874: a rehydrate never calls Decide",
+          "Phase 874: two deciders with one Evolve rehydrate every generated stream to the same state",
+          "Phase 874: the stream alone rebuilds the aggregate, in any split, with its tip and its keys",
+          "Phase 874: records that do not follow the aggregate are refused",
+          "Phase 874: a handled command stores every event it decided, under its key and numbered, in one append",
+          "Phase 874: a rejected command and a stale head store nothing",
+          "Phase 874: a command handled twice under one key stores its events once",
+          "Phase 874: a retry of a command that landed is not decided again, whatever the state has become",
+          "Phase 874: a command that decides no events stores nothing and leaves its key free",
+          "Phase 874: a bounded retry decides again on the stream it appends to, and no more often than it may",
+          "Phase 874: a store's failure is not an answer about the command, and the retry is safe",
+          "Phase 874: an altered row, and a stream that lost its first rows, are refused and never folded",
+          "Phase 874: a row that lands while a reader asks for the head is read",
+          "Phase 874: the stream's rows are Core's record lines, and Core's reader takes them",
+          "Phase 874: a read model stopped and resumed at every record folds each of its facts once, in order",
+          "Phase 874: a run of the feed handed to a read model twice is folded once",
+          "Phase 874: a row a read model cannot read stops it by position, and the checkpoint given still stands",
+          "Phase 874: a scenario is given events, a command, and the events or the refusal it must decide",
+          "Phase 874: a decider that reads something else is found by running it twice"
+        ]
+      }
+    },
+    {
+      "id": "es-stored-events-keep-their-bytes",
+      "level": "tested",
+      "statement": "The corpus law tells an application whether what it stored still reads: every stored event line decodes and encodes back to its own bytes, and a stored stream verifies both over the events' stored text and over the events as decoded, record lines included. It refuses a decoder that upcasts, a case removed and a case respelled, and it tells an altered stream from a changed codec. A stream holding an old case, upcast before Evolve, passes it and folds as the case that replaced the old one. Pass on .NET and under Fable.",
+      "boundary": "The law is a function an application runs over lines it has kept: a case it keeps no line of is not tested, and nothing here stops an application from editing one. README.md states the rule.",
+      "phase": "fuaran-core#874",
+      "evidence": {
+        "family": "Suite:EventSourcingLaws.cases",
+        "cases": [
+          "Phase 874: every stored event line decodes, and encodes back to its own bytes",
+          "Phase 874: a stream holding an old case verifies from its text and as decoded alike, and folds as the new one"
         ]
       }
     }

@@ -17,9 +17,11 @@ let private failed =
     + runAll "composition-laws" CompositionLaws.cases
     + runAll "run-laws" RunLaws.cases
     + runAll "audit-laws" AuditLaws.cases
+    + runAll "event-sourcing-laws" EventSourcingLaws.cases
     + runAll "oracle" Differential.cases
     + runAll "oracle" StepDifferential.cases
     + runAll "oracle" GateDifferential.cases
+    + runAll "oracle" DeciderDifferential.cases
 
 if failed > 0 then
     failwithf "%d case(s) failed under Fable" failed

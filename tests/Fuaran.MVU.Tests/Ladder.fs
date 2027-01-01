@@ -63,13 +63,20 @@ let private families: (string * Lazy<string list>) list =
         lazy (cases |> List.map (fun c -> c.Name))
 
     [
-        "Proofs.Oracle", held (Differential.cases @ StepDifferential.cases @ GateDifferential.cases)
+        "Proofs.Oracle",
+        held (
+            Differential.cases
+            @ StepDifferential.cases
+            @ GateDifferential.cases
+            @ DeciderDifferential.cases
+        )
         "Suite:Laws.cases", held Laws.cases
         "Suite:PortLaws.cases", held PortLaws.cases
         "Suite:RuntimeLaws.cases", held RuntimeLaws.cases
         "Suite:GateLaws.cases", held GateLaws.cases
         "Suite:SessionLaws.cases", held (SessionLaws.cases @ SessionLaws.dotnetCases)
         "Suite:AuditLaws.cases", held AuditLaws.cases
+        "Suite:EventSourcingLaws.cases", held EventSourcingLaws.cases
         "Suite:RemoteLaws.cases", held RemoteTests.cases
         "Suite:BrowserLaws.cases", browserLaws
     ]
@@ -80,6 +87,7 @@ let private rosters: Map<string, string list * (string * Case) list> =
     Map.ofList [
         "proofs/StepMachine.fst", ([ "proofs/StepChain.fst"; "proofs/StepMachine.fst" ], StepDifferential.roster)
         "proofs/Authority.fst", ([ "proofs/Authority.fst" ], GateDifferential.roster)
+        "proofs/Decider.fst", ([ "proofs/Decider.fst" ], DeciderDifferential.roster)
     ]
 
 /// Hold a `tested` row's roster, in `evidence`, to the tree's: the failures. `proved` is every proved row with its

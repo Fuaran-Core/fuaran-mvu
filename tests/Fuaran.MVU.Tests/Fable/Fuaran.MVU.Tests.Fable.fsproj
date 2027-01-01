@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The Fable oracle the proof leg runs under Node (proofs/check.ps1, DECLARATION 3). FStarCustard.fs is
-       the stand-in the leg derives from the prover's support library and holds here byte for byte; the six
+       the stand-in the leg derives from the prover's support library and holds here byte for byte; the seven
        extractions are the committed ones; OracleFingerprint.fs is this repository's, compiled by the .NET host
        too; Main.fs, LAST, is the runner. This directory compiles no production source: the leg's independence
        guard refuses it, and the differential against the kernel lives in ../Node. Never packed. -->
@@ -17,6 +17,7 @@
     <Compile Include="../../../proofs/oracle/StepChain.fs" />
     <Compile Include="../../../proofs/oracle/StepMachine.fs" />
     <Compile Include="../../../proofs/oracle/Authority.fs" />
+    <Compile Include="../../../proofs/oracle/Decider.fs" />
     <Compile Include="OracleFingerprint.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
