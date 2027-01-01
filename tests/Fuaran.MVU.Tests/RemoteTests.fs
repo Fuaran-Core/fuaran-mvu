@@ -796,46 +796,51 @@ let private threading: Case list = [
     case
         "threads: a serialised session takes a second thread inside, and a checked one refuses it on every way in"
         (fun expect ->
-            // The control for the laws below: the crew does see an overlap when there is one. An answer and an event
-            // are the ways in that do not pass through a member of the session.
-            let ways (crew: Crew) : (string * (unit -> unit)) list = [
-                "a call", (fun () -> crew.Session.Receive(call 9L (Note("client", 1))))
-                "an event", (fun () -> crew.Emitters.["r"]("r", 1))
-                "a host's dispatch", (fun () -> crew.Runtime.Dispatch(Note("host", 1), Host, ignore))
-            ]
+            expect
+            |> rounds (fun expect ->
+                // The control for the laws below: the crew does see an overlap when there is one. An answer and an event
+                // are the ways in that do not pass through a member of the session.
+                let ways (crew: Crew) (answer: unit -> unit) : (string * (unit -> unit)) list = [
+                    "a call", (fun () -> crew.Session.Receive(call 9L (Note("client", 1))))
+                    "an answer", answer
+                    "an event", (fun () -> crew.Emitters.["r"]("r", 1))
+                    "a host's dispatch", (fun () -> crew.Runtime.Dispatch(Note("host", 1), Host, ignore))
+                ]
 
-            let attempt (threads: Threads) (way: int) =
-                let crew = crew threads
-                crew.Session.Receive(call 1L (Listen "r"))
-                let name, enter = (ways crew).[way]
-                let refused: exn option ref = ref None
+                let attempt (threads: Threads) (way: int) =
+                    let kept: (unit -> unit) ref = ref ignore
+                    let crew = crewWith threads (fun _ answer -> kept.Value <- answer) id id
+                    crew.Session.Receive(call 1L (Listen "r"))
+                    crew.Session.Receive(call 2L (Ask("answer", 1)))
+                    let name, enter = (ways crew kept.Value).[way]
+                    let refused: exn option ref = ref None
 
-                let ended =
-                    whileHeld
-                        crew
-                        2L
-                        (fun () ->
-                            try
-                                enter ()
-                            with ex ->
-                                refused.Value <- Some ex)
-                        ignore
+                    let ended =
+                        whileHeld
+                            crew
+                            3L
+                            (fun () ->
+                                try
+                                    enter ()
+                                with ex ->
+                                    refused.Value <- Some ex)
+                            ignore
 
-                expect $"{name} under {threads} ended" ended
-                crew, name, refused.Value
+                    expect $"{name} under {threads} ended" ended
+                    crew, name, refused.Value
 
-            for way in 0..2 do
-                let crew, name, _ = attempt Threads.Serialised way
-                expect $"{name} under Serialised overlaps" (not crew.Occupancy.Overlaps.IsEmpty)
-                let crew, name, refused = attempt Threads.Checked way
+                for way in 0..3 do
+                    let crew, name, _ = attempt Threads.Serialised way
+                    expect $"{name} under Serialised overlaps" (not crew.Occupancy.Overlaps.IsEmpty)
+                    let crew, name, refused = attempt Threads.Checked way
 
-                expect
-                    $"{name} under Checked is refused: {refused}"
-                    (match refused with
-                     | Some(:? InvalidOperationException) -> true
-                     | _ -> false)
+                    expect
+                        $"{name} under Checked is refused: {refused}"
+                        (match refused with
+                         | Some(:? InvalidOperationException) -> true
+                         | _ -> false)
 
-                noOverlap expect crew)
+                    noOverlap expect crew))
 
     case "queue: the default is the queue" (fun expect ->
         let remote = Remote.create resolve ignore (fun _ _ -> ()) ignore
@@ -1013,26 +1018,28 @@ let private threading: Case list = [
             expect "and the call can be made again" (List.last (crew.Noted()) = ("client", 9))))
 
     case "queue: an answer and an event are never refused for waiting, however many client calls do" (fun expect ->
-        let crew = crewWith queue atOnce (fun remote -> { remote with Capacity = 1 }) id
-        crew.Session.Receive(call 1L (Listen "r"))
-
-        let ended =
-            whileHeld
-                crew
-                2L
-                (fun () ->
-                    for n in 1..100 do
-                        crew.Session.Receive(call (int64 (n + 2)) (Note("client", n)))
-                        crew.Emitters.["r"]("r", n))
-                ignore
-
-        expect "ended" ended
-
         expect
-            "every event ran, in order"
-            (crew.Noted() |> List.filter (fun (source, _) -> source = "r") = [ for n in 1..100 -> "r", n ])
+        |> rounds (fun expect ->
+            let crew = crewWith queue atOnce (fun remote -> { remote with Capacity = 1 }) id
+            crew.Session.Receive(call 1L (Listen "r"))
 
-        expect $"nothing was refused at acceptance: {List.ofSeq crew.Reports}" crew.Reports.IsEmpty)
+            let ended =
+                whileHeld
+                    crew
+                    2L
+                    (fun () ->
+                        for n in 1..100 do
+                            crew.Session.Receive(call (int64 (n + 2)) (Note("client", n)))
+                            crew.Emitters.["r"]("r", n))
+                    ignore
+
+            expect "ended" ended
+
+            expect
+                "every event ran, in order"
+                (crew.Noted() |> List.filter (fun (source, _) -> source = "r") = [ for n in 1..100 -> "r", n ])
+
+            expect $"nothing was refused at acceptance: {List.ofSeq crew.Reports}" crew.Reports.IsEmpty))
 
     case "queue: a delivery that throws is told to the host, and what waits behind it runs" (fun expect ->
         expect
@@ -1067,50 +1074,52 @@ let private threading: Case list = [
 
     case "queue: with no Notify of the host's, what was thrown is raised from the call that ran the queue, at its end"
     <| fun expect ->
-        let silent: Remote<Work, Work, Diary, string> =
-            Remote.create (fun _ work -> Ok [ work ]) (fun _ -> "") (fun _ _ -> "") ignore
+        expect
+        |> rounds (fun expect ->
+            let silent: Remote<Work, Work, Diary, string> =
+                Remote.create (fun _ work -> Ok [ work ]) (fun _ -> "") (fun _ _ -> "") ignore
 
-        let withDefault =
-            crewWith queue atOnce (fun remote -> { remote with Notify = silent.Notify }) id
+            let withDefault =
+                crewWith queue atOnce (fun remote -> { remote with Notify = silent.Notify }) id
 
-        withDefault.Session.Receive(call 1L (Listen "r"))
+            withDefault.Session.Receive(call 1L (Listen "r"))
 
-        let raised =
-            try
-                withDefault.Session.Receive(call 2L Unwritable)
-                None
-            with ex ->
-                Some ex.Message
-
-        expect $"raised: {raised}" (raised = Some "the store cannot write")
-        use entered = new ManualResetEventSlim(false)
-        use release = new ManualResetEventSlim(false)
-
-        withDefault.OnHold.Value <-
-            fun () ->
-                entered.Set()
-                arrives release |> ignore
-
-        let together: exn option ref = ref None
-
-        let holder =
-            started (fun () ->
+            let raised =
                 try
-                    withDefault.Session.Receive(call 3L Hold)
+                    withDefault.Session.Receive(call 2L Unwritable)
+                    None
                 with ex ->
-                    together.Value <- Some ex)
+                    Some ex.Message
 
-        expect "held" (arrives entered)
-        withDefault.Session.Receive(call 4L Unwritable)
-        withDefault.Session.Receive(call 5L Unwritable)
-        withDefault.Emitters.["r"]("r", 1)
-        release.Set()
-        expect "ended" (ends holder)
-        expect "what waited ran first" (withDefault.Noted() = [ "r", 1 ])
+            expect $"raised: {raised}" (raised = Some "the store cannot write")
+            use entered = new ManualResetEventSlim(false)
+            use release = new ManualResetEventSlim(false)
 
-        match together.Value with
-        | Some(:? AggregateException as all) -> expect "both are raised" (all.InnerExceptions.Count = 2)
-        | other -> expect $"both were raised from the call that ran the queue: {other}" false
+            withDefault.OnHold.Value <-
+                fun () ->
+                    entered.Set()
+                    arrives release |> ignore
+
+            let together: exn option ref = ref None
+
+            let holder =
+                started (fun () ->
+                    try
+                        withDefault.Session.Receive(call 3L Hold)
+                    with ex ->
+                        together.Value <- Some ex)
+
+            expect "held" (arrives entered)
+            withDefault.Session.Receive(call 4L Unwritable)
+            withDefault.Session.Receive(call 5L Unwritable)
+            withDefault.Emitters.["r"]("r", 1)
+            release.Set()
+            expect "ended" (ends holder)
+            expect "what waited ran first" (withDefault.Noted() = [ "r", 1 ])
+
+            match together.Value with
+            | Some(:? AggregateException as all) -> expect "both are raised" (all.InnerExceptions.Count = 2)
+            | other -> expect $"both were raised from the call that ran the queue: {other}" false)
 
     case "queue: a close runs after what waited, and refuses or reports what came after it" (fun expect ->
         expect

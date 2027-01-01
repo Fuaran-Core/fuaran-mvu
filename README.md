@@ -16,7 +16,7 @@ and an approval is a grant bound to one parked step as it was previewed. The ste
 held to an F\* model by a differential test on .NET and under Fable. `Fuaran.MVU.Session` is the optional session log: a host that
 attaches it records each decided step in a `Fuaran.Core` op-stream, under its own disclosure function, and can
 replay and restore the session; a host that attaches none records nothing and takes no code for it.
-`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on, and the audit that runs its performers against the classes their kinds declare. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
+`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. Its host may call it, and its performers may answer, on any thread: the session queues what it is delivered and runs one thing at a time. `Fuaran.MVU.Testing` is the harness an application's tests run a component on, and the audit that runs its performers against the classes their kinds declare. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
 prototype is not part of this repository; see [DECISIONS.md](DECISIONS.md) D4 and D31. What is promised, and at which level, is
 [`STABILITY.md`](STABILITY.md) and the claims ladder [`proofs.json`](proofs.json).
 
@@ -374,6 +374,69 @@ let resources model = Map.ofList [ ResourceKey.constant "address", Location "add
 let runtime = BrowserHost.mount (Live.host decide render) app (StandardInterpreter.create (Live.dom ()) Answered) (Live.href ())
 ```
 
+### A remote session, from any thread
+
+`Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere. A server has many threads, and a runtime
+takes one at a time. The session sees to that itself (`Threads.Queued`, the default, [DECISIONS.md](DECISIONS.md) D54):
+a client's call, an effect's answer, a resource's event, the host's own calls and the close each wait for a turn in one
+queue, and whichever thread finds nobody inside runs the queue until it is empty. **The host serialises nothing.**
+
+```fsharp
+open Fuaran.MVU.Remote
+
+let remote =
+    { Remote.create resolve baseline patch outgoing.Enqueue with       // `Send` hands the frame on, and returns
+        Notify = function
+            | Notice.Threw ex -> log.Error ex                          // a step's own code threw: a store, say
+            | _ -> () }
+
+let session =
+    match Session.Open(Channel.named "app", principal, remote) with
+    | Ok session -> session
+    | Error refusal -> failwithf "%A" refusal
+
+let runtime = session.Run(app, interpreter, host, ())
+
+session.Receive call        // from the connection's thread, whichever it is
+session.Close()             // from any other
+```
+
+`session.Run` answers a `SessionRuntime`, not the runtime, so that no call can go round the queue. It carries the
+host's `Dispatch`, `Approve`, `Reject` and `Preview`, and `State`, which reads the runtime whole. Each hands its result
+to a function, since another thread may be inside when it is asked:
+
+```fsharp
+let approve (grant: Grant) : Task<bool> =
+    let told = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+    runtime.Approve(grant, function Ok known -> told.SetResult known | Error ex -> told.SetException ex)
+    told.Task
+```
+
+What a host on a thread pool must do:
+
+- **Take `Notice.Threw`.** A throw from the host's own code inside a step (a record that cannot be written) goes there,
+  whichever thread ran the step, and the next delivery runs. A host that leaves `Notify` as `Remote.create` makes it has
+  the exception raised instead, from whichever call was running the queue.
+- **Keep what it supplies short.** `Send`, `Notify`, `Render`, `Record`, `Decide` and an `answer` run inside the
+  session, and everything else waits for them. `Send` hands the frame to the transport and returns.
+- **Bound its own resources.** Client calls that wait are bounded by `Remote.Capacity`, and the client is told of those
+  refused (`Refusal.Overrun`). An answer or an event is never refused for waiting, so a resource that emits faster than
+  the session can step is held in memory.
+
+What it must not do:
+
+- **Wait, inside the session, for the session.** A performer or a host function that blocks until another delivery has
+  run waits for ever: that delivery's turn comes after its own.
+- **Take a return for an end.** When another thread is inside, `Receive` and `Close` return before their work is done.
+  The `answer`, a notice, a frame and the host's `OnTerminated` say when it is.
+- **Read the caller's surroundings.** A delivery may run on another caller's thread, so an `AsyncLocal`, a culture or a
+  request's ambient context inside it is that thread's.
+- **Take "one at a time" across sessions.** Each session has its own queue, so a store, a clock or a gate that two
+  sessions share is called by two threads at once.
+
+A host that already gives each session one thread at a time, a mailbox say, sets `Threads = Threads.Serialised` and pays
+for no queue. `Threads.Checked` is that premise checked: a second thread is refused with an exception.
+
 ### Composing children whose types the host does not know
 
 Where a host composes a dynamic set of children whose model, message, effect and resource types it does not name
@@ -504,7 +567,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
-| `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the threads check). `Fuaran.MVU` and FSharp.Core |
+| `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the queue its deliveries take turns in, the threads check). `Fuaran.MVU` and FSharp.Core |
 | `src/Fuaran.MVU.Testing/` | The harness over a scripted interpreter (`Harness.fs`), the laws (`Law.fs`) and the audit of a host's performers against their kinds' classes (`Audit.fs`). No test framework |
 | `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the performer audit's laws (`Shared/AuditLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the three differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
 | `tests/Fuaran.MVU.React.Tests/` | The React adapter's laws against a stand-in for React and the DOM, on .NET and under Node; and the negative build a governed admission of an element view must fail |

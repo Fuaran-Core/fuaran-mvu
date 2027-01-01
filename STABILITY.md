@@ -148,6 +148,51 @@ it is. A host that caught a handler's throw around `Dispatch`, `Start` or `Appro
 An interpreter whose `Refused` answers with a message should not answer this case while the model itself wants the
 resource whose handler throws: the message's own step is refused for the same reason.
 
+### `Fuaran.MVU.Remote` — a remote session takes every delivery through one queue (Phase 984, `DECISIONS.md` D54) — breaking
+
+- **New default: `Threads.Queued`**, a third case of `Threads`, and what `Remote.create` now gives. The host serialises
+  nothing: every call into the session may come from any thread, and every answer, event and continuation may arrive on
+  any. They take turns, and one thread at a time is inside. In 0.6.0 the default was `Threads.Serialised`, which took
+  the host's word for it.
+- **`Session.Run` answers a `SessionRuntime`**, no longer the `Runtime`. It has `Dispatch`, `Approve`, `Reject`,
+  `Preview` and `State` (a `RuntimeState`: every member of `Runtime` that is read, taken together), and each hands its
+  result, or what it threw, to an `answer` function. The runtime is not reachable any other way, and `Session.Close` is
+  what ends it.
+- **New case: `Refusal.Overrun of calls: int`.** Under `Threads.Queued` at most `Remote.Capacity` client calls wait for
+  a turn. Those beyond it are refused unread, the ones in a row by one frame: the number of the last, and how many.
+- **New case: `Notice.Threw of exn`.** Under `Threads.Queued` a throw from the host's own code inside a delivery goes
+  to `Notify`, and the next delivery runs. `Remote.create`'s own `Notify` drops every other notice and raises this one,
+  from the call that was running the queue.
+  A `Notice` can hold an exception now, so it no longer supports comparison; equality stands.
+- **`Threads.Checked` sees every way in.** An answer, a resource's event, a yielded drain's continuation and a call of
+  the host's on the runtime are refused on a second thread as a client's call is. In 0.6.0 they were not checked.
+- **Behaviour under `Threads.Queued` when another thread is inside:** `Receive`, `Effect` and `Close` return at once and
+  their work follows. When nobody is inside, a call has done its work when it returns, as before.
+- **Claim level: tested**, on .NET (`remote-queue-one-thread-inside`, `remote-queue-order-and-bounds`,
+  `remote-queue-throw` in `proofs.json`). Under Fable the new choice compiles to `Threads.Serialised`; no Fable leg
+  compiles this package, and that it runs there is still not claimed.
+
+**What a consumer does.**
+
+- A host that gives each session one thread at a time (a mailbox) says so, `Threads = Threads.Serialised`, or takes the
+  default and pays for the queue's locks.
+- A host that held a lock around its calls takes the lock out.
+- A call on what `Run` answers gains an `answer`, and a property read becomes `State`.
+- A `Notify` of the host's own handles `Notice.Threw`; one with a wildcard compiles, and drops it. A `try` around
+  `Receive` that caught a store's exception moves there.
+- A match over `Refusal`, `Notice` or `Threads` that names every case adds the new one. A client that reads `Refused`
+  handles `Overrun calls`: its last `calls` calls up to that number were not read, and may be sent again.
+
+```fsharp
+// 0.6.0
+let runtime = session.Run(app, interpreter, host, ())
+let known = lock gate (fun () -> runtime.Approve grant)
+
+// 0.7.0
+let runtime = session.Run(app, interpreter, host, ())
+runtime.Approve(grant, function Ok known -> ... | Error ex -> ...)
+```
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
@@ -688,6 +733,6 @@ rows. The `Proofs.Ladder` test family holds every row to the tree.
 | The session log | — (no model of its own: the chain is Core's) | `session-laws-on-both-hosts` (replay performs nothing and reproduces the model, ids and times; the withheld and secret values absent from the log's bytes; no sink, nothing written; decisions and grants replayed; restore) | `session-chain-inherited` (INHERITED from Core's proved chain at v0.43.0: integrity and attribution, `intact_verifies`, `tamper_detected`, `tamper_actor_detected`, `compact_preserves_verify`), `update-is-total` | Tamper-evidence of a log held only by the client (an attestable log needs an anchored head, `DECISIONS.md` D28.8); a snapshot's disclosure (none is written, D28.9); telling a performer that threw from an interrupted one at restore (D28.5) |
 | The React adapter | — (no model: it decides nothing the runtime decides) | the React laws (`tests/Fuaran.MVU.React.Tests`, on .NET and under Node, transpiled in Debug and in Release): one publish per drain, a yielded drain's continuation, unmount revocation, hydration with `Init` once, the after-paint kind's one answer, hot reload, the bridge, one dispatch per mount handed to every render (`DECISIONS.md` D32), the slice hook; the negative build (a governed admission of an element view must not compile); a Release transpile carries no hot reload | the runtime's `machine-one-render-per-drain`; React honours `useSyncExternalStore`'s contract | Anything run in a real browser: the live binding, React's scheduling, the paint, real server markup, a bundler's hot reload, an application's minified bundle (`DECISIONS.md` D29.8) |
 | The browser package | — (no model: it decides nothing the gate decides) | the browser laws (`tests/Fuaran.MVU.Browser.Tests`, on .NET and under Node): every kind registered once with its classes, the invocations, the standard effects as values under the scripted interpreter, each performer against a DOM stand-in, each kind's performer audited against its classes (`standard-kinds-keep-their-classes`), a refused or unregistered kind performing nothing, the host's queue, continuation and reports; under Node only, the live binding against stubbed globals | the gate's rows; the runtime's `machine-effects-handed-once-in-order`; the browser honours the DOM calls `Live` makes | Anything run in a real browser: the live binding against a real DOM, the clipboard's permission, `FileReader`, timer timing, `window.open`'s `noopener`, a save prompt, the print dialogue (`DECISIONS.md` D30.9) |
-| The remote session | — (no model: it decides nothing the runtime and the gate decide) | `remote-events-not-messages`, `remote-principal-is-the-connections`, `remote-sequence-strictly-increases`, `remote-resync-and-effects-at-most-once`, `remote-event-call-never-batched`, `remote-bounded-queue-refuses`, `remote-threads-check` (`tests/Fuaran.MVU.Tests/RemoteTests.fs`, on .NET) | `host-serialises-the-queues` (the host serialises its calls; `Threads.Checked` finds an overlap, it does not serialise); the ring's `ring-push-refused-iff-full` and the runtime's `machine-full-queue-refuses` | Anything under Fable (`DECISIONS.md` D36.9); a binding that honours the never-batched mark; that a client performs an effect it was sent (delivery is at most once, D36.6); authenticating the connection |
+| The remote session | — (no model: it decides nothing the runtime and the gate decide) | `remote-events-not-messages`, `remote-principal-is-the-connections`, `remote-sequence-strictly-increases`, `remote-resync-and-effects-at-most-once`, `remote-event-call-never-batched`, `remote-bounded-queue-refuses`, `remote-threads-check`, `remote-queue-one-thread-inside`, `remote-queue-order-and-bounds`, `remote-queue-throw` (`tests/Fuaran.MVU.Tests/RemoteTests.fs`, on .NET) | `host-serialises-the-queues` under `Threads.Serialised` (the default, `Threads.Queued`, sees to it, tested; `Threads.Checked` finds an overlap, it does not serialise); the ring's `ring-push-refused-iff-full` and the runtime's `machine-full-queue-refuses` | Anything under Fable (`DECISIONS.md` D36.9); a binding that honours the never-batched mark; that a client performs an effect it was sent (delivery is at most once, D36.6); authenticating the connection |
 
 The prover, its pin and the leg's posture are the `proof-leg` row and [`proofs/README.md`](proofs/README.md).

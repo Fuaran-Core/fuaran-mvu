@@ -3009,3 +3009,132 @@ left the runtime. That reason is gone. The rule stays: the kind it names says wh
 `Refusal` is a closed union, so a case is a breaking change, and it rides the 0.7.0 draft, which is breaking already. The
 laws were seen red first on .NET and under Fable, with the case declared and the calls unguarded. The law for a throw in
 `start` passed throughout, as the control, and was seen red against a `start` that raises.
+
+## D54 — A remote session takes every delivery through one queue (2027-01-01)
+
+A runtime assumes one thread (D26.2), and a server has many. D36.5 left the assumption with the host and offered a check.
+Phase 984 gives the session a third choice, makes it the default, and takes the assumption off a host that uses it.
+
+**What was true.** Code enters a session's runtime in more ways than the session had members. A client's call and a
+close come through the session. An effect's answer and a resource's event go straight to the runtime, on the thread that
+completed them; a yielded drain's continuation comes on whatever thread the host's `Schedule` uses; and `Run` handed the
+runtime out, so a host called `Dispatch`, `Approve`, `Reject` and `Terminate` on it directly, and read its `Log`, which
+turns a ring round to read it. `Threads.Checked` saw none of these, unless the second thread went on to render. On the
+default, two answers released together 3000 times ran two `update`s at once in 44 runs and lost an answer in 125.
+
+### D54.1 — `Threads.Queued`: one queue, run by whoever finds nobody inside
+
+Every delivery is added to one queue: a client's call, an answer, an event, a continuation, a client effect, a call of
+the host's, the close. A thread that adds one and finds nobody running the queue runs it until it is empty; a thread
+that finds somebody running it returns at once, and its delivery is run by that thread. A lock guards the queue and the
+mark of who is running. It is held to add a delivery or to take one and never while one runs, and the mark is given up
+in the same hold that finds the queue empty. So a delivery added as the runner stops is either taken by it or finds
+nobody running, and cannot be left behind.
+
+The session wraps what it hands the runtime: the interpreter, so that every answer and event is a delivery, and the
+host's `Schedule`. `Runtime` itself is not changed.
+
+**A delivery made by the thread already inside is re-entry, and runs where it is made,** unless something it has to
+follow is waiting: an earlier delivery from its own source, or a close. A performer that answers at once therefore
+answers into the drain that asked, as it does on every other host, with one render for both. Queued instead, it would
+open a drain and send a frame of its own, and the frames a component sends would depend on the threading choice. Each
+resource, each effect's answer, the client, the client effects and the host's calls are a source each, and a source's
+deliveries run in the order they were made in either case.
+
+**A yield is the exception: its continuation always waits its turn.** A yield exists to let something else run. Run
+where it was made, as the default `Schedule` would have it, a component that never stops answering itself would keep
+every other delivery out, a close included, and go one call deeper at each yield.
+
+### D54.2 — It is the default
+
+A host that is wrong about its threads is not told: an answer is missing now and then. That is the worst kind of fault to
+leave to a default. The queue costs three short locks a delivery, and nobody contends for them when one thread delivers.
+`Threads.Serialised` stays for a host that does give a session one thread at a time, and pays nothing. **This amends
+D36.5:** its two choices stand, and its default does not. Its reasons against a lock wrapper still hold, and the queue
+answers each. A lock around the session's members covers part of the boundary; the queue covers the callbacks as well,
+because the session wraps the interpreter. A lock held by a performer that waits for work needing it deadlocks; no lock
+is held here while a performer runs, and a resource whose `Dispose` waits for its own emitting thread is safe. A mailbox
+would pay for a lock it does not need; it says `Serialised`.
+
+**`Threads.Checked` now sees every way in**, by the same wrapping. It had refused a second thread's client call and let
+its answer through.
+
+### D54.3 — The runtime is not handed out
+
+`Session.Run` answers a `SessionRuntime`: `Dispatch`, `Approve`, `Reject`, `Preview` and `State`, each a delivery with
+the result given to a function. Nothing else in the package answers, or is handed, a `Runtime`. So the claim is about
+every schedule and not about hosts that remember a rule. What lost: **handing out the runtime and naming a direct call
+as outside the claim**, because an approval is the call a host makes from another thread; **a check inside `Runtime`**,
+which would change the package every host uses for the sake of one; **members that wait for their result**, which would
+hold a thread for as long as another's step takes, and for ever if it is called from inside.
+
+`State` reads everything `Runtime` shows, on the session's turn, so the values belong together and no read moves the log
+under a drain. `Terminate` is not carried: a session whose runtime had ended and which was not closed would hold its
+client effects for nobody.
+
+`Run` itself has to answer, so it is the one call that waits. Only something delivered before it, a client's call that is
+refused for want of a view, can make it.
+
+### D54.4 — What waits, and its bound
+
+At most `Remote.Capacity` client calls wait for a turn. One more is refused unread, as a full ring refuses a message
+(D36.7), and the client is sent a frame. The frame takes a turn too, since `Send` may not be called by two threads, so
+refusals have to be bounded as well: refused calls in a row share one frame, `Refusal.Overrun calls`, with the last one's
+number, and a new one is begun only after a call was admitted. For a client that sends in order they are its last
+`calls` calls up to that number. Their numbers are not spent.
+
+An answer or an event is never refused for waiting, and nothing bounds them. An effect has one answer, and dropping it
+would leave the component waiting for good. A resource is the host's own code, and bounding it is the host's.
+Those that arrive after the runtime has ended are refused there and reported, as always.
+
+### D54.5 — Who receives a throw
+
+A delivery throws when the host's own code does (D52 names the places). The thread that is running it may have nothing to
+do with it, so the throw does not go to that thread. It goes to whoever is owed the delivery's answer: the `answer` of a
+host's call, or the caller of `Run`. Where nobody is owed one it goes to the host's `Notify` as `Notice.Threw`, by the
+same rule when nobody else was inside, so that where an exception surfaces does not turn on timing. The next delivery
+then runs. `Remote.create`'s own `Notify` drops notices and would have dropped this one too; it raises it instead, and
+what a `Notify` raises is kept until the queue is empty and then leaves the call that was running it. What lost:
+**raising it always from the running call**, which hands a store's failure to a timer's thread or to another request.
+
+### D54.6 — Effects, readers and a close
+
+**An effect's id is the next number, taken under the queue's lock as the effect is added,** so it is told at once, no two
+are the same, and the frames are sent in the order of their ids. A caller outside the session may hear of the
+acknowledgement before its own call has returned.
+
+**`Frame`, `Sequence`, `Pending`, `Queued` and `IsClosed` may be read from any thread.** Each answers a value no older
+than the last delivery that had ended, and may show one that is half done. Two reads are two moments. What still waits
+shows in none of them. `Queued`, read while another thread is inside, is an estimate between zero and the capacity. The
+numbers are whole on a 64-bit process.
+
+**A close is a delivery.** What was waiting runs before it. What is delivered after it, even by the thread inside, runs
+after it, and is refused as `Closed` or reported as not accepted. `Close` may return before the session has closed; the
+host's `OnTerminated` says when.
+
+### D54.7 — What is claimed, and what is not
+
+The laws are in `RemoteTests.fs`, on .NET. Their steps detect an overlap by themselves, and a control shows the detector
+at work under `Serialised`. Each law over threads runs 20 times, is bounded, and ends in a failure and not in a hang.
+The thirteen about the queue were each seen red on `Threads.Serialised`, and again over queues with one rule taken out;
+the other two were seen red with the old default and with the runtime handed out. They are tests, and nothing here is
+proved: the step machine's theorems are about one operation at a time, and that the queue delivers them so is tested.
+
+Under Fable there is one thread, and the queue compiles to a direct call: `Threads.Queued` is `Threads.Serialised`, a
+throw included. That is read from the sources. No Fable leg compiles this package (D36.9), and it was not run there.
+
+The queue is one session's. A store, a clock or a gate that two sessions share is still called by two threads, and a
+delivery runs under the ambient context of the thread that runs it. README.md says what a host must and must not do.
+
+What lost, for the whole:
+
+- **A lock around the session and its callbacks.** A thread of the pool's would be held for every delivery that waits,
+  and a performer that waits for another thread's answer would deadlock.
+- **A thread or a task of the session's own that runs the queue.** A call made with nobody inside would no longer have
+  done its work when it returns, which every test and every single-threaded host relies on. What it would have bought is
+  that a caller never runs another's delivery; a caller here may, and one session's calls are one client's.
+- **The ring as the queue.** It holds messages, and an answer's token, a close and a continuation are not messages; and
+  the kernel ships no lock (D25).
+
+`Threads`, `Refusal` and `Notice` are closed unions, and `Run` answers another type, so the change is breaking. It rides
+the 0.7.0 draft, which is breaking already.

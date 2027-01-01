@@ -368,7 +368,7 @@ type internal Inbox(capacity: int, overrun: int64 -> int -> unit, threw: exn -> 
             | Some(Error thrown) ->
                 thrown.Throw()
                 Unchecked.defaultof<'result>
-            | None -> Unchecked.defaultof<'result>
+            | None -> invalidOp "the turn ended without an answer"
 #endif
 
 /// How a session keeps one thread at a time inside: nothing, the check, or the queue.
