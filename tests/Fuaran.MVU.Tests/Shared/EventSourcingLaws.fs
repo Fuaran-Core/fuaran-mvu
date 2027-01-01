@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Diametrical Ltd
 
-/// The event-sourcing package's laws (Phase 874, DECISIONS.md D53), over its public surface and the stream-store library's
-/// memory store: the decider and its key, the fact's text, the aggregate as a fold and a transaction, the same over a
-/// store that takes keys and one that does not, the read model, the event versions and the scenario helper.
+/// The event-sourcing package's laws (Phase 874, DECISIONS.md D53; Phase 875, D55), over its public surface and the
+/// stream-store library's memory store: the decider and its key, the fact's text, the aggregate as a fold and a
+/// transaction, the same over a store that takes keys and one that does not, the read model, the event versions and the
+/// scenario helper; then the aggregate as a component, its restore, and the reaction.
 /// Host-neutral: the Expecto suite and the Node runner both run them. `Ledger` is their subject, and the
 /// differential's (`DeciderDifferential.fs`).
 module Fuaran.MVU.Tests.EventSourcingLaws
 
+open System
 open Fuaran.Core
 open Fuaran.MVU
 open Fuaran.MVU.EventSourcing
+open Fuaran.MVU.Session
 open Fuaran.StreamStore
 open Fuaran.MVU.Tests.Check
 open Fuaran.MVU.Tests.Rand
@@ -979,5 +982,796 @@ let private helper = [
              |> List.exists (fun failure -> failure.Contains "Evolve")))
 ]
 
+/// A store that keeps every answer back until it is let go, one at a time in the order they were asked for: a store that
+/// answers later, moved by hand.
+type Slow(store: StreamStore) =
+    let waiting = Collections.Generic.Queue<unit -> unit>()
+
+    let later (reply: Reply<'a>) : Reply<'a> =
+        fun answer -> reply (fun value -> waiting.Enqueue(fun () -> answer value))
+
+    let streams = StreamStore.streams store
+
+    let bare =
+        StreamStore.create {
+            streams with
+                Append = fun stream head rows -> later (streams.Append stream head rows)
+                Read = fun stream from upTo -> later (streams.Read stream from upTo)
+                Head = fun stream -> later (streams.Head stream)
+        }
+
+    member _.Store =
+        match StreamStore.keyed store with
+        | Some keyed ->
+            StreamStore.withKeyed
+                {
+                    Append = fun stream key head rows -> later (keyed.Append stream key head rows)
+                }
+                bare
+        | None -> bare
+
+    member _.Waiting = waiting.Count
+
+    /// Let the oldest answer go.
+    member _.Next() = waiting.Dequeue () ()
+
+    /// Let every answer go, those that follow from them included.
+    member this.Settle() =
+        while this.Waiting > 0 do
+            this.Next()
+
+type LedgerMsg = AggregateMsg<Command, Event>
+type LedgerModel = AggregateModel<Command, Event, State, Short>
+type LedgerRuntime = Runtime<string, LedgerModel, LedgerMsg, StreamEffect<Event>, OpenStream, LedgerModel>
+
+let private optionsOf writer retries : AggregateOptions = {
+    Writer = writer
+    Actor = actor
+    Retries = retries
+}
+
+let private hostOf decide seed record : Host<LedgerModel, LedgerMsg, StreamEffect<Event>, OpenStream, LedgerModel> =
+    let mutable clock = 1000L
+
+    {
+        Host.create
+            decide
+            (fun () ->
+                clock <- clock + 10L
+                clock)
+            seed
+            ignore with
+            Record = record
+    }
+
+let private componentOf aggregate options =
+    AggregateComponent.create aggregate options id
+
+/// A started component over a store.
+let private running aggregate writer retries (store: StreamStore) : LedgerRuntime =
+    let runtime =
+        Runtime(
+            componentOf aggregate (optionsOf writer retries),
+            StreamPerformers.interpreter aggregate store,
+            hostOf Decide.allowAll 7UL ignore,
+            "s"
+        )
+
+    runtime.Start()
+    runtime
+
+let private say (runtime: LedgerRuntime) command =
+    runtime.Dispatch(AggregateMsg.Ask command, User "ada") |> ignore
+
+let private sayAs (runtime: LedgerRuntime) key command =
+    runtime.Dispatch(AggregateMsg.AskAs(key, command), User "ada") |> ignore
+
+let private outcome (runtime: LedgerRuntime) =
+    runtime.Model.Last |> Option.map (fun settled -> settled.Outcome)
+
+let private wasStored (runtime: LedgerRuntime) =
+    match outcome runtime with
+    | Some(CommandOutcome.Stored _) -> true
+    | _ -> false
+
+/// The component holds the fold of the stream, its place in it, and every key there.
+let private agrees (runtime: LedgerRuntime) (store: StreamStore) =
+    runtime.Model.Current = Some(load store "s")
+
+let private commandCodec: CommandCodec<Command> = {
+    Encode =
+        fun command ->
+            match command with
+            | Pay amount -> "pay " + string amount
+            | Take amount -> "take " + string amount
+            | Split count -> "split " + string count
+            | Ponder -> "ponder"
+    Decode =
+        fun text ->
+            match List.ofArray (text.Split ' ') with
+            | [ "pay"; amount ] -> Ok(Pay(int amount))
+            | [ "take"; amount ] -> Ok(Take(int amount))
+            | [ "split"; count ] -> Ok(Split(int count))
+            | [ "ponder" ] -> Ok Ponder
+            | _ -> Error("no command is " + text)
+}
+
+let private sessionOptions: SessionOptions<LedgerMsg> =
+    SessionOptions.create
+        "ledger"
+        "1"
+        {
+            Fields = AggregateMessage.fields commandCodec codec
+            Read = AggregateMessage.ofFields commandCodec codec
+        }
+        (match CommitmentKey.OfBytes(Array.init 32 (fun i -> byte (i + 1))) with
+         | Ok key -> key
+         | Error reason -> failwith reason)
+
+let private session (log: Store) =
+    match Session.Open(sessionOptions, log) with
+    | Ok session -> session
+    | Error reason -> failwith reason
+
+/// A started component that records its session.
+let private recorded writer (store: StreamStore) : LedgerRuntime * Store =
+    let log = Store.inMemory ()
+
+    let runtime =
+        Runtime(
+            componentOf aggregate (optionsOf writer 3),
+            StreamPerformers.interpreter aggregate store,
+            hostOf Decide.allowAll 7UL (session log).Record,
+            "s"
+        )
+
+    runtime.Start()
+    runtime, log
+
+/// A runtime restored from a session's log over a store, not started, with what the log folded to. `idempotent` names the
+/// kinds sent again; the others are told to the component as interrupted.
+let private restored writer idempotent (store: StreamStore) (log: Store) =
+    let comp = componentOf aggregate (optionsOf writer 3)
+    let interpreter = StreamPerformers.interpreter aggregate store
+    let session = session log
+
+    let records =
+        match session.Records with
+        | Ok records -> records
+        | Error reason -> failwith reason
+
+    let idempotent =
+        match Log.declareIdempotent interpreter idempotent with
+        | Ok ids -> ids
+        | Error ids -> failwithf "%A" ids
+
+    match Log.replay comp "s" interpreter sessionOptions (fun _ -> None) records with
+    | Error(index, fault) -> failwithf "the log stopped at %d: %A" index fault
+    | Ok folded ->
+        folded,
+        Log.restore
+            comp
+            "s"
+            interpreter
+            (hostOf Decide.allowAll 7UL ignore)
+            {
+                Idempotent = idempotent
+                Interrupted = fun _ -> Some AggregateMsg.Interrupted
+            }
+            session
+            folded
+
+let private looping = [
+    case
+        "Phase 875: the component asks for one append, and its model moves when the store answers and not before"
+        (fun expect ->
+            for what, store in stores () do
+                let slow = Slow store
+                let runtime = running aggregate "w" 3 slow.Store
+                expect (what + ": nothing is known before the stream is read") runtime.Model.Current.IsNone
+                say runtime (Pay 9)
+                expect (what + ": and no command is taken") (outcome runtime = Some CommandOutcome.NotOpen)
+                slow.Settle()
+                expect (what + ": an empty stream") (agrees runtime store)
+
+                for command in [ Pay 10; Split 3; Take 4 ] do
+                    let before = runtime.Model.Current
+                    say runtime command
+                    expect (sprintf "%s: one append for %A" what command) (slow.Waiting = 1)
+                    expect (sprintf "%s: the model has not moved for %A" what command) (runtime.Model.Current = before)
+
+                    // One command at a time: another is turned away, and is not kept to be sent later.
+                    say runtime (Pay 1)
+                    expect (what + ": busy") (outcome runtime = Some CommandOutcome.Busy && slow.Waiting = 1)
+                    slow.Next()
+                    expect (sprintf "%s: stored %A" what command) (wasStored runtime && slow.Waiting = 0)
+                    expect (sprintf "%s: the model is the fold after %A" what command) (agrees runtime store)
+
+                expect (what + ": five records") ((recordsOf store "s").Length = 5))
+    case "Phase 875: a stale head is read up to and the command decided again, on what is there" (fun expect ->
+        for what, store in stores () do
+            let slow = Slow store
+            let runtime = running aggregate "w" 3 slow.Store
+            slow.Settle()
+            tell store "s" (ask "other" 1 (Pay 5)) |> ignore
+            say runtime (Take 3)
+            // On the empty stream it read, nothing can be taken. That is not final: it reads first.
+            expect (what + ": no refusal yet") (outcome runtime = None && slow.Waiting = 1)
+            slow.Settle()
+            // Now five are there and it could be taken, but an answer's step does not ask for what the sender's did not.
+            expect (what + ": ask again") (outcome runtime = Some CommandOutcome.Moved)
+            say runtime (Take 3)
+            slow.Settle()
+            expect (what + ": taken") (wasStored runtime && agrees runtime store)
+
+            tell store "s" (ask "other" 2 (Pay 50)) |> ignore
+            say runtime (Take 2)
+            slow.Next()
+            expect (what + ": stale, and reading on") (slow.Waiting = 1 && not (agrees runtime store))
+            slow.Settle()
+            expect (what + ": decided again and stored") (wasStored runtime && agrees runtime store)
+
+            let last = List.last (recordsOf store "s")
+            expect (what + ": after the other's record") (last.Op.Event = Taken 2 && last.Seq = 3)
+
+            // A command that no longer holds is refused of the state that is there.
+            tell store "s" (ask "other" 3 (Take 50)) |> ignore
+            say runtime (Take 10)
+            slow.Settle()
+            expect (what + ": refused of what is left") (outcome runtime = Some(CommandOutcome.Rejected(Short 0))))
+    case "Phase 875: a stream that moves every time is tried as often as the host allows, and no more" (fun expect ->
+        for retries in [ 0; 2 ] do
+            let store = MemoryStore.create ()
+            let mutable appends = 0
+            let mutable rival = 100
+            let keyed = (StreamStore.keyed store).Value
+
+            // Another writer gets in before every append of the component's.
+            let contested =
+                store
+                |> StreamStore.withKeyed {
+                    Append =
+                        fun stream key head rows ->
+                            appends <- appends + 1
+                            rival <- rival + 1
+                            tell store "s" (ask "other" rival (Pay 1)) |> ignore
+                            keyed.Append stream key head rows
+                }
+
+            let runtime = running aggregate "w" retries contested
+            say runtime (Pay 9)
+            expect (sprintf "%d retries: moved" retries) (outcome runtime = Some CommandOutcome.Moved)
+            expect (sprintf "%d retries: %d appends" retries appends) (appends = retries + 1)
+
+            expect
+                "nothing of it is stored"
+                (recordsOf store "s"
+                 |> List.forall (fun record -> record.Op.Key.StartsWith "other/"))
+
+            expect "and the component has read the stream" (agrees runtime store))
+    case "Phase 875: deciding again offers only the events the sender's step was admitted with" (fun expect ->
+        // `Split` pays amounts that depend on the total, so decided on another total it is other events.
+        let store = MemoryStore.create ()
+        let slow = Slow store
+        let runtime = running aggregate "w" 3 slow.Store
+        slow.Settle()
+        tell store "s" (ask "other" 1 (Pay 1)) |> ignore
+        say runtime (Split 2)
+        slow.Settle()
+        expect "moved" (outcome runtime = Some CommandOutcome.Moved)
+        expect "and not stored" ((recordsOf store "s").Length = 1)
+        say runtime (Split 2)
+        slow.Settle()
+        expect "asked again, it is stored" (wasStored runtime && (recordsOf store "s").Length = 3))
+    case
+        "Phase 875: an agent's command turned down on an old state is not stored for it once the state is read"
+        (fun expect ->
+            let store = MemoryStore.create ()
+            let slow = Slow store
+
+            let gate =
+                match
+                    Gate.create
+                        StreamKinds.all
+                        []
+                        (fun principal ->
+                            match principal with
+                            | Principal.Agent _ -> [ ApprovalFor(Set.singleton StreamKinds.Writes) ]
+                            | _ -> [])
+                        Gate.allowAll
+                with
+                | Ok gate -> gate
+                | Error reason -> failwith reason
+
+            let runtime: LedgerRuntime =
+                Runtime(
+                    componentOf aggregate (optionsOf "w" 3),
+                    StreamPerformers.interpreter aggregate slow.Store,
+                    hostOf (Gate.decide gate) 7UL ignore,
+                    "s"
+                )
+
+            runtime.Start()
+            slow.Settle()
+            let agent = Principal.Agent("m", "1", "a")
+            tell store "s" (ask "other" 1 (Pay 5)) |> ignore
+
+            // Refused on the empty stream the component knows, allowed on the one that is there. Its read needs no approval,
+            // and the read's answer is the host's own step: an append from there would pass the gate under the host's name.
+            runtime.Dispatch(AggregateMsg.Ask(Take 3), agent) |> ignore
+            slow.Settle()
+            expect "not stored" ((recordsOf store "s").Length = 1)
+            expect "ask again" (outcome runtime = Some CommandOutcome.Moved)
+            runtime.Dispatch(AggregateMsg.Ask(Take 3), agent) |> ignore
+            slow.Settle()
+            expect "asked again, it waits for a person" (runtime.Parked.Length = 1 && (recordsOf store "s").Length = 1)
+
+            let parked = List.head runtime.Parked
+
+            expect "who approves" (runtime.Approve(Gate.grant gate parked (User "ada") 100000L))
+
+            slow.Settle()
+            expect "and is then stored" (wasStored runtime && (recordsOf store "s").Length = 2))
+    case
+        "Phase 875: a store that cannot say, and one that refuses, are told apart, and neither stores twice"
+        (fun expect ->
+            for what, landed in [ "it landed", true; "it did not", false ] do
+                let store = MemoryStore.create ()
+                let keyed = (StreamStore.keyed store).Value
+                let mutable first = true
+
+                let unsure =
+                    store
+                    |> StreamStore.withKeyed {
+                        Append =
+                            fun stream key head rows ->
+                                if first then
+                                    first <- false
+
+                                    if landed then
+                                        now (keyed.Append stream key head rows) |> ignore
+
+                                    Reply.now (Error(AppendRefusal.Indeterminate "the line dropped"))
+                                else
+                                    keyed.Append stream key head rows
+                    }
+
+                let runtime = running aggregate "w" 3 unsure
+                say runtime (Pay 3)
+                expect (what + ": once") ((recordsOf store "s").Length = 1)
+                expect (what + ": and the component knows") (agrees runtime store)
+
+                let expected =
+                    match outcome runtime with
+                    | Some(CommandOutcome.AlreadyStored _) -> landed
+                    | Some(CommandOutcome.Stored _) -> not landed
+                    | _ -> false
+
+                expect (sprintf "%s: %A" what (outcome runtime)) expected
+
+            let down =
+                MemoryStore.create ()
+                |> StreamStore.withKeyed {
+                    Append = fun _ _ _ _ -> Reply.now (Error(AppendRefusal.Unavailable "the disk is full"))
+                }
+
+            let runtime = running aggregate "w" 3 down
+            say runtime (Pay 3)
+
+            expect
+                (sprintf "a refusal is told: %A" (outcome runtime))
+                (outcome runtime = Some(CommandOutcome.NotStored "the store is unavailable: the disk is full"))
+
+            expect "and nothing is in flight" runtime.Model.InFlight.IsNone)
+    case "Phase 875: a stream that cannot be read opens nothing, and opens when it is asked for again" (fun expect ->
+        let store = MemoryStore.create ()
+        seeded store "s" |> ignore
+        let mutable down = true
+        let streams = StreamStore.streams store
+
+        let failing =
+            StreamStore.create {
+                streams with
+                    Read =
+                        fun stream from upTo ->
+                            if down then
+                                Reply.now (Error "no line")
+                            else
+                                streams.Read stream from upTo
+            }
+
+        let runtime = running aggregate "w" 3 failing
+
+        expect (sprintf "why: %A" runtime.Model.Fault) (runtime.Model.Fault = Some "the store could not read: no line")
+
+        say runtime (Pay 1)
+        expect "no command is taken" (outcome runtime = Some CommandOutcome.NotOpen)
+        down <- false
+        runtime.Dispatch(AggregateMsg.Reopen, User "ada") |> ignore
+        expect "open" (runtime.Model.Fault = None && agrees runtime store)
+
+        // The tail cannot be read: whether the command landed is not known, and the component goes on.
+        tell store "s" (ask "other" 9 (Pay 1)) |> ignore
+        down <- true
+        sayAs runtime "k" (Pay 1)
+
+        expect
+            (sprintf "not known: %A" (outcome runtime))
+            (outcome runtime = Some(CommandOutcome.Unknown "the store could not read: no line"))
+
+        down <- false
+        sayAs runtime "k" (Pay 1)
+        expect "asked again under its key, it is stored" (wasStored runtime && agrees runtime store))
+    case "Phase 875: a restore reads the stream, and settles the command that was in flight, once" (fun expect ->
+        let appending = [ StreamKinds.append.Id ]
+
+        for what, store in stores () do
+            for sent, idempotent in
+                [
+                    "the append sent again", appending
+                    "both sent again", [ StreamKinds.append.Id; StreamKinds.read.Id ]
+                    "nothing sent again", []
+                ] do
+                for landed in [ true; false ] do
+                    for rival in [ false; true ] do
+                        let what = sprintf "%s, %s, landed %b, another writer %b" what sent landed rival
+
+                        let stream = MemoryStore.create ()
+
+                        let store =
+                            if (StreamStore.keyed store).IsSome then
+                                stream
+                            else
+                                plain stream
+
+                        seeded store "s" |> ignore
+
+                        // The store this process writes to: its appends land or are lost, and are never answered.
+                        let dying =
+                            let streams = StreamStore.streams store
+
+                            let bare =
+                                StreamStore.create {
+                                    streams with
+                                        Append =
+                                            fun stream head rows _ ->
+                                                if landed then
+                                                    streams.Append stream head rows ignore
+                                }
+
+                            match StreamStore.keyed store with
+                            | Some keyed ->
+                                bare
+                                |> StreamStore.withKeyed {
+                                    Append =
+                                        fun stream key head rows _ ->
+                                            if landed then
+                                                keyed.Append stream key head rows ignore
+                                }
+                            | None -> bare
+
+                        let runtime, log = recorded "w" dying
+                        say runtime (Pay 2)
+                        expect (what + ": in flight") runtime.Model.InFlight.IsSome
+
+                        if rival then
+                            tell store "s" (ask "other" 9 (Pay 1)) |> ignore
+
+                        let before = (recordsOf store "s").Length
+                        let folded, again = restored "w" idempotent store log
+                        expect (what + ": outstanding") (folded.Outstanding.Count = 1)
+                        again.Start()
+
+                        let count =
+                            recordsOf store "s"
+                            |> List.filter (fun record -> record.Op.Key.StartsWith "w/" && record.Seq >= 5)
+                            |> List.length
+
+                        expect (sprintf "%s: stored %d times" what count) (count = 1)
+
+                        expect
+                            (what + ": and nothing else")
+                            ((recordsOf store "s").Length = before + (if landed then 0 else 1))
+
+                        expect (what + ": the component knows the stream") (agrees again store)
+                        expect (what + ": and nothing is in flight") again.Model.InFlight.IsNone
+
+                        let settled =
+                            match outcome again with
+                            | Some(CommandOutcome.AlreadyStored _) -> landed
+                            | Some(CommandOutcome.Stored _) -> not landed
+                            | _ -> false
+
+                        expect (sprintf "%s: %A" what (outcome again)) settled)
+    case
+        "Phase 875: a restored component has no state until it has read the stream, whatever its session says"
+        (fun expect ->
+            let store = MemoryStore.create ()
+            let runtime, log = recorded "w" store
+            say runtime (Pay 8)
+            // The stream goes on without this session.
+            tell store "s" (ask "other" 1 (Take 7)) |> ignore
+
+            let slow = Slow store
+            let folded, again = restored "w" [] slow.Store log
+            expect "the session's replay ends with a state" (folded.Model.Current.IsSome)
+            again.Start()
+            expect "the restored component has none" again.Model.Current.IsNone
+            say again (Take 5)
+            expect "and decides nothing on the session's" (outcome again = Some CommandOutcome.NotOpen)
+            slow.Settle()
+            expect "its state is the stream's" (agrees again store && again.Model.Current <> folded.Model.Current)
+            say again (Take 5)
+            slow.Settle()
+            expect "and it decides on that" (outcome again = Some(CommandOutcome.Rejected(Short 1))))
+    case "Phase 875: every message of the component is read back from its fields as itself" (fun expect ->
+        let records =
+            let store = MemoryStore.create ()
+            seeded store "s" |> ignore
+            recordsOf store "s"
+
+        let messages: LedgerMsg list = [
+            AggregateMsg.Ask(Pay 3)
+            AggregateMsg.AskAs("k \"1\"", Split 2)
+            AggregateMsg.Reopen
+            AggregateMsg.Opening
+            AggregateMsg.Interrupted
+            AggregateMsg.Opened(Ok records)
+            AggregateMsg.Opened(Ok [])
+            AggregateMsg.Opened(Error "why\nnot")
+            AggregateMsg.TailRead(Ok records)
+            AggregateMsg.TailRead(Error "")
+            AggregateMsg.AppendAnswered("k", AppendAnswer.Appended)
+            AggregateMsg.AppendAnswered("k", AppendAnswer.AlreadyStored)
+            AggregateMsg.AppendAnswered("k", AppendAnswer.Stale)
+            AggregateMsg.AppendAnswered("k", AppendAnswer.Unknown "x")
+            AggregateMsg.AppendAnswered("k", AppendAnswer.Refused "y")
+        ]
+
+        for message in messages do
+            let fields = AggregateMessage.fields commandCodec codec message
+            let read = AggregateMessage.ofFields commandCodec codec fields
+            expect (sprintf "%A is read as %A" fields read) (read = Ok message)
+
+        for fields in
+            [
+                []
+                [ "is", "nothing" ]
+                [ "is", "opened" ]
+                [ "is", "answered"; "key", "k"; "answer", "maybe" ]
+                [ "is", "ask"; "command", "dance" ]
+            ] do
+            expect
+                (sprintf "%A is no message" fields)
+                (Result.isError (AggregateMessage.ofFields commandCodec codec fields)))
+]
+
+/// A component that is nothing but a reading of the feed: what it took, in order, and what it was told.
+type private Seen = {
+    Reading: Reading
+    Took: (int64 * Event) list
+    Faults: int
+    Repeats: int
+}
+
+/// A started reaction that keeps what it takes, over a feed it is handed. `queue` bounds what may wait for it.
+let private following (feed: Feed) batch queue (wake: (unit -> unit) -> IDisposable) =
+    let comp: Component<int64, Seen, FeedMsg<Event>, int, FeedSubscription, Seen> =
+        Component.plain
+            (fun from ->
+                {
+                    Reading = Reaction.start "seen" from
+                    Took = []
+                    Faults = 0
+                    Repeats = 0
+                },
+                [])
+            (fun msg model ->
+                match msg with
+                | FeedMsg.Faulted _ -> { model with Faults = model.Faults + 1 }, []
+                | FeedMsg.Recorded delivered ->
+                    match Reaction.take delivered model.Reading with
+                    | Taken.Again ->
+                        {
+                            model with
+                                Repeats = model.Repeats + 1
+                        },
+                        []
+                    | Taken.Missed reading -> { model with Reading = reading }, []
+                    | Taken.Next reading ->
+                        {
+                            model with
+                                Reading = reading
+                                Took = model.Took @ [ delivered.Position, delivered.Record.Op.Event ]
+                        },
+                        [])
+            (fun model -> Map.ofList [ Reaction.resource model.Reading ])
+            id
+
+    let interpreter =
+        Interpreter.create StreamKinds.all (fun _ -> failwith "it has no effect") (fun _ subscription ->
+            Reaction.started
+                aggregate
+                {
+                    Feed = feed
+                    Reads = fun stream -> stream.StartsWith "s"
+                    Batch = batch
+                    Wake = wake
+                }
+                subscription)
+
+    let host = {
+        Host.create Decide.allowAll (fun () -> 1L) 1UL ignore with
+            Queue = queue
+    }
+
+    Runtime(comp, interpreter, host, 0L)
+
+let private noQueue () = Queue.growing 16
+
+let private reacting = [
+    case
+        "Phase 875: a reaction takes every record of the streams it follows, once and in order, however it is delivered"
+        (fun expect ->
+            for batch in [ 1; 2; 100 ] do
+                let store = MemoryStore.create ()
+                let feed = (StreamStore.feed store).Value
+                let mutable wakes: (unit -> unit) list = []
+
+                let wake call =
+                    wakes <- call :: wakes
+
+                    { new IDisposable with
+                        member _.Dispose() = ()
+                    }
+
+                let expected () =
+                    match now (feed.Read 0L 1000) with
+                    | Ok entries ->
+                        entries
+                        |> List.filter (fun entry -> entry.Stream <> "elsewhere")
+                        |> List.map (fun entry -> entry.Position)
+                    | Error reason -> failwith reason
+
+                tell store "s1" (ask "w" 1 (Split 3)) |> ignore
+                tell store "elsewhere" (ask "w" 2 (Pay 1)) |> ignore
+                tell store "s2" (ask "w" 3 (Pay 2)) |> ignore
+                let runtime = following feed batch (noQueue ()) wake
+                runtime.Start()
+                let took () = runtime.Model.Took |> List.map fst
+
+                expect
+                    (sprintf "batch %d: what was there: %A" batch (took ()))
+                    (took () = expected () && took().Length = 4)
+
+                tell store "s1" (ask "w" 4 (Pay 5)) |> ignore
+                expect (sprintf "batch %d: nothing until it is woken" batch) (took().Length = 4)
+                wakes |> List.iter (fun call -> call ())
+                expect (sprintf "batch %d: and then the rest" batch) (took () = expected () && took().Length = 5)
+                wakes |> List.iter (fun call -> call ())
+                expect (sprintf "batch %d: nothing twice" batch) (took () = expected () && runtime.Model.Repeats = 0)
+                runtime.Terminate()
+                tell store "s1" (ask "w" 5 (Pay 5)) |> ignore
+                wakes |> List.iter (fun call -> call ())
+                expect (sprintf "batch %d: nothing once it is stopped" batch) (took().Length = 5))
+    case "Phase 875: a record a full queue turned away is found missing, and read again" (fun expect ->
+        let store = MemoryStore.create ()
+        let feed = (StreamStore.feed store).Value
+
+        for sequence in 1..9 do
+            tell store "s" (ask "w" sequence (Pay sequence)) |> ignore
+
+        let mutable wakes: (unit -> unit) list = []
+
+        let wake call =
+            wakes <- call :: wakes
+
+            { new IDisposable with
+                member _.Dispose() = wakes <- []
+            }
+
+        // Three fit, and the rest of the run is turned away. The next record to come shows that some are missing.
+        let runtime = following feed 100 (Queue.bounded 3) wake
+        runtime.Start()
+        expect "not all of them" (runtime.Model.Took.Length = 3)
+
+        for sequence in 10..13 do
+            tell store "s" (ask "w" sequence (Pay sequence)) |> ignore
+            wakes |> List.iter (fun call -> call ())
+
+        for _ in 1..4 do
+            tell store "s" (ask "w" (20 + int (Seq.length (recordsOf store "s"))) (Pay 1))
+            |> ignore
+
+            wakes |> List.iter (fun call -> call ())
+
+        let took = runtime.Model.Took |> List.map fst
+
+        expect
+            (sprintf "each once, in order, and none passed over: %A" took)
+            (took = [ 1L .. int64 took.Length ] && took.Length > 9))
+    case
+        "Phase 875: a record that cannot be read, and a feed that cannot, are passed over by no reaction"
+        (fun expect ->
+            let store = MemoryStore.create ()
+            let feed = (StreamStore.feed store).Value
+            tell store "s" (ask "w" 1 (Split 3)) |> ignore
+            let mutable spoilt = true
+            let mutable down = false
+
+            let bad = {
+                Read =
+                    fun position count ->
+                        if down then
+                            Reply.now (Error "down")
+                        else
+                            feed.Read position count
+                            |> Reply.map (
+                                Result.map (
+                                    List.map (fun entry ->
+                                        if spoilt && entry.Position = 2L then
+                                            {
+                                                entry with
+                                                    Row = { entry.Row with Body = "{}" }
+                                            }
+                                        else
+                                            entry)
+                                )
+                            )
+            }
+
+            let mutable call = ignore
+
+            let runtime =
+                following bad 100 (noQueue ()) (fun read ->
+                    call <- read
+
+                    { new IDisposable with
+                        member _.Dispose() = ()
+                    })
+
+            runtime.Start()
+
+            expect
+                "it stops before the record"
+                (runtime.Model.Took |> List.map fst = [ 1L ] && runtime.Model.Faults = 1)
+
+            call ()
+            expect "and stays there" (runtime.Model.Took.Length = 1 && runtime.Model.Faults = 2)
+            spoilt <- false
+            down <- true
+            call ()
+            expect "a feed that is down is told" (runtime.Model.Faults = 3)
+            down <- false
+            call ()
+            expect "and it goes on from where it was" (runtime.Model.Took |> List.map fst = [ 1L; 2L; 3L ]))
+    case "Phase 875: a reaction's command is keyed on the record, so a second delivery stores it once" (fun expect ->
+        let store = MemoryStore.create ()
+        let reading = Reaction.start "fee" 0L
+        let runtime = running aggregate "w" 3 store
+        say runtime (Pay 10)
+
+        for delivery in 1..2 do
+            sayAs runtime (Reaction.key reading 1L) (Take 1)
+
+            expect
+                (sprintf "delivery %d: %A" delivery (outcome runtime))
+                (match outcome runtime with
+                 | Some(CommandOutcome.Stored _) -> delivery = 1
+                 | Some(CommandOutcome.AlreadyStored _) -> delivery = 2
+                 | _ -> false)
+
+        expect "one fee" ((recordsOf store "s").Length = 2)
+        expect "another record has another key" (Reaction.key reading 1L <> Reaction.key reading 2L))
+]
+
 let cases: Case list =
-    deciding @ folding @ handling @ reading @ viewing @ versions @ helper
+    deciding
+    @ folding
+    @ handling
+    @ reading
+    @ viewing
+    @ versions
+    @ helper
+    @ looping
+    @ reacting
