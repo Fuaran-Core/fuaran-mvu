@@ -134,6 +134,10 @@ module Gate =
         |> Option.map (fun k -> k.Classes)
         |> Option.defaultValue Set.empty
 
+    /// Whether a kind is registered with one of `classes`.
+    let private carries (kinds: EffectKind list) (classes: Set<string>) (kind: string) : bool =
+        not (Set.isEmpty (Set.intersect (classesOf kinds kind) classes))
+
     /// A gate over a kind's REGISTERED classes: `verdict` when the capability's kind carries one of `classes`,
     /// allow otherwise. The classes are read from the registration, never from the invocation.
     let private classGate
@@ -146,10 +150,10 @@ module Gate =
             Policy = name
             Decide =
                 fun _ capability _ ->
-                    if Set.isEmpty (Set.intersect (classesOf kinds capability.Id) classes) then
-                        PolicyDecision.Allow
-                    else
+                    if carries kinds classes capability.Id then
                         verdict
+                    else
+                        PolicyDecision.Allow
         }
 
     let private build
@@ -361,37 +365,86 @@ module Gate =
                 (fun _ -> principal)
                 proposal)
 
+    /// The prefix of every denial the approver of a presented grant gives the step (DECISIONS.md D34.1): its own
+    /// registry refuses it, or its own restrictions ask approval for it.
+    [<Literal>]
+    let ApproverCeilingRefuses = "the approver's ceiling refuses the step: "
+
+    /// Whether `approver`'s own restrictions ask approval for any invocation of a step, read with no grant in hand and
+    /// the approver as the actor (DECISIONS.md D34.1). Its own are what `Restrictions` returns for it, so an ask from a
+    /// gate on `Host` or from the `Policy` is not among them. Each restriction is read alone: joined, a restriction
+    /// that refuses an ungranted step would hide the ask of another.
+    let private asksOfItself
+        (gate: Gate<'effect, 'resource>)
+        (approver: Principal)
+        (proposal: Proposal<'effect, 'resource>)
+        : bool =
+        let ctx = {
+            contextOf gate proposal with
+                Actor = approver
+                Grant = None
+        }
+
+        let invocations = Proposal.invocations proposal
+
+        gate.Restrictions approver
+        |> List.exists (fun restriction ->
+            match restriction with
+            // Neither ever asks: each refuses, or adds nothing.
+            | Only _
+            | Refusing _ -> false
+            | ApprovalFor classes ->
+                invocations
+                |> List.exists (fun invocation -> carries gate.Kinds classes invocation.Kind)
+            | Gated own ->
+                invocations
+                |> List.exists (fun invocation ->
+                    match CapabilityRegistry.tryFind invocation.Kind gate.Host with
+                    | Some capability -> (own.Decide ctx capability (bindings invocation)).IsNeedsApproval
+                    // An unregistered kind is refused by every registry, grant or none.
+                    | None -> false))
+
+    /// A presented grant's approver as one more ceiling (DECISIONS.md D34.1): its registry's decision, and a refusal
+    /// where its own restrictions ask approval for the step. Every denial is prefixed `ApproverCeilingRefuses`.
+    let private approverFor
+        (gate: Gate<'effect, 'resource>)
+        (approver: Principal)
+        (proposal: Proposal<'effect, 'resource>)
+        : PolicyDecision =
+        let own =
+            if asksOfItself gate approver proposal then
+                PolicyDecision.deny "the approver would itself need approval to take it"
+            else
+                PolicyDecision.Allow
+
+        match PolicyDecision.join (ceilingFor gate approver proposal) own with
+        | PolicyDecision.Deny guidance ->
+            PolicyDecision.Deny {
+                guidance with
+                    Message = ApproverCeilingRefuses + guidance.Message
+            }
+        | decision -> decision
+
     let private toDecision (decision: PolicyDecision) : Decision =
         match decision with
         | PolicyDecision.Allow -> Allow
         | PolicyDecision.NeedsApproval -> NeedsApproval
         | PolicyDecision.Deny guidance -> Deny guidance.Message
 
-    /// The prefix of every denial the approver's own registry gives a presented grant (DECISIONS.md D34.1).
-    [<Literal>]
-    let ApproverCeilingRefuses = "the approver's ceiling refuses the step: "
-
     /// The decision for a step under several ceilings (DECISIONS.md D27.10): the author's registry decides, joined
     /// with each further principal's — the stricter of them all, which is how an effect a hosted program lowers to
     /// is decided under the program's author as well as the message's. With a grant presented the approver's
-    /// registry is one more ceiling (D34.1): Core lifts its needs-approval for exactly the step, as it does the
-    /// author's, and its denial refuses the approval, prefixed `ApproverCeilingRefuses`. Every principal but the
-    /// author is read as itself acting too, under its own policy (D43.1). With no further principal and no grant it
-    /// is `decide`.
+    /// registry is one more ceiling (D34.1): its denial refuses the approval, prefixed `ApproverCeilingRefuses`, and
+    /// so does an ask of the approver's own restrictions, because a principal who would need approval for the step
+    /// cannot be the one who approves it. Core lifts an ask of the host's gates or of the policy for exactly the
+    /// step, as it does the author's. Every principal but the author is read as itself acting too, under its own
+    /// policy (D43.1). With no further principal and no grant it is `decide`.
     let decideUnder (gate: Gate<'effect, 'resource>) (ceilings: Principal list) : Decide<'effect, 'resource> =
         fun proposal ->
             let approver =
-                match proposal.Grant with
-                | Some grant ->
-                    match ceilingFor gate grant.Approver proposal with
-                    | PolicyDecision.Deny guidance -> [
-                        PolicyDecision.Deny {
-                            guidance with
-                                Message = ApproverCeilingRefuses + guidance.Message
-                        }
-                      ]
-                    | decision -> [ decision ]
-                | None -> []
+                proposal.Grant
+                |> Option.map (fun grant -> approverFor gate grant.Approver proposal)
+                |> Option.toList
 
             decideFor gate proposal.Author proposal
             :: (ceilings |> List.map (fun principal -> ceilingFor gate principal proposal))

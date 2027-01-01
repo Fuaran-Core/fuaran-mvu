@@ -157,6 +157,12 @@ runtime.Approve grant |> ignore                                          // comm
 No message can carry a grant, the author of a step cannot approve it, a grant is spent the moment it is
 presented, and every refusal of the host's registry stands for every principal.
 
+A principal who would need approval for a step cannot be the one who approves it: an agent under `ApprovalFor` a class
+cannot approve another agent's step of that class, and neither can a principal whose own `Gated` gate asks. So a host
+that puts `ApprovalFor` on every principal, its human approvers included, leaves no one able to approve. To ask approval
+of everyone, ask through a host gate (`Gate.create`'s second argument): the grant lifts a host gate's ask, and a
+principal whose own restrictions neither ask nor refuse can approve.
+
 ### A session log, replayed and restored
 
 Nothing is recorded unless the host attaches a sink. The log is a Core op-stream; the host decides what each field

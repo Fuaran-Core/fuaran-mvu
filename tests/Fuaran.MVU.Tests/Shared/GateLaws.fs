@@ -4,7 +4,8 @@
 /// The gate's laws (Phase 648, t1): authority follows authorship, a restricted principal never gets more than the
 /// host, a step with one refused effect performs nothing, a parked step commits with its grant and with nothing
 /// else, no message can approve, the author cannot approve, a kind's classes are the registered ones, the mount
-/// check, the grant's expiry and generation, the principal-to-actor mapping, and the decision under two ceilings.
+/// check, the grant's expiry and generation, the principal-to-actor mapping, the decision under two ceilings, and
+/// (Phase 900) that a principal who would need approval for a step cannot be the one who approves it.
 /// Host-neutral: one list, run on .NET and under Fable.
 module Fuaran.MVU.Tests.GateLaws
 
@@ -50,6 +51,7 @@ let private send = kind "send" [ egress ] FirstParty
 let private kinds = [ modelCall; save; send ]
 
 let private agent = Agent("gpt", "5", "assistant")
+let private secondAgent = Agent("gpt", "5", "reviewer")
 let private user = User "alice"
 let private approver = User "bob"
 
@@ -161,6 +163,84 @@ let private proposals = [
             ] do
             yield proposal author effects
 ]
+
+/// The gate over the three kinds with the restrictions, host gates and policy a law gives it.
+let private gateWith
+    (restrictions: Principal -> Restriction list)
+    (hostGates: PolicyGate<DecisionContext, Capability, (string * string) list> list)
+    (policy: Principal -> Proposal<Eff, NoResource> -> PolicyDecision)
+    : Gate<Eff, NoResource> =
+    match Gate.create kinds hostGates restrictions policy with
+    | Ok g -> g
+    | Error why -> failwith why
+
+/// The decision for `author`'s step of `effects` with a current grant from `who` presented, under further `ceilings`.
+let private approvedUnder
+    (g: Gate<Eff, NoResource>)
+    (ceilings: Principal list)
+    (who: Principal)
+    (author: Principal)
+    (effects: Eff list)
+    : Decision =
+    let parked = proposal author effects
+
+    Gate.decideUnder g ceilings {
+        parked with
+            Grant = Some(Grant.mint 1 parked who 5000L g.Generation)
+    }
+
+let private refusedByApprover (d: Decision) =
+    match d with
+    | Deny reason -> reason.StartsWith Gate.ApproverCeilingRefuses
+    | _ -> false
+
+/// A gate that asks approval of every save, whoever acts.
+let private asksOfSaves: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+    Policy = "saves-need-approval"
+    Decide =
+        fun _ capability _ ->
+            if capability.Id = "save" then
+                PolicyDecision.NeedsApproval
+            else
+                PolicyDecision.Allow
+}
+
+/// Two agents each park a save over `g`, and each presents a grant for the other's: neither may commit, and a user
+/// with no restriction approves the same step asked again.
+let private mutualApproval (g: Gate<Eff, NoResource>) (expect: string -> bool -> unit) =
+    for author, who in [ agent, secondAgent; secondAgent, agent ] do
+        let run = start (Gate.decide g)
+        run.SendAs(Write 1, author) |> ignore
+        expect (sprintf "%A's save parks" author) (parkedAuthor run = [ author ])
+        expect "presented" (run.Runtime.Approve(Gate.grant g run.Runtime.Parked.Head who 5000L))
+
+        expect
+            (sprintf
+                "%A cannot approve %A's save: refusals %A, model %A, performed %A"
+                who
+                author
+                run.Runtime.Refusals
+                run.Model
+                run.Performed)
+            (run.Model = []
+             && run.Performed = []
+             && (match run.Runtime.Refusals with
+                 | [ Denied reason ] -> refusedByApprover (Deny reason)
+                 | _ -> false))
+
+        run.SendAs(Write 2, author) |> ignore
+
+        expect
+            "a user's grant commits the step asked again"
+            (run.Runtime.Approve(Gate.grant g run.Runtime.Parked.Head approver 5000L)
+             && run.Model = [ 2 ])
+
+        for ceilings in [ []; [ Host ]; [ user; who ] ] do
+            let decided = approvedUnder g ceilings who author [ Save 3 ]
+
+            expect
+                (sprintf "decided under %A, %A cannot approve %A's save: %A" ceilings who author decided)
+                (refusedByApprover decided)
 
 let cases: Case list = [
     case
@@ -337,8 +417,7 @@ let cases: Case list = [
                      | [ Denied reason ] -> reason.StartsWith "the approver's ceiling refuses the step"
                      | _ -> false))
 
-            // The same step, decided as a value: an approver whose registry refuses the kind is a denial, and one
-            // whose registry only asks for approval has it lifted by the grant, as the author's is.
+            // The same step, decided as a value: an approver whose registry refuses the kind is a denial.
             let parked = proposal agent [ Save 3 ]
 
             let grantBy (who: Principal) =
@@ -614,4 +693,140 @@ let cases: Case list = [
                             asAuthor
                             both)
                         (rank both >= rank asAuthor))
+    case
+        "Phase 900: two principals supervised for a class by ApprovalFor cannot approve each other's steps of it"
+        (fun expect -> mutualApproval gate expect)
+    case
+        "Phase 900: two principals whose own Gated restriction asks approval cannot approve each other's steps"
+        (fun expect ->
+            let asked (principal: Principal) : Restriction list =
+                match principal with
+                | Agent _ -> [ Gated asksOfSaves ]
+                | _ -> []
+
+            mutualApproval (gateWith asked [ egressAllowList ] Gate.allowAll) expect
+
+            // The approver's gate is read with the approver acting and no grant in hand.
+            let seen = ResizeArray<Principal * bool>()
+
+            let watching: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+                Policy = "asks-of-the-second-agent-acting"
+                Decide =
+                    fun ctx _ _ ->
+                        seen.Add(ctx.Actor, ctx.Grant.IsSome)
+
+                        if ctx.Actor = secondAgent then
+                            PolicyDecision.NeedsApproval
+                        else
+                            PolicyDecision.Allow
+            }
+
+            let watched (principal: Principal) : Restriction list =
+                if principal = secondAgent then
+                    [ Gated watching ]
+                elif principal = agent then
+                    [ ApprovalFor(Set.singleton writes) ]
+                else
+                    []
+
+            expect
+                "a gate that asks only of its own principal acting refuses that principal's approval"
+                (refusedByApprover (approvedUnder (gateWith watched [] Gate.allowAll) [] secondAgent agent [ Save 1 ]))
+
+            expect "it was read as the approver acting, with no grant" (seen.Contains((secondAgent, false))))
+    case
+        "Phase 900: an approver's ask is not hidden by a restriction of its own that refuses an ungranted step"
+        (fun expect ->
+            // Joined with the ask, this gate's denial would be the whole answer with no grant in hand, and with the
+            // grant presented it allows: read through the join, the ask beside it would never be seen.
+            let onlyGranted: PolicyGate<DecisionContext, Capability, (string * string) list> = {
+                Policy = "only-a-granted-step"
+                Decide =
+                    fun ctx _ _ ->
+                        match ctx.Grant with
+                        | Some _ -> PolicyDecision.Allow
+                        | None -> PolicyDecision.deny "no grant"
+            }
+
+            let restricted (extra: Restriction list) (principal: Principal) : Restriction list =
+                if principal = secondAgent then
+                    Gated onlyGranted :: extra
+                elif principal = agent then
+                    [ ApprovalFor(Set.singleton writes) ]
+                else
+                    []
+
+            let approve extra =
+                approvedUnder (gateWith (restricted extra) [] Gate.allowAll) [] secondAgent agent [ Save 1 ]
+
+            expect "the gate alone asks nothing, so its principal approves" (approve [] = Allow)
+
+            expect
+                "beside ApprovalFor the ask is read"
+                (refusedByApprover (approve [ ApprovalFor(Set.singleton writes) ])))
+    case "Phase 900: a principal with no restriction approves a supervised principal's step" (fun expect ->
+        for who in [ approver; Host ] do
+            for author in [ agent; secondAgent ] do
+                let decided = approvedUnder gate [] who author [ Save 1; Call 2 ]
+                expect (sprintf "%A approves %A's save: %A" who author decided) (decided = Allow))
+    case
+        "Phase 900: an approver supervised for another class only approves, unless the step asks for that class too"
+        (fun expect ->
+            let split (principal: Principal) : Restriction list =
+                if principal = agent then
+                    [ ApprovalFor(Set.singleton writes) ]
+                elif principal = secondAgent then
+                    [ ApprovalFor(Set.singleton egress) ]
+                else
+                    []
+
+            let g = gateWith split [ egressAllowList ] Gate.allowAll
+            expect "supervised for egress, approves a save" (approvedUnder g [] secondAgent agent [ Save 1 ] = Allow)
+
+            expect
+                "supervised for writes, approves a send"
+                (approvedUnder g [] agent secondAgent [ Send("trusted.example", 1) ] = Allow)
+
+            expect
+                "one invocation of the approver's class is enough, wherever it stands in the step"
+                ([
+                    [ Save 1; Send("trusted.example", 2) ]
+                    [ Send("trusted.example", 2); Save 1 ]
+                 ]
+                 |> List.forall (fun step -> refusedByApprover (approvedUnder g [] secondAgent agent step))))
+    case
+        "Phase 900: under a host gate, or a policy, that asks of every principal, an unrestricted approver approves"
+        (fun expect ->
+            let asksEveryone (_: Principal) (_: Proposal<Eff, NoResource>) = PolicyDecision.NeedsApproval
+
+            for what, g in
+                [
+                    "a host gate", gateWith restrictions [ egressAllowList; asksOfSaves ] Gate.allowAll
+                    "the policy", gateWith restrictions [ egressAllowList ] asksEveryone
+                ] do
+                expect
+                    (sprintf "%s asks of a user's own save" what)
+                    (Gate.decide g (proposal user [ Save 1 ]) = NeedsApproval)
+
+                for author in [ user; Host; agent ] do
+                    expect
+                        (sprintf "%s: an unrestricted user approves %A's save" what author)
+                        (approvedUnder g [] approver author [ Save 1 ] = Allow)
+
+                expect
+                    (sprintf "%s: a supervised agent still cannot" what)
+                    (refusedByApprover (approvedUnder g [] agent user [ Save 1 ])))
+    case "Phase 900: a denial the author's decision gives is reported before the approver's own ask" (fun expect ->
+        expect
+            "a supervised author presenting its own grant"
+            (approvedUnder gate [] agent agent [ Save 1 ] = Deny "the author of a step cannot approve it")
+
+        let parked = proposal agent [ Save 1 ]
+
+        expect
+            "an expired grant from a supervised approver"
+            (Gate.decide gate {
+                parked with
+                    Grant = Some(Grant.mint 1 parked secondAgent 1L gate.Generation)
+            } = Deny "the grant has expired"))
 ]
