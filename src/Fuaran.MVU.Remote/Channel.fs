@@ -43,6 +43,9 @@ type Refusal =
     | NotAccepted of accepted: int * reason: NotAccepted
     /// The session is closed.
     | Closed
+    /// As many calls as the session lets wait were waiting already, so this one was refused unread, and with it the
+    /// calls received just before it: `calls` of them in all, this one the last. None of their numbers is spent.
+    | Overrun of calls: int
 
 /// One frame down the channel's stream, generic in the body, which is the host's own type (DECISIONS.md D36.2).
 /// View frames are numbered from one, and only view frames are numbered: a resync resends view frames, or a
