@@ -14,8 +14,27 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 ## 0.6.0 — draft slot (untagged)
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
-tagged, and advanced to 0.6.0 because the URL change below refuses effects that 0.5.1 performed. No existing public
-signature moves.
+tagged, and advanced to 0.6.0 because the URL change below refuses effects that 0.5.1 performed. It is also breaking
+by its dependencies, as 0.5.0 was: it is built on `Fuaran.Core` 0.49.2, and Core 0.49.0 is a breaking release. No
+existing public signature moves.
+
+### Every package — the Core pin moves from 0.48.0 to 0.49.2 (Phase 1011, `DECISIONS.md` D45) — breaking by its floor
+
+- **Every nuspec of the seven packages that names a `Fuaran.Core.*` package names it at 0.49.2**: `Fuaran.MVU` names
+  `Fuaran.Core.AiSurface` and `Fuaran.Core.Function`, and `Fuaran.MVU.Session` names `Fuaran.Core.OpStream`. Each
+  restore graph of the repository that holds Core holds one version of it, 0.49.2. No source file changed.
+- **What moved in the Core packages this repository references.** No public member was removed or changed. The
+  op-stream package gains a batch compare-and-append (additive). The wire reader refuses malformed text that begins
+  with `n` and is not the literal `null` as `ExpectedToken`, where it said `NullNotRepresentable` (breaking in Core's
+  record): both refuse, so a session line that was read is still read, and one that was refused is still refused,
+  with a different sentence. On .NET, SHA-256 is now the platform's, with the same digests. Core's other breaking
+  entries are in its interface definition and code generator, which this repository does not reference.
+
+**What a consumer does.** Raise its own `Fuaran.Core.*` pins to 0.49.2 with this release, in the same change, so its
+graph holds one Core version; then adapt to Core 0.49.0's breaking entries where its own code meets them (Core's
+release notes name each one and its migration). Nothing changes in how it calls this repository's packages. A consumer
+on a later Core needs this package raised again, or pins `Fuaran.Core.AiSurface` and `Fuaran.Core.Function` (and
+`Fuaran.Core.OpStream` with the session log) at its own Core version until it is.
 
 ### `Fuaran.MVU` — a late answer for a child the visitor has left is named as stale — additive
 
@@ -52,7 +71,8 @@ a callback answered after its performer threw.
 ### `Fuaran.MVU.Browser` — URLs read by `Fuaran.ClientEffects`' classifier (Phase 857, `DECISIONS.md` D44) — behavioural
 
 - **Dependency: `Fuaran.ClientEffects` moves from 0.1.1 to 0.2.0**, an additive release of that package (its `Url`
-  module). Its `Fuaran.Core.Wire` floor is unchanged, and each restore graph still holds one Core version, 0.48.0.
+  module). Its `Fuaran.Core.Wire` floor is unchanged, and each restore graph still holds one Core version (0.49.2,
+  above).
 - **The navigation and download performers refuse every scheme their policy does not name**, read as the browser's
   URL parser reads it: `Navigate` allows `http`, `https` and `mailto`; `Download` allows `http` and `https`. A
   `javascript:` URL behind a C0 control or split by a tab or newline is refused, as are `data:`, `vbscript:`, `blob:`,
