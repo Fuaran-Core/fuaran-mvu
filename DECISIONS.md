@@ -2693,3 +2693,26 @@ prefix matches let through, or called `Local`, is now refused or `Remote`, and S
 
 Because effects that 0.5.1 performed are now refused, the draft slot advances from 0.5.2, which was never tagged, to
 0.6.0, and carries what 0.5.2 held (D43 included).
+
+## D45 — The Core pin moves to 0.49.2, on the 0.6.0 draft (2027-01-01)
+
+A consumer holds one `Fuaran.Core` version per restore graph, and a consumer on Core 0.49.2 that takes this
+repository's 0.5.1 is handed `Fuaran.Core.AiSurface` 0.48.0 beside it unless it pins that package itself (D35.5,
+D35.6). So `FuaranCoreVersion` moves from 0.48.0 to 0.49.2, the newest Core on nuget.org. No source file changed: the
+build, every law and the differential pass on 0.49.2 unchanged. The floor D44.4 names as 0.48.0 is 0.49.2 from here;
+`Fuaran.ClientEffects` stays at 0.2.0, whose `Fuaran.Core.Wire` floor of 0.44.1 the closure lifts.
+
+Of the Core packages this repository references, the public-surface baselines between v0.48.0 and v0.49.2 moved for the
+op-stream package alone, by four additions (the batch compare-and-append, plain and idempotent, over a whole and a
+compacted stream). The AI surface and function packages' sources did not move at all. Two changes are behavioural: the
+wire reader names malformed text that begins with `n` as `ExpectedToken` and not as a null, and the digest on .NET is
+the platform's SHA-256, equal to the one it replaces.
+
+The two Core proof files the ladder cites at v0.43.0 were compared again. `proofs/Capability.fst` did not change between
+v0.48.0 and v0.49.2. `proofs/Chain.fst` did, by additions: new theorems, and new cases at the end of its list of
+sampled checks. The four theorems the session row names stand in it unchanged, so both rows keep their citation. The
+proof-kit pin is its own pin and does not move with this one.
+
+The raise rides the draft and `<Version>` stays 0.6.0. Core 0.49.0 is a breaking release, and taking this package takes
+it, which is the class 0.5.0 carried by its dependencies alone (D41); the draft is already a breaking slot over
+`v0.5.1`, so nothing advances.
