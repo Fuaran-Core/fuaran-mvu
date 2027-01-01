@@ -963,13 +963,17 @@ let private stampArgument = [
         let needsApproval: Decide<Notes.Effect, NoResource> =
             fun p -> if p.Grant.IsSome then Allow else NeedsApproval
 
-        let run = Harness.start needsApproval Notes.notes ()
+        let options = HarnessOptions.defaults needsApproval
+        let run = Harness.startWith options Notes.notes ()
 
         run.Send(Notes.Add "hello") |> ignore
         expect "parked" (List.length run.Runtime.Parked = 1)
-        // The clock moves on.
+        // The run's own clock moves on: each read advances it by one.
         for _ in 1..500 do
-            (HarnessOptions.defaults needsApproval).Clock() |> ignore
+            options.Clock() |> ignore
+
+        let acceptedAt = (List.head run.Runtime.Parked).Envelope.Stamp.At
+        expect "the run's clock moved 500 times" (options.Clock() = acceptedAt + 501L)
 
         let approved = run.Runtime.Approve(grantFor (List.head run.Runtime.Parked))
         expect "committed" (approved && List.length run.Model.Notes = 1))

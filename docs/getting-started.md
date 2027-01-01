@@ -11,7 +11,7 @@ Save this as `first.fsx`. With the .NET 10 SDK installed, run
 access to NuGet to restore the package version pinned below.
 
 ```fsharp
-#r "nuget: Fuaran.MVU, 0.5.1"
+#r "nuget: Fuaran.MVU, 0.6.0"
 
 open Fuaran.MVU
 
