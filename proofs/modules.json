@@ -91,6 +91,19 @@
       "fastestPhase": "fuaran-core#648",
       "phase": "fuaran-core#648",
       "note": "The gate: a principal's registry as the host's tightened by restrictions, the step decided as the join of the policy, the grant verdict and every invocation's registry verdict, and the grant presented. The join is a parameter under Core's definition as the premise; the theorems are rank inequalities over two folds, discharged by induction on the restrictions and the invocations at fuel 1."
+    },
+    {
+      "module": "ArrayRing",
+      "kind": "extracted",
+      "opens": [
+        "FixedRing"
+      ],
+      "budgetSeconds": 30,
+      "measuredSeconds": 12,
+      "fastestSeconds": 11,
+      "fastestPhase": "fuaran-core#717",
+      "phase": "fuaran-core#717",
+      "note": "The fixed-capacity ring as array code in Pulse: a vector, two boxed 32-bit heads and a boxed flag, each operation proved to commute with the list model's under one abstraction. Four step lemmas on plain values at fuel 1, then the heap code at fuel 0. Its extraction is the ring the kernel ships. Seeded from two cold runs with --quake 3, 12s and 11s, both on a machine the leg called contended: the budget is twice the slower, rounded up."
     }
   ]
 }

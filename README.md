@@ -402,7 +402,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 
 | Path | What it is |
 |---|---|
-| `src/Fuaran.MVU.Kernel/` | The kernel: `Drain.fs`, `Ring.fs`, `Diff.fs`. FSharp.Core only |
+| `src/Fuaran.MVU.Kernel/` | The kernel: `Drain.fs`, `Ring.fs` (a shell over `ArrayRing.fs`, the prover's extraction of the proved array ring, with its signature and the name it opens), `Diff.fs`. FSharp.Core only |
 | `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Composition.fs` (erased child composition), `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
 | `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
@@ -414,7 +414,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | `tests/Fuaran.MVU.Browser.Tests/` | The browser package's laws: the standard effects as values, each performer against a stand-in for the DOM, the gate's refusals and the browser host, on .NET and under Node; under Node, the live binding against stubbed globals |
 | `tests/Fuaran.MVU.Tests/Node/` | The same laws and differentials, transpiled with Fable and run under Node |
 | `tests/Fuaran.MVU.Tests/Fable/` | The proof leg's Fable oracle: the extracted models over the derived support stand-in, fingerprinted across hosts |
-| `proofs/` | The models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`, `StepChain.fst`, `StepMachine.fst`, `Authority.fst`), the proof leg (`check.ps1`, `modules.json`, `proofs-kit.json`) and the committed oracle the prover writes (`oracle/`) |
+| `proofs/` | The models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`, `StepChain.fst`, `StepMachine.fst`, `Authority.fst`, `ArrayRing.fst`), the proof leg (`check.ps1`, `modules.json`, `proofs-kit.json`) and the committed oracle the prover writes (`oracle/`) |
 | `proofs.json` | The claims ladder: proved, tested, assumed, policy |
 | `run.ps1` | The one entry point; `verify.ps1` forwards to it |
 | `gate-reads.json` | What the gate reads and builds |

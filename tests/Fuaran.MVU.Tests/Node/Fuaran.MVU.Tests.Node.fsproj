@@ -12,6 +12,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../src/Fuaran.MVU.Kernel/Drain.fs" />
+    <!-- The kernel's ring is the prover's extraction (Phase 717), which opens the extraction's support library
+         by name. This project already compiles the derived stand-in of that name for the oracle's sources, and
+         one project holds one module of a name, so the stand-in serves here in place of the kernel's own
+         empty FStarCustard.fs. -->
+    <Compile Include="../Fable/FStarCustard.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.Kernel/ArrayRing.fsi" />
+    <Compile Include="../../../src/Fuaran.MVU.Kernel/ArrayRing.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Kernel/Ring.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Kernel/Diff.fs" />
     <Compile Include="../../../src/Fuaran.MVU/Step.fs" />
@@ -31,7 +38,6 @@
     <Compile Include="../../../src/Fuaran.MVU.Session/Session.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Harness.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Law.fs" />
-    <Compile Include="../Fable/FStarCustard.fs" />
     <Compile Include="../../../proofs/oracle/Drain.fs" />
     <Compile Include="../../../proofs/oracle/FixedRing.fs" />
     <Compile Include="../../../proofs/oracle/KeyedDiff.fs" />
@@ -44,6 +50,7 @@
     <Compile Include="../Shared/Samples.fs" />
     <Compile Include="../Shared/PortLaws.fs" />
     <Compile Include="../Fable/OracleFingerprint.fs" />
+    <Compile Include="../Shared/HandWrittenRing.fs" />
     <Compile Include="../Shared/Differential.fs" />
     <Compile Include="../Shared/StepDifferential.fs" />
     <Compile Include="../Shared/GateDifferential.fs" />
