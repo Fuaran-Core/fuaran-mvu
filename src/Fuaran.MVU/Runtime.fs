@@ -144,9 +144,12 @@ type Host<'model, 'msg, 'effect, 'resource, 'view> = {
 
 module Host =
 
-    /// A host from its clock, root seed and render hook: a growing queue, the allow-all decision, the
-    /// default fuel, a continuation run at once, and every report and record dropped.
+    /// A host from its decision, clock, root seed and render hook: a growing queue, the default fuel, a continuation
+    /// run at once, and every report and record dropped. The decision has no default (DECISIONS.md D50): a host that
+    /// allows every step says `Decide.allowAll`. It comes first because last it could be left off, and the call would
+    /// still compile, as a function.
     let create
+        (decide: Decide<'effect, 'resource>)
         (clock: unit -> int64)
         (seed: uint64)
         (render: 'view -> unit)
@@ -158,7 +161,7 @@ module Host =
             Schedule = fun continuation -> continuation ()
             Report = ignore
             Record = ignore
-            Decide = Decide.allowAll
+            Decide = decide
             Fuel = Fuel.defaults
             Queue = Queue.growing 16
             OnTerminated = ignore

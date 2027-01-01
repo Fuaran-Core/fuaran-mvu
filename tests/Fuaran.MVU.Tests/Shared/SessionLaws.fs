@@ -299,11 +299,8 @@ let hostFor (record: StepRecord<Msg> -> unit) : Host<Model, Msg, Effect, Resourc
         now <- now + 10L
         now
 
-    let host: Host<Model, Msg, Effect, Resource, Model> = Host.create clock 42UL ignore
-
     {
-        host with
-            Decide = decide
+        Host.create decide clock 42UL ignore with
             Record = record
     }
 

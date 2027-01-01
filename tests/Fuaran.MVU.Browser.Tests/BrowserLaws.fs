@@ -221,9 +221,8 @@ let private mountWith
     (interpreter: Interpreter<Msg, StandardEffect, StandardResource>)
     =
     let host = {
-        BrowserHost.create s.Dom (HarnessOptions.countingClock ()) 7UL ignore with
+        BrowserHost.create (decide interpreter) s.Dom (HarnessOptions.countingClock ()) 7UL ignore with
             Fuel = fuel
-            Decide = decide interpreter
     }
 
     BrowserHost.mount host runner interpreter ()
@@ -412,7 +411,7 @@ let cases: Case list = [
                 ignore
 
         let options = {
-            HarnessOptions.defaults with
+            HarnessOptions.defaults Decide.allowAll with
                 Kinds = Standard.kinds @ [ HarnessOptions.testKind ]
                 Describe =
                     function
@@ -507,7 +506,7 @@ let cases: Case list = [
 
             let r =
                 BrowserHost.mount
-                    (BrowserHost.create s.Dom (HarnessOptions.countingClock ()) 1UL ignore)
+                    (BrowserHost.create Decide.allowAll s.Dom (HarnessOptions.countingClock ()) 1UL ignore)
                     comp
                     embedded
                     ()
@@ -827,7 +826,9 @@ let cases: Case list = [
         "the browser host queues on the kernel's growing queue, and an answer during a step runs in the same drain"
         (fun expect ->
             let s = StandIn()
-            let host = BrowserHost.create s.Dom (HarnessOptions.countingClock ()) 1UL ignore
+
+            let host =
+                BrowserHost.create Decide.allowAll s.Dom (HarnessOptions.countingClock ()) 1UL ignore
 
             expect
                 "a growing queue"
@@ -844,6 +845,29 @@ let cases: Case list = [
             expect "both answers were processed" (r.Model.Answers = [ Confirmed("1", true); Confirmed("2", true) ])
             expect "in one drain, with one render" (r.Renders = before + 1)
             expect "nothing was scheduled" (s.Pending = 0))
+
+    case "the browser host asks the decision its caller names" (fun expect ->
+        let s = StandIn()
+        let agent = Agent("model", "1", "a1")
+
+        let host =
+            BrowserHost.create
+                (fun proposal ->
+                    if proposal.Author = agent then
+                        Deny "not an agent"
+                    else
+                        Allow)
+                s.Dom
+                (HarnessOptions.countingClock ())
+                1UL
+                ignore
+
+        let r = BrowserHost.mount host runner (StandardInterpreter.create s.Dom Answered) ()
+        r.Dispatch(Run [ Client Print ], agent) |> ignore
+        expect "the agent's step performed nothing" (s.Performed = [])
+        expect "it was refused with the decision's reason" (r.Refusals = [ Denied "not an agent" ])
+        r.Dispatch(Run [ Client Print ], User "test") |> ignore
+        expect "the user's ran" (s.Performed = [ "print" ]))
 
     case "a yielded drain continues in a task of its own, after the latch is released" (fun expect ->
         let s = StandIn()
@@ -1005,9 +1029,21 @@ let private liveCases: Case list = [
             ])
 
         let host: Host<Model, Msg, StandardEffect, StandardResource, Model> =
-            Live.host ignore
+            Live.host (fun _ -> Deny "named") ignore
 
-        expect "the live host reads the browser's clock" (host.Clock() > 0L))
+        expect "the live host reads the browser's clock" (host.Clock() > 0L)
+
+        let proposal: Proposal<StandardEffect, StandardResource> = {
+            Author = User "test"
+            Sequence = 1L
+            At = 1L
+            Effects = []
+            Starts = []
+            Stops = []
+            Grant = None
+        }
+
+        expect "the live host holds the decision its caller names" (host.Decide proposal = Deny "named"))
 
     case "under Node, the live address reads `location.href` and listens to popstate and hashchange" (fun expect ->
         emitJsStatement

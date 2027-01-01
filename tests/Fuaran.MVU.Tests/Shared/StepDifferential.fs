@@ -243,10 +243,9 @@ let private run (setup: Setup) (assemble: Parts -> Driven) (expect: string -> bo
     let mutable onRender: unit -> unit = ignore
 
     let host: Host<int, int, int, int, int> = {
-        Host.create (fun () -> 0L) 1UL (fun _ ->
+        Host.create Shipped.decide (fun () -> 0L) 1UL (fun _ ->
             renders <- renders + 1
             onRender ()) with
-            Decide = Shipped.decide
             Fuel = {
                 Fuel.defaults with
                     Chain = Subject.chainFuel

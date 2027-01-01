@@ -78,6 +78,35 @@ two rows.
 **What a consumer does.** Nothing, unless it wants a budget. A host that has one and also restores sessions counts at
 the session's store: `Log.restore` does not call the host's own `Record`. README.md shows the few lines.
 
+### Every host — a host names its decision (Phase 958, `DECISIONS.md` D50) — breaking
+
+- **`Host.create` takes the decision as its first argument**, before the clock. It had filled `Decide.allowAll`, so a
+  host that forgot its gate ran every author's steps with no sign of it.
+- **So does every other entry point that supplied it unasked:** `BrowserHost.create` and `Live.host` in
+  `Fuaran.MVU.Browser`, and `HarnessOptions.defaults` and `Harness.start` in `Fuaran.MVU.Testing`.
+- **Unchanged:** `Decide.allowAll` and `Gate.allowAll`; `Host`'s fields; a host written as a record, which names
+  `Decide` already; `Harness.startWith`; and every entry point that takes a host (`Live.elements`, `Mount.options`,
+  `Session.Run`, `Log.restore`, `ApprovalBudget.Attach`).
+- **Behaviour.** A host that names `Decide.allowAll` does what it did in 0.6.0.
+
+**What a consumer does.** Add the decision at each call; a call without one does not compile. A host that set its
+gate's decision afterwards passes it here instead. A host that set none was allowing every step: pass
+`Decide.allowAll` to keep that, or a gate's decision if its authors include an agent or a foreign source.
+
+```fsharp
+// 0.6.0
+let host = { Host.create clock seed render with Decide = Gate.decide gate }
+let permissive = Host.create clock seed render       // allowed every step, and did not say so
+let page = Live.host render
+let run = Harness.start counter ()
+
+// 0.7.0
+let host = Host.create (Gate.decide gate) clock seed render
+let permissive = Host.create Decide.allowAll clock seed render
+let page = Live.host Decide.allowAll render
+let run = Harness.start Decide.allowAll counter ()   // and `{ HarnessOptions.defaults decide with ... }`
+```
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never

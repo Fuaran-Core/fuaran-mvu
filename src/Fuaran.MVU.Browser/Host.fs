@@ -36,9 +36,9 @@ module BrowserHost =
     /// drain's continuation run in a task of its own (`Dom.Delay 0`), which the runtime schedules once its latch is
     /// released, at most one pending, and opening a drain only if the queue still holds work (a drain opened since
     /// the yield may have taken it, and an empty drain would render again); every report `describe` words written to
-    /// `Dom.Error`. The rest is `Host.create`'s: the allow-all decision, until the application sets the gate's, the
-    /// default fuel, and no record sink.
+    /// `Dom.Error`. The rest is `Host.create`'s: the decision the caller names, the default fuel, and no record sink.
     let create
+        (decide: Decide<'effect, 'resource>)
         (dom: Dom)
         (clock: unit -> int64)
         (seed: uint64)
@@ -48,7 +48,7 @@ module BrowserHost =
         let mutable pending = false
 
         {
-            Host.create clock seed render with
+            Host.create decide clock seed render with
                 Queue = queue
                 Schedule =
                     fun continuation ->
@@ -162,9 +162,12 @@ module Live =
     /// content: whoever wrote the link chose it.
     let inline href () : string = emitJsExpr () "window.location.href"
 
-    /// A browser host over the live DOM, with the browser's clock (`Date.now()`) and a seed drawn from
-    /// `crypto.getRandomValues`.
-    let inline host (render: 'view -> unit) : Host<'model, 'msg, 'effect, 'resource, 'view> =
+    /// A browser host over the live DOM, with the decision the caller names, the browser's clock (`Date.now()`) and a
+    /// seed drawn from `crypto.getRandomValues`.
+    let inline host
+        (decide: Decide<'effect, 'resource>)
+        (render: 'view -> unit)
+        : Host<'model, 'msg, 'effect, 'resource, 'view> =
         let clock () : int64 =
             int64 (emitJsExpr<float> () "Date.now()")
 
@@ -174,4 +177,4 @@ module Live =
 
             (uint64 parts.[0] <<< 32) ||| uint64 parts.[1]
 
-        BrowserHost.create (dom ()) clock seed render
+        BrowserHost.create decide (dom ()) clock seed render

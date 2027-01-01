@@ -190,7 +190,7 @@ let private start
 
     let host =
         tweak {
-            Host.create (fun () -> 1L) 1UL views.Add with
+            Host.create Decide.allowAll (fun () -> 1L) 1UL views.Add with
                 Report = reports.Add
         }
 
@@ -736,7 +736,7 @@ let private placements: Case list = [
                 Runtime.Resume(
                     comp,
                     probe.Interpreter,
-                    Host.create (fun () -> 1L) 1UL views.Add,
+                    Host.create Decide.allowAll (fun () -> 1L) 1UL views.Add,
                     empty,
                     [
                         ResumedStep.Fresh(Then(M 7))
@@ -836,7 +836,7 @@ let private valueModels: Case list =
 
     let runModel (comp: Component<unit, 'model, Msg, Eff, Res, int>) =
         let views = ResizeArray<int>()
-        let host = Host.create (fun () -> 1L) 1UL views.Add
+        let host = Host.create Decide.allowAll (fun () -> 1L) 1UL views.Add
         let runtime = Runtime(comp, (probe ()).Interpreter, host, ())
         runtime.Start()
         runtime, views
@@ -903,8 +903,176 @@ let private valueModels: Case list =
                 same expect "the plan computed once, at boot" resources.Count 1)
     ]
 
+/// The decision a host names (Phase 958, DECISIONS.md D50): `Host.create` supplies none. A host that names the
+/// permissive one is the host `Host.create` built unasked in 0.6.0, and what a host names is what the runtime asks.
+let private namedDecisions: Case list =
+    let agent = Agent("model", "1", "a1")
+
+    /// A session of four authors over a host: effects, an answer, a resource started and stopped, and a performer that
+    /// throws. What it returns is all the host and the interpreter were told, in order.
+    let sessionOn (hostFor: (int list -> unit) -> Host<Model, Msg, Eff, Res, int list>) =
+        let probe =
+            Probe(
+                answer =
+                    fun n ->
+                        if n = 1 then
+                            Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply 1))
+                        else
+                            Signal ignore
+            )
+
+        let comp =
+            subject
+                (fun msg _ ->
+                    match msg with
+                    | M 4 -> [ Do Boom ]
+                    | M n -> [ Do(E n) ]
+                    | _ -> [])
+                (fun msg m ->
+                    match msg with
+                    | M 2 -> [ 1, 0 ]
+                    | M 3 -> []
+                    | _ -> m.Wants)
+
+        let views = ResizeArray<int list>()
+        let records = ResizeArray<int64 * Principal * StepOutcome>()
+        let reports = ResizeArray<string>()
+
+        let runtime =
+            Runtime(
+                comp,
+                probe.Interpreter,
+                {
+                    hostFor views.Add with
+                        Record = fun r -> records.Add(StepOf.sequence r.Of, StepOf.author r.Of, r.Outcome)
+                        Report =
+                            fun report ->
+                                reports.Add(
+                                    match report with
+                                    | Report.PerformerThrew(cause, effect, _) -> sprintf "%d %A threw" cause effect
+                                    | other -> sprintf "%A" other
+                                )
+                },
+                ()
+            )
+
+        runtime.Start()
+        runtime.Dispatch(M 1, user) |> ignore
+        runtime.Dispatch(M 2, agent) |> ignore
+        runtime.Dispatch(M 3, Foreign "feed") |> ignore
+        runtime.Dispatch(M 4, agent) |> ignore
+        runtime, probe.Log, List.ofSeq views, List.ofSeq records, List.ofSeq reports
+
+    /// A decision that answers by author and keeps each proposal it was asked about, as its sequence and author.
+    let byAuthor () =
+        let asked = ResizeArray<int64 * Principal>()
+
+        let decide (proposal: Proposal<'effect, 'resource>) =
+            asked.Add((proposal.Sequence, proposal.Author))
+
+            match proposal.Author with
+            | User _
+            | Host -> Allow
+            | Agent _ -> NeedsApproval
+            | Foreign _ -> Deny "not from a feed"
+
+        asked, decide
+
+    [
+        case "a host that names Decide.allowAll is the host 0.6.0 built unasked" (fun expect ->
+            let named, log, views, records, reports =
+                sessionOn (Host.create Decide.allowAll (fun () -> 1L) 1UL)
+
+            // Every field 0.6.0's `Host.create` filled, its decision included, written out.
+            let before, logBefore, viewsBefore, recordsBefore, reportsBefore =
+                sessionOn (fun render -> {
+                    Clock = fun () -> 1L
+                    Seed = 1UL
+                    Render = render
+                    Schedule = fun continuation -> continuation ()
+                    Report = ignore
+                    Record = ignore
+                    Decide = fun _ -> Allow
+                    Fuel = Fuel.defaults
+                    Queue = Queue.growing 16
+                    OnTerminated = ignore
+                })
+
+            same expect "what was performed, started and stopped" log logBefore
+            same expect "what was rendered" views viewsBefore
+            same expect "what was recorded" records recordsBefore
+            same expect "what was reported" reports reportsBefore
+            same expect "the model" named.Model before.Model
+
+            same expect "every author's effects ran" (log |> List.filter (fun line -> line.StartsWith "perform")) [
+                "perform 1"
+                "perform 2"
+                "perform 3"
+            ]
+
+            expect
+                "every step committed"
+                (not records.IsEmpty
+                 && records |> List.forall (fun (_, _, outcome) -> outcome = Committed)
+                 && named.Parked.IsEmpty))
+
+        case "the decision given to Host.create is the one the runtime asks, once for each step" (fun expect ->
+            let asked, decide = byAuthor ()
+
+            let runtime, log, _, records, _ = sessionOn (Host.create decide (fun () -> 1L) 1UL)
+
+            same
+                expect
+                "asked about each step recorded, in order"
+                (List.ofSeq asked)
+                (records |> List.map (fun (sequence, author, _) -> sequence, author))
+
+            let outcomesOf (author: Principal) =
+                records
+                |> List.choose (fun (_, by, outcome) -> if by = author then Some outcome else None)
+
+            same expect "the user's steps committed" (outcomesOf user) [ Committed ]
+
+            expect
+                "the agent's steps parked"
+                (runtime.Parked |> List.map (fun p -> p.Envelope.Author) = [ agent; agent ])
+
+            expect
+                "the feed's step refused, with the decision's reason"
+                (runtime.Refusals
+                 |> List.exists (function
+                     | Denied "not from a feed" -> true
+                     | _ -> false))
+
+            expect
+                "only the user's effect ran"
+                (log |> List.filter (fun line -> line.StartsWith "perform") = [ "perform 1" ]))
+
+        case "the harness asks the decision its caller names, by either entry point" (fun expect ->
+            let comp = subject (fun _ _ -> [ Do(E 1) ]) noWants
+
+            let under (label: string) (start: Decide<Eff, Res> -> Harness<unit, Model, Msg, Eff, Res, int list>) =
+                let asked, decide = byAuthor ()
+                let run = start decide
+                run.Send(M 1) |> ignore
+                run.SendAs(M 2, agent) |> ignore
+
+                same expect (label + ": asked about each author's step") [
+                    for _, author in asked do
+                        if author <> Host then
+                            author
+                ] [ User "test"; agent ]
+
+                expect (label + ": the agent's step parked") (run.Runtime.Parked.Length = 1)
+                expect (label + ": the user's alone ran") (run.Performed = [ E 1 ] && run.Model.Seen = [ 1 ])
+
+            under "start" (fun decide -> Harness.start decide comp ())
+            under "startWith" (fun decide -> Harness.startWith (HarnessOptions.defaults decide) comp ()))
+    ]
+
 let cases: Case list =
     surface
+    @ namedDecisions
     @ stepLog
     @ bounds
     @ replies
@@ -1421,11 +1589,7 @@ let cases: Case list =
                     fired <- true
                     runtimeRef.Value.Dispatch(M 2, user) |> ignore
 
-            let host = {
-                Host.create (fun () -> 1L) 1UL render with
-                    Report = ignore
-            }
-
+            let host = Host.create Decide.allowAll (fun () -> 1L) 1UL render
             let runtime = Runtime(comp, probe.Interpreter, host, ())
             runtime.Start()
             runtimeRef <- Some runtime
@@ -1569,15 +1733,7 @@ let cases: Case list =
                 let views = ResizeArray<int list>()
 
                 let runtime =
-                    Runtime(
-                        comp,
-                        eager,
-                        {
-                            Host.create (fun () -> 1L) 1UL views.Add with
-                                Report = ignore
-                        },
-                        ()
-                    )
+                    Runtime(comp, eager, Host.create Decide.allowAll (fun () -> 1L) 1UL views.Add, ())
 
                 runtime.Start()
                 runtime.Dispatch(M 1, user) |> ignore
@@ -1803,12 +1959,6 @@ let cases: Case list =
 
                 expect "the final model handed to the host" (final = Some runtime.Model))
         case "rule 25: after termination nothing is accepted, performed, started or rendered" (fun expect ->
-            let probe =
-                Probe(
-                    answer =
-                        (fun n -> Fuaran.MVU.Reply(fun deliver -> if n = 2 then () else deliver Replied (Reply n)))
-                )
-
             let mutable late: (Msg -> unit) option = None
 
             let probe =

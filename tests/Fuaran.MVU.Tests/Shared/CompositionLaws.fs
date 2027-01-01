@@ -33,6 +33,10 @@ type private EqGeneric<'a> = Marker of string
 
 // ---- Shared test fixtures ------------------------------------------------------------------------------
 
+/// The host every case here runs on. It allows every step: the subject is the composition, not the gate.
+let private allowing () =
+    Host.create Decide.allowAll (fun () -> 1L) 1UL ignore
+
 module private RegPaths =
 
     type Model = { Value: int }
@@ -598,7 +602,7 @@ module private Linked =
         (loader: ChildLoader<string, Model>)
         =
         let rt =
-            Runtime(host linking, Linking.interpreter linking loader own, Host.create (fun () -> 1L) 1UL ignore, ())
+            Runtime(host linking, Linking.interpreter linking loader own, allowing (), ())
 
         rt.Start()
         rt
@@ -932,7 +936,7 @@ module private Resourced =
                 host route,
                 route.Interpreter(own probe),
                 {
-                    Host.create (fun () -> 1L) 1UL ignore with
+                    allowing () with
                         Report = reports.Add
                 },
                 ()
@@ -1049,7 +1053,7 @@ let cases: Case list = [
                 invalidOp "no resources")
 
         let interp = Composition.interpreter comp ownInterp
-        let host = Host.create (fun () -> 1L) 1UL ignore
+        let host = allowing ()
         let rt = Runtime(hostComp, interp, host, ())
         rt.Start()
 
@@ -1191,8 +1195,7 @@ let cases: Case list = [
         let own =
             Interpreter.create [] (fun _ -> invalidOp "no effects") (fun _ _ -> invalidOp "no resources")
 
-        let rt =
-            Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+        let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
         rt.Start()
 
@@ -1314,7 +1317,7 @@ let cases: Case list = [
 
         expect "gate mounts cleanly with Composition.kinds" (Result.isOk gateResult)
 
-        let rt = Runtime(hostComp, interp, Host.create (fun () -> 1L) 1UL ignore, ())
+        let rt = Runtime(hostComp, interp, allowing (), ())
         rt.Start()
 
         // Permitted: own kind and listed host kind.
@@ -1452,8 +1455,7 @@ let cases: Case list = [
                 Interpreter.create [ SharedLabelEffect.sharedKind ] (fun _ -> invalidOp "no host effects") (fun _ _ ->
                     invalidOp "no resources")
 
-            let rt =
-                Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+            let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
             rt.Start()
 
@@ -1548,8 +1550,7 @@ let cases: Case list = [
             let own =
                 Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no resources")
 
-            let rt =
-                Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+            let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
             rt.Start()
             comp, rt, performed
@@ -1657,8 +1658,7 @@ let cases: Case list = [
         let own =
             Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no resources")
 
-        let rt =
-            Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+        let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
         rt.Start()
 
@@ -1786,8 +1786,7 @@ let cases: Case list = [
                     | Lifecycle.HostEffect.ChildEffect _ -> invalidOp "handled by Composition.interpreter")
                 (fun _ _ -> invalidOp "no resources")
 
-        let rt =
-            Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+        let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
         rt.Start()
 
@@ -1906,8 +1905,7 @@ let cases: Case list = [
             let own =
                 Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no resources")
 
-            let rt =
-                Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+            let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
             rt.Start()
 
@@ -2053,8 +2051,7 @@ let cases: Case list = [
             let own =
                 Interpreter.create [] (fun _ -> invalidOp "no host effects") (fun _ _ -> invalidOp "no resources")
 
-            let rt =
-                Runtime(hostComp, Composition.interpreter comp own, Host.create (fun () -> 1L) 1UL ignore, ())
+            let rt = Runtime(hostComp, Composition.interpreter comp own, allowing (), ())
 
             rt.Start()
 
@@ -2318,12 +2315,7 @@ let cases: Case list = [
         }
 
         let rt =
-            Runtime(
-                recording,
-                Linking.interpreter linking (Linked.holding held) Linked.own,
-                Host.create (fun () -> 1L) 1UL ignore,
-                ()
-            )
+            Runtime(recording, Linking.interpreter linking (Linked.holding held) Linked.own, allowing (), ())
 
         rt.Start()
         rt.Dispatch(Linked.send "p" (box (Linked.Msg.Add 1)), User "u") |> ignore
@@ -2772,12 +2764,7 @@ let cases: Case list = [
                     Samples.Desk.loader probe id reply
 
             let rt =
-                Runtime(
-                    Samples.Desk.desk linking,
-                    Samples.Desk.interpreter linking loader,
-                    Host.create (fun () -> 1L) 1UL ignore,
-                    ()
-                )
+                Runtime(Samples.Desk.desk linking, Samples.Desk.interpreter linking loader, allowing (), ())
 
             rt.Start()
 

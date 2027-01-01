@@ -31,35 +31,35 @@ let private committed (run: Harness<_, _, _, _, _, _>) =
 
 let private portA = [
     case "port-a 1: init model" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
         expect "the model Init returned" (run.Model = { Counter.Count = 0 }))
     case "port-a 2: init renders once" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
         expect "Renders = 1" (run.Runtime.Renders = 1))
     case "port-a 3: model after +,+,-" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
         run.Send Counter.Increment |> ignore
         run.Send Counter.Increment |> ignore
         run.Send Counter.Decrement |> ignore
         expect "Count = 1" (run.Model.Count = 1))
     case "port-a 4: no effects performed" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
         run.Send Counter.Increment |> ignore
         expect "Performed = []" (run.Performed = []))
     case "port-a 5: one render per drain (1 + 3)" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
 
         for msg in [ Counter.Increment; Counter.Increment; Counter.Decrement ] do
             run.Send msg |> ignore
 
         expect "Renders = 4" (run.Runtime.Renders = 4))
     case "port-a 6: clicked increment from the view value" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
         let view = List.last run.Views
         run.Send view.OnClick |> ignore
         expect "Count = 1" (run.Model.Count = 1))
     case "port-a 7: replay reproduces the model" (fun expect ->
-        let run = Harness.start Counter.counter ()
+        let run = Harness.start Decide.allowAll Counter.counter ()
 
         for msg in [ Counter.Increment; Counter.Increment; Counter.Decrement ] do
             run.Send msg |> ignore
@@ -84,19 +84,19 @@ let private isTensions (e: Portfolio.Effect) =
 
 /// The deep-linked session every port-B check starts from: `portfolio/beta`, list answered.
 let private deepLinked () =
-    let run = Harness.start Portfolio.portfolio "portfolio/beta"
+    let run = Harness.start Decide.allowAll Portfolio.portfolio "portfolio/beta"
     run
 
 let private portB = [
     case "port-b 1: init: three loads, as values" (fun expect ->
-        let run = Harness.start Portfolio.portfolio "portfolio"
+        let run = Harness.start Decide.allowAll Portfolio.portfolio "portfolio"
 
         expect "Init's effects performed in emission order" (run.Performed = [ Portfolio.ListPortfolios ]))
     case "port-b 2: init: route listener is a resource, started once" (fun expect ->
-        let run = Harness.start Portfolio.portfolio "portfolio"
+        let run = Harness.start Decide.allowAll Portfolio.portfolio "portfolio"
         expect "Started = [RouteChanges]" (run.Started = [ Portfolio.RouteChanges "portfolio" ]))
     case "port-b 3: init: section from the address, read without a router" (fun expect ->
-        let run = Harness.start Portfolio.portfolio "portfolio/beta/parties"
+        let run = Harness.start Decide.allowAll Portfolio.portfolio "portfolio/beta/parties"
         expect "Section = Parties" (run.Model.Section = Portfolio.Parties))
     case "port-b 4: deep link resolved against the list; reload is four values" (fun expect ->
         let run = deepLinked ()
@@ -271,10 +271,9 @@ let private agentRemoteWritesNeedApproval: Decide<Portfolio.Effect, Portfolio.Re
         | _ -> Allow
 
 let private optionsB: HarnessOptions<Portfolio.Msg, Portfolio.Effect, Portfolio.Resource> = {
-    HarnessOptions.defaults with
+    HarnessOptions.defaults agentRemoteWritesNeedApproval with
         Kinds = kindsB
         Describe = describeB
-        Decide = agentRemoteWritesNeedApproval
 }
 
 let private portBGate = [
@@ -318,7 +317,7 @@ let private portBGate = [
         let run =
             Harness.startWith
                 {
-                    HarnessOptions.defaults with
+                    HarnessOptions.defaults Decide.allowAll with
                         Answers = answers
                 }
                 Portfolio.portfolio
@@ -340,7 +339,7 @@ let private portBGate = [
         let run =
             Harness.startWith
                 {
-                    HarnessOptions.defaults with
+                    HarnessOptions.defaults Decide.allowAll with
                         Answers = answers
                 }
                 Portfolio.portfolio
@@ -356,7 +355,7 @@ let private portBGate = [
         let run =
             Harness.startWith
                 {
-                    HarnessOptions.defaults with
+                    HarnessOptions.defaults Decide.allowAll with
                         Answers = answers
                 }
                 Portfolio.portfolio
@@ -367,7 +366,8 @@ let private portBGate = [
 
 // ---- Port C ------------------------------------------------------------------------------------------
 
-let private shell () = Harness.start Shell.shell ()
+let private shell () =
+    Harness.start Decide.allowAll Shell.shell ()
 
 let private portC = [
     case "port-c 1: three listeners running; notifications held back until a token" (fun expect ->
@@ -522,7 +522,7 @@ let private requestOf (run: Harness<_, Agent.Model, _, _, _, _>) =
     | _ -> None
 
 let private asking () =
-    let run = Harness.start Agent.agent 1000
+    let run = Harness.start Decide.allowAll Agent.agent 1000
     run.Send(Agent.Ask "paint it blue") |> ignore
     let r1 = (requestOf run).Value
     run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
@@ -534,7 +534,7 @@ let private asking () =
 
 let private portD = [
     case "port-d 1: call 1 in flight as a resource" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
 
         expect
@@ -543,42 +543,42 @@ let private portD = [
              | Some(Agent.ProviderCall r) -> r.Id = 1
              | _ -> false))
     case "port-d 2: active clock running" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         expect "clock running" (Map.containsKey clockKey run.Runtime.Running))
     case "port-d 3: two active seconds" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         run.Emit(Agent.ActiveClock, Agent.Tick)
         run.Emit(Agent.ActiveClock, Agent.Tick)
         expect "ActiveSeconds = 2" (run.Model.ActiveSeconds = 2))
     case "port-d 4: emission applied" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
         expect "Painting" (run.Model.Phase = Agent.Painting "getTree"))
     case "port-d 5: provider resource stopped once replied" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
         expect "Stopped = [call 1]" (run.Stopped = [ Agent.ProviderCall r1 ]))
     case "port-d 6: paint wait is an effect, compared by value" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
         expect "Performed = [AwaitPaint]" (run.Performed = [ Agent.AwaitPaint ]))
     case "port-d 7: after paint, the DOM tool is an effect" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
         run.Answer Agent.Painted
         expect "AwaitPaint then ReadDom" (run.Performed = [ Agent.AwaitPaint; Agent.ReadDom "getTree" ]))
     case "port-d 8: tool result fed back; call 2 in flight" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
@@ -591,7 +591,7 @@ let private portD = [
              | Some r -> r.Id = 2
              | None -> false))
     case "port-d 9: call 2 carries the tool result in its request (as a value)" (fun expect ->
-        let run = Harness.start Agent.agent 1000
+        let run = Harness.start Decide.allowAll Agent.agent 1000
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 100))
@@ -682,7 +682,7 @@ let private portD = [
         expect "Halted completed" (run.Model.Phase = Agent.Halted "completed")
         expect "the text is the last turn" (List.last run.Model.Turns = "assistant:Done - it is blue."))
     case "port-d 21: token budget halts at the next loop entry" (fun expect ->
-        let run = Harness.start Agent.agent 100
+        let run = Harness.start Decide.allowAll Agent.agent 100
         run.Send(Agent.Ask "paint it blue") |> ignore
         let r1 = (requestOf run).Value
         run.Emit(Agent.ProviderCall r1, Agent.ProviderReplied(1, reply "" [ "getTree", "{}" ] 110))
@@ -735,14 +735,14 @@ let private streamVsResource = [
         (fun expect ->
             // The design removed the streaming effect the prototype measured; the leak it showed is closed by
             // construction. What stands in its place: a reply's token is revoked after its one answer.
-            let run = Harness.start Feed.feed ()
+            let run = Harness.start Decide.allowAll Feed.feed ()
             run.Send(Feed.Add 10) |> ignore
             let outstanding = run.Runtime.Sequence
             run.Answer(Feed.Added 10)
             expect "the answer landed" (run.Model.N = 11)
             // Deliver through the same performer again: the harness has forgotten it, so emulate a performer
             // that calls its callback twice by capturing before answering.
-            let run2 = Harness.start Feed.feed ()
+            let run2 = Harness.start Decide.allowAll Feed.feed ()
             run2.Send(Feed.Add 1) |> ignore
             let before = run2.Runtime.RefusedAtAcceptance
             // A second answer to an effect already answered has nothing outstanding to call: the harness refuses.
@@ -759,7 +759,7 @@ let private streamVsResource = [
             expect "nothing refused at acceptance either" (run2.Runtime.RefusedAtAcceptance = before)
             expect "sequence advanced once for the answer" (run.Runtime.Sequence = outstanding + 1L))
     case "stream-vs-resource 2: a resource stops when delisted" (fun expect ->
-        let run = Harness.start Feed.feed ()
+        let run = Harness.start Decide.allowAll Feed.feed ()
         run.Send(Feed.Watch true) |> ignore
         run.Emit(Feed.FeedSource, Feed.Got "while-watching")
         let late = run.EmitterOf Feed.FeedSource
@@ -774,7 +774,7 @@ let private streamVsResource = [
         let run =
             Harness.startWith
                 {
-                    HarnessOptions.defaults with
+                    HarnessOptions.defaults Decide.allowAll with
                         Answers = answers
                 }
                 Feed.feed
@@ -783,7 +783,7 @@ let private streamVsResource = [
         run.Send(Feed.Add 10) |> ignore
         expect "(Renders, N) = (2, 11)" ((run.Runtime.Renders, run.Model.N) = (2, 11)))
     case "stream-vs-resource 4: an answer that arrives later: two drains, two renders" (fun expect ->
-        let run = Harness.start Feed.feed ()
+        let run = Harness.start Decide.allowAll Feed.feed ()
         run.Send(Feed.Add 10) |> ignore
         run.Answer(Feed.Added 10)
         expect "(Renders, N) = (3, 11)" ((run.Runtime.Renders, run.Model.N) = (3, 11)))
@@ -923,26 +923,26 @@ let private stampArgument = [
 
         expect "steps = [Do (Persist note)]" (steps = [ Do(Notes.Persist(List.head m.Notes)) ]))
     case "stamp 3: the note is in the model after one message" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         let steps = committed run
         run.Send(Notes.Add "hello") |> ignore
         expect "one step" (committed run = steps + 1)
         expect "one note" (List.length run.Model.Notes = 1))
     case "stamp 4: its time is the time of acceptance" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         let reads = run.ClockReads
         run.Send(Notes.Add "hello") |> ignore
         // The harness clock reads 1000 + the number of reads so far.
         expect "At = the clock at acceptance" ((List.head run.Model.Notes).At = 1000L + int64 reads + 1L))
     case "stamp 5: the host read the clock once, and update never did" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         let reads = run.ClockReads
         run.Send(Notes.Add "hello") |> ignore
         expect "one read" (run.ClockReads = reads + 1))
     case "stamp 6: the effect form needs two messages for the same note" (fun expect ->
         // The prototype's port C asked for the time by effect: an `AskTime` and its `Stamped` reply, two
         // envelopes. Here that is a harness run whose first message performs an effect answered later.
-        let run = Harness.start Feed.feed ()
+        let run = Harness.start Decide.allowAll Feed.feed ()
         let steps = committed run
         run.Send(Feed.Add 1) |> ignore
         run.Answer(Feed.Added 1)
@@ -954,7 +954,7 @@ let private stampArgument = [
 
         expect "deterministic" ((Law.deterministic Notes.notes inputs).IsEmpty))
     case "stamp 8: a preview reads no clock" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         let reads = run.ClockReads
         run.Preview(Stamp.forTest 7L, Notes.Add "hello", user) |> ignore
         expect "no read" (run.ClockReads = reads))
@@ -963,20 +963,13 @@ let private stampArgument = [
         let needsApproval: Decide<Notes.Effect, NoResource> =
             fun p -> if p.Grant.IsSome then Allow else NeedsApproval
 
-        let run =
-            Harness.startWith
-                {
-                    HarnessOptions.defaults with
-                        Decide = needsApproval
-                }
-                Notes.notes
-                ()
+        let run = Harness.start needsApproval Notes.notes ()
 
         run.Send(Notes.Add "hello") |> ignore
         expect "parked" (List.length run.Runtime.Parked = 1)
         // The clock moves on.
         for _ in 1..500 do
-            HarnessOptions.defaults.Clock() |> ignore
+            (HarnessOptions.defaults needsApproval).Clock() |> ignore
 
         let approved = run.Runtime.Approve(grantFor (List.head run.Runtime.Parked))
         expect "committed" (approved && List.length run.Model.Notes = 1))
@@ -984,14 +977,7 @@ let private stampArgument = [
         let needsApproval: Decide<Notes.Effect, NoResource> =
             fun p -> if p.Grant.IsSome then Allow else NeedsApproval
 
-        let run =
-            Harness.startWith
-                {
-                    HarnessOptions.defaults with
-                        Decide = needsApproval
-                }
-                Notes.notes
-                ()
+        let run = Harness.start needsApproval Notes.notes ()
 
         run.Send(Notes.Add "hello") |> ignore
         let accepted = (List.head run.Runtime.Parked).Envelope
@@ -1003,14 +989,7 @@ let private stampArgument = [
             let mutable gate = NeedsApproval
             let decide: Decide<Portfolio.Effect, Portfolio.Resource> = fun _ -> gate
 
-            let run =
-                Harness.startWith
-                    {
-                        HarnessOptions.defaults with
-                            Decide = decide
-                    }
-                    Portfolio.portfolio
-                    "portfolio"
+            let run = Harness.start decide Portfolio.portfolio "portfolio"
 
             gate <- NeedsApproval
             run.Send(Portfolio.ShowSection Portfolio.Parties) |> ignore
@@ -1022,7 +1001,7 @@ let private stampArgument = [
             expect "refused as stale" (List.contains Stale run.Runtime.Refusals)
             expect "the section did not change" (run.Model.Section = Portfolio.Overview))
     case "stamp 12: a replay reads no clock and reproduces the model, ids and times included" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         run.Send(Notes.Add "a") |> ignore
         run.Send(Notes.Add "b") |> ignore
         run.Answer(Notes.Saved "a")
@@ -1044,36 +1023,36 @@ let private stampArgument = [
 
         expect "pairwise distinct" (List.length (List.distinct ids) = 3))
     case "stamp 16: Init takes no stamp: what it needs came in the flags" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         expect "StartedAt = the flag" (run.Model.StartedAt = 777L))
     case "stamp 17: Init's follow-up is a message, stamped by the host at boot" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         let bootAt = (List.head run.Model.Audit.Notes).At
         expect "one boot note" (List.length run.Model.Audit.Notes = 1)
         expect "stamped at boot by the host's clock" (bootAt = 1001L))
     case "stamp 18: a component that needs no stamp composes under one that does" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         run.Send(Stamped.PlainMsg Counter.Increment) |> ignore
         expect "Count = 1" (run.Model.Plain.Count = 1))
     case "stamp 19: a parent and a lifted child mint in one call, and the ids differ" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         run.Send(Stamped.Toast "hi") |> ignore
         let toastId = List.head run.Model.ToastIds
         let auditId = (List.head run.Model.Audit.Notes).Id
         expect "differ" (toastId <> auditId))
     case "stamp 20: the same parent mints a different id in the next step" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         run.Send(Stamped.Toast "hi") |> ignore
         run.Send(Stamped.Toast "ho") |> ignore
         expect "two distinct toast ids" (List.length (List.distinct run.Model.ToastIds) = 2))
     case "stamp 21: three follow-ups to one child each mint an id, and the ids differ" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         run.Send(Stamped.Publish "p") |> ignore
         let ids = noteIds run.Model.Audit |> List.filter (fun _ -> true)
         expect "four notes (boot and three)" (List.length ids = 4)
         expect "all distinct" (List.length (List.distinct ids) = 4))
     case "stamp 22: every follow-up reads its step's time, though the clock moves on each read" (fun expect ->
-        let run = Harness.start Stamped.stamped 777L
+        let run = Harness.start Decide.allowAll Stamped.stamped 777L
         run.Send(Stamped.Publish "p") |> ignore
 
         let times =
@@ -1083,17 +1062,17 @@ let private stampArgument = [
 
         expect "one time for the three" (List.length (List.distinct times) = 1))
     case "stamp 23: a reply is a step of its own, stamped when it is accepted" (fun expect ->
-        let run = Harness.start Notes.notes ()
+        let run = Harness.start Decide.allowAll Notes.notes ()
         run.Send(Notes.Add "hello") |> ignore
         let note = List.head run.Model.Notes
         run.Answer(Notes.Saved note.Id)
         expect "the audit's time is later than the note's" (snd (List.head run.Model.Audit) = note.At + 1L))
     case "stamp 24: without the split, a parent and its child mint the same id in one call" (fun expect ->
-        let run = Harness.start Stamped.unsplitShell 777L
+        let run = Harness.start Decide.allowAll Stamped.unsplitShell 777L
         run.Send(Stamped.Toast "hi") |> ignore
         expect "collide" (List.head run.Model.ToastIds = (List.head run.Model.Audit.Notes).Id))
     case "stamp 25: without a seed per follow-up, three follow-ups to one child mint one id" (fun expect ->
-        let run = Harness.start Stamped.unfollowed 777L
+        let run = Harness.start Decide.allowAll Stamped.unfollowed 777L
         run.Send(Stamped.Publish "p") |> ignore
 
         let ids =

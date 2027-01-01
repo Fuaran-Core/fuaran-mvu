@@ -688,6 +688,8 @@ then depend on the registry's vocabulary, and the step machine's model would hav
 of the proposal the decision is one parameter of the model (`decision-is-a-function`) and one member of the
 host.
 
+Amended 2026-12-30 (Phase 958, operator ruling): `Decide.allowAll` is no longer a default. A host names it (D50).
+
 ### D26.6 — A reply is one answer through a callback, not an `Async`
 
 `Performance<'msg>` is `Reply of (('msg -> unit) -> unit)` or `Signal of (unit -> unit)`. A performer that
@@ -910,6 +912,9 @@ the request check alone.
 
 Amended 2026-11-20 (Phase 716, operator ruling): Core removes `Placement` (fuaran-core#711), so the gate stops
 declaring one when this repository raises its Core pin.
+
+Amended 2026-12-30 (Phase 958, operator ruling): a host without a registry is still legitimate, and it now says so by
+naming `Decide.allowAll`, which stays (D50).
 
 ### D27.10 — The decision under several ceilings
 
@@ -2849,3 +2854,42 @@ What lost:
 
 The change is additive and rides the 0.7.0 draft. The laws were seen red first on .NET and under Fable against a budget
 that counts and denies nothing; the law that a host with no budget sees no change passed before and after, as its control.
+
+## D50 — A host names its decision: nothing supplies the permissive one unasked (2027-01-01)
+
+`Host.create` filled `Decide = Decide.allowAll`. A host that forgot the gate therefore ran every principal's steps, an
+agent's included, with no refusal and nothing to show that anything was left out. Phase 958 takes the default away. The
+operator ruled it on 2026-12-30.
+
+**This amends D26.5 and D27.9.** Both kept the allow-all default on the ground that a host without a registry is
+legitimate. It still is, and `Decide.allowAll` and `Gate.allowAll` stay public and unchanged. What changes is that the
+host says so.
+
+**Every entry point that builds a host, or a host's options, takes the decision.** `Host.create` is one of five. The
+other four supplied the same permissive decision, so a rule about `Host.create` alone would have left the gap open one
+call away: `BrowserHost.create` and `Live.host` in the browser package, `HarnessOptions.defaults` and `Harness.start` in
+the testing library. A harness that hid the choice would let an application's tests pass on a decision its host never
+runs under. `Harness.startWith` takes options, which hold a decision already, and is unchanged. The React adapter, the
+remote session and `Log.restore` take a host and build none.
+
+**The decision is the first argument.** Given last, it could be left off: F# reads the shorter call as a partial
+application, so `let host = Host.create clock seed render` in a function would compile, and the error would appear
+where the value is used, or not at all. Given first, the arguments of a call written for 0.6.0 each land one place out
+and the call itself does not type-check. A call of each of the five as 0.6.0 had it was compiled, and the compiler
+refused every one.
+
+What lost:
+
+- **A default that denies.** A host built with it could not run a step, and the first fix anyone reaches for is the
+  permissive constant. No such value is added; a host that wants everything refused writes the function.
+- **`Host.create` left alone, with a second constructor that takes the decision.** The call that says nothing would
+  still compile.
+- **A report, or a log line, when the permissive decision was not named.** It is seen at run time, by whoever reads the
+  console, and a compiler error is seen by whoever wrote the call.
+- **Refusing a host with no registry.** That is the case D26.5 allows.
+
+A host written as a record already names `Decide` and does not change. `Decide`'s shape, the gate and the models are
+untouched, so no claim moves. The change is breaking and rides the 0.7.0 draft. Two laws hold it on .NET and under
+Fable: a host that names `Decide.allowAll` is, in everything it performs, renders, records and reports, the host
+0.6.0 built; and the decision given is the one the runtime asks, once for each step. Each was seen red first against a
+`Host.create`, or an `allowAll`, that breaks it.

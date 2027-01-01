@@ -16,7 +16,7 @@ and an approval is a grant bound to one parked step as it was previewed. The ste
 held to an F\* model by a differential test on .NET and under Fable. `Fuaran.MVU.Session` is the optional session log: a host that
 attaches it records each decided step in a `Fuaran.Core` op-stream, under its own disclosure function, and can
 replay and restore the session; a host that attaches none records nothing and takes no code for it.
-`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on. A host without a registry keeps the allow-all decision. The design's
+`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
 prototype is not part of this repository; see [DECISIONS.md](DECISIONS.md) D4 and D31. What is promised, and at which level, is
 [`STABILITY.md`](STABILITY.md) and the claims ladder [`proofs.json`](proofs.json).
 
@@ -52,14 +52,18 @@ let counter : Component<unit, Model, Msg, NoEffect, NoResource, View> =
     Component.plain init update (fun _ -> Map.empty) view
 
 let interpreter = Interpreter.create kinds effect resource          // the host's kinds and performers
-let host = { Host.create clock seed render with Decide = Decide.allowAll }
+let host = Host.create Decide.allowAll clock seed render            // the decision is named: every step is allowed
 let runtime = Runtime(counter, interpreter, host, ())
 runtime.Start()                                                     // paints Init's model, runs Init's steps
 runtime.Dispatch(Increment, User "alice") |> ignore                 // accepted, decided, committed, rendered
 ```
 
-A test runs the same component on the harness: `let run = Harness.start counter ()`, then `run.Send`,
-`run.Performed`, `run.Answer`, `run.Model`. A component's `Update` reads a stamp the runtime fixed when it
+Nothing supplies a decision the host did not name (`DECISIONS.md` D50). `Decide.allowAll` runs every author's steps, an
+agent's included; a host whose authors differ names a gate's decision instead, as in
+[A registry per principal, and a grant](#a-registry-per-principal-and-a-grant).
+
+A test runs the same component on the harness: `let run = Harness.start Decide.allowAll counter ()`, then
+`run.Send`, `run.Performed`, `run.Answer`, `run.Model`. A component's `Update` reads a stamp the runtime fixed when it
 accepted the message; a test supplies one with `Stamp.forTest`.
 
 ### A kind, its performer and its replies
@@ -146,7 +150,8 @@ let restrictions principal =
 
 let gate = Gate.create kinds [ egressAllowList ] restrictions Gate.allowAll |> Result.defaultWith failwith
 let decide = Gate.mount gate interpreter |> Result.defaultWith (fun missing -> failwithf "uncovered kinds: %A" missing)
-let runtime = Runtime(app, interpreter, { host with Decide = decide }, ())
+let host = Host.create decide clock seed render                         // the gate's decision, named
+let runtime = Runtime(app, interpreter, host, ())
 
 // A model's reply parks: the person who reads the preview on the host's controls approves it.
 let parked = runtime.Parked.Head
@@ -174,7 +179,7 @@ let budget =
         | Agent _ -> Some(ApprovalLimit.PerSpan(10, 3_600_000L))   // ten asks in any hour; or PerSession 10
         | _ -> None)                                               // no limit
 
-let runtime = Runtime(app, interpreter, budget.Attach { host with Decide = decide }, ())   // one budget per session
+let runtime = Runtime(app, interpreter, budget.Attach host, ())   // one budget per session
 ```
 
 A budget bounds how often a person is asked. It does not make them read what they approve, and it does not show that
@@ -294,7 +299,8 @@ let update msg model =
 let interpreter dom =
     StandardInterpreter.embed dom Answered (function Browser e -> Some e | _ -> None) (fun _ -> None) own
 
-let host = Live.host render                  // the growing queue, a continuation in a task of its own, console reports
+// `decide` is the gate's decision, or `Decide.allowAll` by name.
+let host = Live.host decide render           // the growing queue, a continuation in a task of its own, console reports
 let runtime = BrowserHost.mount host app (interpreter (Live.dom ())) ()
 ```
 
@@ -321,7 +327,7 @@ let update msg model =
 
 let resources model = Map.ofList [ ResourceKey.constant "address", Location "address" ]
 
-let runtime = BrowserHost.mount (Live.host render) app (StandardInterpreter.create (Live.dom ()) Answered) (Live.href ())
+let runtime = BrowserHost.mount (Live.host decide render) app (StandardInterpreter.create (Live.dom ()) Answered) (Live.href ())
 ```
 
 ### Composing children whose types the host does not know

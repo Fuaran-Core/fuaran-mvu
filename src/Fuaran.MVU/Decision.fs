@@ -111,9 +111,10 @@ module Grant =
             Generation = generation
         }
 
-/// The decision seam: the host supplies the function that decides a proposal as a unit. `Decide.allowAll` is the
-/// default, for a host without a registry; `Gate.decide` is the decision through Core's registry (Gate.fs). A
-/// grant presented with the proposal is part of what the function reads.
+/// The decision seam: the host supplies the function that decides a proposal as a unit. `Gate.decide` is the
+/// decision through Core's registry (Gate.fs); `Decide.allowAll` is for a host without one, which names it: nothing
+/// supplies a decision the host did not (DECISIONS.md D50). A grant presented with the proposal is part of what the
+/// function reads.
 type Decide<'effect, 'resource> = Proposal<'effect, 'resource> -> Decision
 
 module Decide =

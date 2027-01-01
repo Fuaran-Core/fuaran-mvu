@@ -360,7 +360,7 @@ let private mountOn (s: StandIn) (container: Container) (how: Mounting) =
     let timing = defaultArg how.Timing s.Timing
 
     let host: Host<Model, Msg, Eff, unit, ElementView<Msg>> = {
-        Host.create (fun () -> 0L) 7UL ignore with
+        Host.create Decide.allowAll (fun () -> 0L) 7UL ignore with
             Fuel = { Fuel.defaults with Drain = how.Drain }
     }
 

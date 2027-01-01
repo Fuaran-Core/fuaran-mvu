@@ -81,7 +81,9 @@ let private open'
     match Session.Open(channel, connection, remote) with
     | Error refusal -> Error refusal
     | Ok session ->
-        let host: Host<Model, Msg, unit, unit, View> = Host.create (fun () -> 0L) 7UL ignore
+        let host: Host<Model, Msg, unit, unit, View> =
+            Host.create Decide.allowAll (fun () -> 0L) 7UL ignore
+
         let runtime = session.Run(counter, interpreter, host, ())
 
         let rig = {

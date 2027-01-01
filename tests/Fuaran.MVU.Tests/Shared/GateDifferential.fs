@@ -449,10 +449,8 @@ let private presentations (gated: Gated) (expect: string -> bool -> unit) (seed:
         DrainEnded = ignore
     }
 
-    let host = {
-        Host.create (fun () -> Subject.now) 1UL ignore with
-            Decide = gated.Decide built.Gate []
-    }
+    let host =
+        Host.create (gated.Decide built.Gate []) (fun () -> Subject.now) 1UL ignore
 
     let runtime = Runtime(subject, interpreter, host, ())
     runtime.Start()

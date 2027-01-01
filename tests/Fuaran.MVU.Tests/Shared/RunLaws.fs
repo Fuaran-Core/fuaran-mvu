@@ -394,7 +394,7 @@ let private runtimeCases: Case list = [
         let reports = ResizeArray<Report<JobMsg, unit, int * string>>()
 
         let host = {
-            Host.create (fun () -> 1L) 1UL ignore with
+            Host.create Decide.allowAll (fun () -> 1L) 1UL ignore with
                 Report = reports.Add
         }
 
@@ -483,7 +483,7 @@ let private undeclared: Case list = [
             let reports = ResizeArray<Report<JobMsg, unit, int * string>>()
 
             let host = {
-                Host.create (fun () -> 1L) 1UL ignore with
+                Host.create Decide.allowAll (fun () -> 1L) 1UL ignore with
                     Report = reports.Add
             }
 

@@ -3,7 +3,7 @@
     Fuaran.MVU: the runtime. A component (Component.fs: Init, Update with its stamp, Resources, View; lifting
     a child with a seed split; the legacy effect compared by site), the step type with its follow-ups
     (Step.fs), the stamp and the seed function (Stamp.fs), envelopes with their authors and sources
-    (Envelope.fs), kinds and the interpreter (Interpreter.fs), the decision seam with its allow-all default
+    (Envelope.fs), kinds and the interpreter (Interpreter.fs), the decision seam, which a host fills by name
     (Decision.fs), the chain computed whole (Chain.fs) and the step machine over the kernel's queue and diff
     (Runtime.fs), Phase 647; the gate over Core's registry (Gate.fs: a principal's registry, the step decided through
     Core's guarded submission and approval, and the grant), Phase 648, with the approval budget over it, Phase 960; a

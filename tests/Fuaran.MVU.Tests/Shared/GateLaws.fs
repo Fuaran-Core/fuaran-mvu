@@ -117,7 +117,7 @@ let private gate: Gate<Eff, NoResource> =
 let private start (decide: Decide<Eff, NoResource>) =
     Harness.startWith
         {
-            HarnessOptions.defaults with
+            HarnessOptions.defaults decide with
                 Kinds = kinds
                 Describe = describe
                 Answers =
@@ -125,7 +125,6 @@ let private start (decide: Decide<Eff, NoResource>) =
                         match effect with
                         | Call n -> Immediate(Answered n)
                         | _ -> NoAnswer
-                Decide = decide
         }
         subject
         ()
@@ -273,8 +272,7 @@ let private runOn
             (fun _ _ -> failwith "no resource")
 
     let host: Host<int list, Msg, Eff, NoResource, int list> = {
-        Host.create (fun () -> now.Value) 1UL ignore with
-            Decide = Gate.decide gate
+        Host.create (Gate.decide gate) (fun () -> now.Value) 1UL ignore with
             Record = records.Add
             Report = reports.Add
             Fuel = { Fuel.defaults with Parked = parked }
@@ -341,11 +339,10 @@ let cases: Case list = [
         let run =
             Harness.startWith
                 {
-                    HarnessOptions.defaults with
+                    HarnessOptions.defaults decide with
                         Kinds = kinds
                         Describe = describe
                         Answers = fun _ -> NoAnswer
-                        Decide = decide
                 }
                 (Component.plain
                     (fun () -> [], [])
@@ -392,11 +389,10 @@ let cases: Case list = [
             let moving =
                 Harness.startWith
                     {
-                        HarnessOptions.defaults with
+                        HarnessOptions.defaults (Gate.decide gate) with
                             Kinds = kinds
                             Describe = describe
                             Answers = fun _ -> NoAnswer
-                            Decide = Gate.decide gate
                     }
                     (Component.plain
                         (fun () -> [], [])

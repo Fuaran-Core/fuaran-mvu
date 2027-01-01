@@ -13,11 +13,11 @@ type Answer<'msg> =
     | Outstanding
     | NoAnswer
 
-/// What a harness is built with. Every member has a default (`HarnessOptions.defaults`): one registered
-/// kind `test` whose answers are first-party and declared as the message kind `test`, every effect and resource
-/// described under it, every effect outstanding until the test answers it, every answer and event handed over as
-/// the message kind `test`, the allow-all decision, a clock that advances by one on each read from 1000, seed one,
-/// the default fuel.
+/// What a harness is built with. The test names the decision (`HarnessOptions.defaults Decide.allowAll`, or its
+/// gate's); every other member has a default: one registered kind `test` whose answers are first-party and declared as
+/// the message kind `test`, every effect and resource described under it, every effect outstanding until the test
+/// answers it, every answer and event handed over as the message kind `test`, a clock that advances by one on each
+/// read from 1000, seed one, the default fuel.
 type HarnessOptions<'msg, 'effect, 'resource> = {
     Kinds: EffectKind list
     Describe: 'effect -> Invocation
@@ -62,13 +62,14 @@ module HarnessOptions =
             now <- now + 1L
             now
 
-    let defaults<'msg, 'effect, 'resource> : HarnessOptions<'msg, 'effect, 'resource> = {
+    /// The options a test starts from, under the decision it names.
+    let defaults (decide: Decide<'effect, 'resource>) : HarnessOptions<'msg, 'effect, 'resource> = {
         Kinds = [ testKind ]
         Describe = fun _ -> testInvocation
         DescribeResource = fun _ _ -> testInvocation
         Answers = fun _ -> Outstanding
         ReplyKind = fun _ -> TestReply
-        Decide = Decide.allowAll
+        Decide = decide
         Clock = countingClock ()
         Seed = 1UL
         Fuel = Fuel.defaults
@@ -132,20 +133,14 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         DrainEnded = ignore
     }
 
+    let clock () =
+        clockReads <- clockReads + 1
+        options.Clock()
+
     let host: Host<'model, 'msg, 'effect, 'resource, 'view> = {
-        Clock =
-            fun () ->
-                clockReads <- clockReads + 1
-                options.Clock()
-        Seed = options.Seed
-        Render = views.Add
-        Schedule = fun continuation -> continuation ()
-        Report = reports.Add
-        Record = ignore
-        Decide = options.Decide
-        Fuel = options.Fuel
-        Queue = Queue.growing 16
-        OnTerminated = ignore
+        Host.create options.Decide clock options.Seed views.Add with
+            Report = reports.Add
+            Fuel = options.Fuel
     }
 
     let runtime = Runtime(comp, interpreter, host, flags)
@@ -225,12 +220,13 @@ type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
 module Harness =
 
-    /// A harness with the default options.
+    /// A harness with the default options, under the decision given.
     let start
+        (decide: Decide<'effect, 'resource>)
         (comp: Component<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
         (flags: 'flags)
         : Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view> =
-        Harness(comp, flags, HarnessOptions.defaults)
+        Harness(comp, flags, HarnessOptions.defaults decide)
 
     /// A harness with the options given.
     let startWith
