@@ -932,11 +932,30 @@
       }
     },
     {
+      "id": "approval-budget-on-both-hosts",
+      "level": "tested",
+      "statement": "A host's approval budget bounds how often one principal's steps are put to a person. Within its author's limit a step that needs approval parks as it does without a budget; past it the step is denied whole with the fixed reason Gate.ApprovalBudgetSpent, is not parked, and is reported and recorded as any refusal is. Another principal's count is untouched. A step allowed or denied outright, a preview and a step refused at Fuel.Parked cost nothing. A limit over a span of the host's clock recovers once the span has passed since an ask, and a limit for the session does not. A step already parked is still its approver's to answer. A host with no budget, or none for the principal, records the same steps with the same outcomes. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "The budget bounds how often a person is asked. It claims nothing about whether they read what they approve, or understood it. Tests over chosen inputs. It counts a principal as the host names it, so an agent given another id has another count; and it counts what reaches it, so a host that bounds its decision and hands no parked step to the budget has no bound. A budgeted decision reads its count as well as the proposal, so it does not meet decision-is-a-function, and no model carries the budget.",
+      "phase": "fuaran-core#960",
+      "evidence": {
+        "family": "Suite:GateLaws.cases",
+        "cases": [
+          "Phase 960: steps within an approval budget park as they do today, and the step past it is denied by name, whole, and not parked",
+          "Phase 960: one principal's spent budget leaves another's untouched",
+          "Phase 960: a step that puts nothing to a person costs nothing: allowed, denied outright, previewed, or refused at the parked bound",
+          "Phase 960: a budget over a span of the clock recovers when the span has passed",
+          "Phase 960: a host with no budget, or none for the principal, decides and records what it does today",
+          "Phase 960: a limit of no asks asks nobody, and a span that cannot pass counts every ask",
+          "Phase 960: a step noted twice is one ask"
+        ]
+      }
+    },
+    {
       "id": "decision-is-a-function",
       "level": "assumed",
       "class": "premise",
       "statement": "The step machine's model takes the decision as a parameter: a total function of the proposal — its effects, its starts and its stops. Phase 648 realises that parameter: the gate's decision (Authority.step_verdict, shipped as Gate.decide) is a total function of the proposal, which now carries the author, the clock as data and the grant presented, so what a gate reads of the host (time, generation, an approval) arrives in the proposal and nothing is read beside it.",
-      "boundary": "A premise of StepMachine.fst's theorems, met by construction by Gate.decide and by Decide.allowAll; a host's own Decide must be a function too, which nothing can check.",
+      "boundary": "A premise of StepMachine.fst's theorems, met by construction by Gate.decide and by Decide.allowAll; a host's own Decide must be a function too, which nothing can check. A decision under an ApprovalBudget is not one: it reads its count beside the proposal (approval-budget-on-both-hosts).",
       "phase": "fuaran-core#648",
       "evidence": {
         "assumption": "decide answers from the proposal and nothing else"
@@ -1017,6 +1036,19 @@
         "family": "Suite:SessionLaws.cases",
         "cases": [
           "t4: an effect sent again on restore is handed the placement it was first emitted under, its answer names it, and a restore of the restored log keeps it (Phase 789)"
+        ]
+      }
+    },
+    {
+      "id": "approval-budget-survives-restore",
+      "level": "tested",
+      "statement": "A budget counted from a session's log holds, for every principal, the count the session had when it stopped, with the times a span is measured from, though every field of the log is withheld; and a runtime restored from that log, its budget counting at the store, parks the asks that were left and denies the next. A step the restore cancels was still asked. The whole log, the restore included, gives the same count again and replays to the restored model. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "The count is the host's to carry: Log.restore does not call the host's own Record, so a host that does not count the log's parked steps at its store starts a fresh budget. A test over one chosen session and one component. A step recorded as lost carries no outcome and is not counted, and neither is a record compacted away before the budget read it.",
+      "phase": "fuaran-core#960",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "Phase 960: a session restored from its log holds the approval count it had, and goes on counting from it"
         ]
       }
     },

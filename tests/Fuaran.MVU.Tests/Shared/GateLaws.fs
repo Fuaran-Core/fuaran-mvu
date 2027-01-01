@@ -5,7 +5,8 @@
 /// host, a step with one refused effect performs nothing, a parked step commits with its grant and with nothing
 /// else, no message can approve, the author cannot approve, a kind's classes are the registered ones, the mount
 /// check, the grant's expiry and generation, the principal-to-actor mapping, the decision under two ceilings, and
-/// (Phase 900) that a principal who would need approval for a step cannot be the one who approves it.
+/// (Phase 900) that a principal who would need approval for a step cannot be the one who approves it, and (Phase 960)
+/// the approval budget: what it counts, what it denies and when it recovers.
 /// Host-neutral: one list, run on .NET and under Fable.
 module Fuaran.MVU.Tests.GateLaws
 
@@ -241,6 +242,68 @@ let private mutualApproval (g: Gate<Eff, NoResource>) (expect: string -> bool ->
             expect
                 (sprintf "decided under %A, %A cannot approve %A's save: %A" ceilings who author decided)
                 (refusedByApprover decided)
+
+/// What a run on a whole host shows: a budget is attached to a host, and the harness builds its own.
+type private BudgetRun = {
+    Runtime: Runtime<unit, int list, Msg, Eff, NoResource, int list>
+    Performed: ResizeArray<Eff>
+    Records: ResizeArray<StepRecord<Msg>>
+    Reports: ResizeArray<Report<Msg, Eff, NoResource>>
+    /// The host's clock: a test sets it.
+    Now: int64 ref
+}
+
+/// A started runtime over `gate` with at most `parked` steps waiting, on a host handed to `attach` last.
+let private runOn
+    (parked: int)
+    (attach: Host<int list, Msg, Eff, NoResource, int list> -> Host<int list, Msg, Eff, NoResource, int list>)
+    : BudgetRun =
+    let performed = ResizeArray<Eff>()
+    let records = ResizeArray<StepRecord<Msg>>()
+    let reports = ResizeArray<Report<Msg, Eff, NoResource>>()
+    let now = ref 1000L
+
+    let interpreter: Interpreter<Msg, Eff, NoResource> =
+        Interpreter.create
+            kinds
+            (fun effect -> {
+                Invocation = describe effect
+                Perform = fun _ -> Signal(fun () -> performed.Add effect)
+            })
+            (fun _ _ -> failwith "no resource")
+
+    let host: Host<int list, Msg, Eff, NoResource, int list> = {
+        Host.create (fun () -> now.Value) 1UL ignore with
+            Decide = Gate.decide gate
+            Record = records.Add
+            Report = reports.Add
+            Fuel = { Fuel.defaults with Parked = parked }
+    }
+
+    let runtime = Runtime(subject, interpreter, attach host, ())
+    runtime.Start()
+
+    {
+        Runtime = runtime
+        Performed = performed
+        Records = records
+        Reports = reports
+        Now = now
+    }
+
+/// A budget of one limit for the agent and, under its own limit, for the second agent; no one else has one.
+let private budgetFor (first: ApprovalLimit) (second: ApprovalLimit) : ApprovalBudget =
+    ApprovalBudget(fun principal ->
+        if principal = agent then Some first
+        elif principal = secondAgent then Some second
+        else None)
+
+/// The effect of dispatching a save of `n` by `author`: how many steps then wait, and the refusals so far.
+let private asking (run: BudgetRun) (author: Principal) (n: int) =
+    run.Runtime.Dispatch(Write n, author) |> ignore
+    run.Runtime.Parked.Length, run.Runtime.Refusals
+
+let private spent: Refusal<Eff> = Denied Gate.ApprovalBudgetSpent
 
 let cases: Case list = [
     case
@@ -829,4 +892,207 @@ let cases: Case list = [
                 parked with
                     Grant = Some(Grant.mint 1 parked secondAgent 1L gate.Generation)
             } = Deny "the grant has expired"))
+
+    case
+        "Phase 960: steps within an approval budget park as they do today, and the step past it is denied by name, whole, and not parked"
+        (fun expect ->
+            let budget = budgetFor (ApprovalLimit.PerSession 2) (ApprovalLimit.PerSession 2)
+            let run = runOn 256 budget.Attach
+            expect "the first step parks" (asking run agent 1 = (1, []))
+            expect "the second step parks" (asking run agent 2 = (2, []))
+            expect "both asks count" (budget.Count(agent, run.Now.Value) = 2)
+            let waiting = run.Runtime.Parked
+            let third = asking run agent 3
+
+            expect
+                (sprintf "the third is denied with the budget's reason and not parked: %A" third)
+                (third = (2, [ spent ]))
+
+            expect "the steps already waiting stay as they were" (run.Runtime.Parked = waiting)
+            expect "nothing of it is installed or performed" (run.Runtime.Model = [] && run.Performed.Count = 0)
+            expect "a denied step is no ask" (budget.Count(agent, run.Now.Value) = 2)
+
+            expect
+                "it is reported as any refusal is"
+                (match List.ofSeq run.Reports with
+                 | [ StepRefused(Step e, Denied reason) ] -> e.Msg = Write 3 && reason = Gate.ApprovalBudgetSpent
+                 | _ -> false)
+
+            expect
+                "and recorded as any refusal is"
+                ((Seq.last run.Records).Outcome = Refused("denied: " + Gate.ApprovalBudgetSpent))
+
+            // The budget bounds the asking, never the answer: the steps put to a person are still theirs to approve.
+            expect
+                "a step that parked within the budget still commits with its grant"
+                (run.Runtime.Approve(Gate.grant gate waiting.[0] approver 5000L)
+                 && run.Runtime.Model = [ 1 ])
+
+            expect "and one may be rejected" (run.Runtime.Reject waiting.[1].Id)
+
+            // A decision that still asks with a grant in hand is the runtime's to refuse, under its own reason.
+            let granted = {
+                waiting.[1].Proposal with
+                    Grant = Some(Gate.grant gate waiting.[1] approver 5000L)
+            }
+
+            expect
+                "a step presented with a grant is not the budget's to deny"
+                (budget.Decide (fun _ -> NeedsApproval) granted = NeedsApproval
+                 && budget.Decide (fun _ -> NeedsApproval) waiting.[1].Proposal = Deny Gate.ApprovalBudgetSpent)
+
+            let fourth = asking run agent 4
+
+            expect
+                (sprintf "an ask is spent whatever became of the step: %A" fourth)
+                (fst fourth = 0 && List.last (snd fourth) = spent))
+    case "Phase 960: one principal's spent budget leaves another's untouched" (fun expect ->
+        let budget = budgetFor (ApprovalLimit.PerSession 1) (ApprovalLimit.PerSession 2)
+        let run = runOn 256 budget.Attach
+        asking run agent 1 |> ignore
+        expect "the agent's second is denied" (asking run agent 2 = (1, [ spent ]))
+        expect "the other agent's first parks" (asking run secondAgent 3 = (2, [ spent ]))
+        expect "and its second" (asking run secondAgent 4 = (3, [ spent ]))
+        expect "its third is denied under its own limit" (asking run secondAgent 5 = (3, [ spent; spent ]))
+
+        expect
+            "each has its own count"
+            (budget.Count(agent, run.Now.Value) = 1
+             && budget.Count(secondAgent, run.Now.Value) = 2))
+    case
+        "Phase 960: a step that puts nothing to a person costs nothing: allowed, denied outright, previewed, or refused at the parked bound"
+        (fun expect ->
+            let budget = budgetFor (ApprovalLimit.PerSession 1) (ApprovalLimit.PerSession 3)
+            let run = runOn 2 budget.Attach
+
+            for n in 1..3 do
+                run.Runtime.Dispatch(Ask n, agent) |> ignore
+
+            expect "the agent's model calls are allowed outright" (run.Performed.Count = 3)
+            run.Runtime.Dispatch(Post("evil.example", 1), agent) |> ignore
+
+            let policyReason =
+                match run.Runtime.Refusals with
+                | [ Denied reason ] -> reason
+                | _ -> ""
+
+            expect "a step the gate denies is denied" (policyReason <> "" && policyReason <> Gate.ApprovalBudgetSpent)
+
+            let preview () =
+                (run.Runtime.Preview(
+                    {
+                        At = run.Now.Value
+                        Sequence = run.Runtime.Sequence + 1L
+                        Seed = 1UL
+                    },
+                    Write 9,
+                    agent
+                ))
+                    .Decision
+
+            for _ in 1..3 do
+                expect "a preview within the budget says the step needs approval" (preview () = Some NeedsApproval)
+
+            expect "none of it counted" (budget.Count(agent, run.Now.Value) = 0)
+            expect "so the one ask is still there" (fst (asking run agent 4) = 1)
+
+            expect
+                "a preview past the budget says what the step would meet"
+                (preview () = Some(Deny Gate.ApprovalBudgetSpent))
+
+            run.Runtime.Dispatch(Post("evil.example", 2), agent) |> ignore
+
+            expect
+                "past the budget a policy's denial keeps its own reason"
+                (List.last run.Runtime.Refusals = Denied policyReason)
+
+            run.Runtime.Dispatch(Ask 5, agent) |> ignore
+            expect "and an allowed step is still allowed" (run.Performed.Count = 4)
+
+            expect "the other agent's first fills the two places" (fst (asking run secondAgent 6) = 2)
+            let atBound = asking run secondAgent 7
+
+            expect
+                "at the parked bound the step is refused as it is without a budget"
+                (fst atBound = 2
+                 && List.last (snd atBound) = Denied "2 steps already await approval, the most the host allows")
+
+            expect "and was put to nobody, so it does not count" (budget.Count(secondAgent, run.Now.Value) = 1))
+    case "Phase 960: a budget over a span of the clock recovers when the span has passed" (fun expect ->
+        let budget = budgetFor (ApprovalLimit.PerSpan(2, 100L)) (ApprovalLimit.PerSession 1)
+        let run = runOn 256 budget.Attach
+
+        let at (now: int64) (n: int) =
+            run.Now.Value <- now
+            let before = run.Runtime.Parked.Length
+            let after, refusals = asking run agent n
+            after = before + 1, List.length refusals
+
+        expect "parks at 1000" (at 1000L 1 = (true, 0))
+        expect "parks at 1040" (at 1040L 2 = (true, 0))
+        expect "denied at 1099, both asks inside the span" (at 1099L 3 = (false, 1))
+        expect "one ask counts at 1100" (budget.Count(agent, 1100L) = 1)
+        expect "parks at 1100: the first ask is a whole span old" (at 1100L 4 = (true, 1))
+        expect "denied at 1139" (at 1139L 5 = (false, 2))
+        expect "parks at 1140" (at 1140L 6 = (true, 2))
+        expect "no denied step was counted" (budget.Count(agent, 1140L) = 2)
+        expect "none counts once the span has passed over them all" (budget.Count(agent, 1240L) = 0)
+        run.Now.Value <- 9000L
+        expect "a budget for the session parks its one" (snd (asking run secondAgent 7) |> List.length = 2)
+        run.Now.Value <- 900000L
+        expect "and never recovers" (snd (asking run secondAgent 8) |> List.length = 3))
+    case
+        "Phase 960: a host with no budget, or none for the principal, decides and records what it does today"
+        (fun expect ->
+            let script (run: BudgetRun) =
+                for msg, author in
+                    [
+                        Write 1, agent
+                        Write 2, user
+                        Ask 3, agent
+                        Post("evil.example", 4), agent
+                        Write 5, agent
+                        Write 6, secondAgent
+                        Write 7, agent
+                    ] do
+                    run.Now.Value <- run.Now.Value + 1L
+                    run.Runtime.Dispatch(msg, author) |> ignore
+
+                run.Runtime.Approve(Gate.grant gate run.Runtime.Parked.Head approver 5000L)
+                |> ignore
+
+                run.Runtime.Reject run.Runtime.Parked.Head.Id |> ignore
+
+                List.ofSeq run.Records,
+                List.ofSeq run.Performed,
+                run.Runtime.Model,
+                run.Runtime.Refusals,
+                (run.Runtime.Parked |> List.map (fun p -> p.Id, p.Envelope))
+
+            let plain = script (runOn 3 id)
+            expect "no limit for anyone" (script (runOn 3 (ApprovalBudget(fun _ -> None).Attach)) = plain)
+
+            expect
+                "a limit no principal reaches"
+                (script (runOn 3 (budgetFor (ApprovalLimit.PerSession 3) (ApprovalLimit.PerSpan(1, 1L))).Attach) = plain))
+    case "Phase 960: a limit of no asks asks nobody, and a span that cannot pass counts every ask" (fun expect ->
+        for none in [ 0; -1 ] do
+            for limit in [ ApprovalLimit.PerSession none; ApprovalLimit.PerSpan(none, 100L) ] do
+                let run = runOn 256 (budgetFor limit limit).Attach
+                expect (sprintf "%A denies the first ask" limit) (asking run agent 1 = (0, [ spent ]))
+
+        for span in [ 0L; -5L ] do
+            let limit = ApprovalLimit.PerSpan(1, span)
+            let run = runOn 256 (budgetFor limit limit).Attach
+            expect (sprintf "%A allows one ask" limit) (asking run agent 1 = (1, []))
+            run.Now.Value <- 900000L
+            expect (sprintf "%A never recovers" limit) (asking run agent 2 = (1, [ spent ])))
+    case "Phase 960: a step noted twice is one ask" (fun expect ->
+        let budget = budgetFor (ApprovalLimit.PerSession 2) (ApprovalLimit.PerSession 2)
+        let run = runOn 256 budget.Attach
+        asking run agent 1 |> ignore
+        budget.Asked(agent, run.Runtime.Sequence, run.Now.Value)
+        expect "counted once" (budget.Count(agent, run.Now.Value) = 1)
+        expect "so the second still parks" (asking run agent 2 = (2, []))
+        expect "and the third does not" (asking run agent 3 = (2, [ spent ])))
 ]

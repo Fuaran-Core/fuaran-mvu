@@ -182,6 +182,13 @@ let private goesRed (what: string) (mutate: string -> string) =
         expect "the mutation took" (mutated <> ladderText.Value)
         expect "the checker refuses it" (not (check repoRoot mutated).IsEmpty))
 
+/// The approval budget's laws that a ladder text does not name. `check` refuses a cited case no family holds; this is
+/// the other direction, so a law cannot be added to the budget, or renamed, and its rows left behind.
+let private budgetLawsNotIn (text: string) : string list =
+    GateLaws.cases @ SessionLaws.cases
+    |> List.map (fun c -> c.Name)
+    |> List.filter (fun name -> name.StartsWith "Phase 960: " && not (text.Contains("\"" + name + "\"")))
+
 /// The ladder held to the tree, and the go-red fixtures beside it.
 let cases: Case list = [
     case "Proofs.Ladder: proofs.json agrees with this tree" (fun expect ->
@@ -199,4 +206,15 @@ let cases: Case list = [
         t.Replace("\"model\": \"proofs/KeyedDiff.fst\"", "\"model\": \"proofs/check.ps1\""))
     goesRed "an empty boundary" (fun t ->
         Regex.Replace(t, "\"boundary\": \"[^\"]+\"", "\"boundary\": \"\"", RegexOptions.None, TimeSpan.FromSeconds 5.0))
+    case
+        "Proofs.Ladder: the approval budget's rows name every law of it (go-red: a law taken out is missed)"
+        (fun expect ->
+            for name in budgetLawsNotIn ladderText.Value do
+                expect (sprintf "no row names %s" name) false
+
+            expect
+                "one name changed in the ladder is found"
+                (budgetLawsNotIn (
+                    ladderText.Value.Replace("Phase 960: a step noted twice", "Phase 960: a step noted thrice")
+                ) = [ "Phase 960: a step noted twice is one ask" ]))
 ]

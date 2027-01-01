@@ -2661,3 +2661,51 @@ proof-kit pin is its own pin and does not move with this one.
 The raise rides the draft and `<Version>` stays 0.6.0. Core 0.49.0 is a breaking release, and taking this package takes
 it, which is the class 0.5.0 carried by its dependencies alone (D41); the draft is already a breaking slot over
 `v0.5.1`, so nothing advances.
+
+## D49 — A session's approval budget: asks counted from the record, read by a wrapper around the decision (2027-01-01)
+
+An approval is worth what the approver's attention is worth, and an agent whose steps often need approval trains its
+user to approve. `Fuel.Parked` bounds how many steps wait at once and says nothing about how many a person is asked over
+a session. Phase 960 adds that bound: a limit per principal, and a denial by name past it.
+
+**An ask is a step recorded as parked.** The count is of `StepOutcome.Parked` records, under the step's author, at the
+time the step was accepted. So a step allowed or denied outright costs nothing, and neither does a step refused at
+`Fuel.Parked` or a boot step, which are put to nobody. What became of the ask does not matter: a step approved,
+rejected, found stale or cancelled by a restore was asked. The author is counted, as the host names it, and not a
+ceiling or the approver: authority follows authorship (D27.1).
+
+**The decision reads the count and the record moves it.** `ApprovalBudget.Decide` wraps the host's decision and changes
+one answer: a needs-approval, with no grant presented, past the author's limit, becomes `Deny Gate.ApprovalBudgetSpent`.
+The host's own denial is reported first, with its own reason, and a parked step is approved as before however much has
+been spent since. The runtime records a parked step before it decides the next, so the count is never one behind. The
+clock is the proposal's `At`, so a span is measured in the host's clock and no clock is read.
+
+**The count is the log's.** A session log already holds what is counted: each `Entry.Step` whose outcome is `Parked`,
+with its author and its stamp. None of the three passes the disclosure function, so a log that withholds every field
+still gives the count. `Asked` takes one of them. It is keyed by the step's sequence number, which a restore never uses
+again (D28.5), so a host may feed it the log, the store's appends and its own record in any combination and a step is one
+ask. `Log.restore` puts the session's sink in place of the host's `Record`, so after a restore `Attach` alone would count
+nothing: a host with a session counts at the store, as README.md shows and the session law does. Two limits follow. A
+step recorded as `Lost` names no outcome, and no replay passes it. A host that drops records by compacting them counts
+them first.
+
+**Consequences stated.** A budgeted decision is a function of the proposal and the count, not of the proposal alone, so
+it does not meet the premise `decision-is-a-function`, and no model carries the budget; its rows are `tested`, and the
+premise's row says so. A replay retakes no decision (D28.4), so the count changes no replay. A limit is read at each
+decision, so a host may change it, and every ask is kept rather than only those a limit needs: two numbers for each step
+put to a person. A limit of zero or less asks nobody, as a `Fuel.Parked` of zero parks nothing; a span of zero or less
+never passes, because reading it as a span that is always over would turn a mistake in a limit into no limit.
+
+What lost:
+
+- **Counting in the decision.** `Runtime.Preview` calls the same function with a proposal nothing tells from a real one,
+  so a preview would spend the budget, and the count would not be the one the log gives.
+- **A field on `Fuel`, `Host` or `Gate`.** Each is a record a host may write in full, so a field is a breaking change,
+  and the two hooks the budget needs are fields of `Host` already.
+- **A policy in `Gate.Policy`.** A policy's answer is joined with the registry's and cannot see it, so it could not tell
+  a step that will park from one that is allowed.
+- **Cancelling the oldest waiting step to make room.** It would take away what an approver may be reading, as D34.4 found
+  for `Fuel.Parked`.
+
+The change is additive and rides the 0.7.0 draft. The laws were seen red first on .NET and under Fable against a budget
+that counts and denies nothing; the law that a host with no budget sees no change passed before and after, as its control.

@@ -367,6 +367,26 @@ let private busy (opts: SessionOptions<Msg>) (store: Store) =
     live.Emit(Tick 5)
     runtime, session, live
 
+/// Count for `budget` what `store` holds and what is appended to it: each step recorded as parked, under its author.
+let private counting (budget: ApprovalBudget) (store: Store) : Store =
+    let note (record: OpRecord<Entry>) =
+        match record.Op with
+        | Entry.Step({ Outcome = EntryOutcome.Parked _ } as step) ->
+            budget.Asked(step.Author, step.Stamp.Sequence, step.Stamp.At)
+        | _ -> ()
+
+    match store.Records() with
+    | Ok held -> List.iter note held
+    | Error e -> failwith e
+
+    {
+        store with
+            Append =
+                fun record ->
+                    store.Append record
+                    note record
+    }
+
 let cases: Case list = [
     case
         "t1: a replay under an interpreter that fails if asked to perform, and no clock, reproduces the model, its ids and its times"
@@ -871,6 +891,107 @@ let cases: Case list = [
             expect
                 (sprintf "a malformed commitment %A does not" presented)
                 (not (Commitment.opens key 7L path "value" presented))
+
+    case "Phase 960: a session restored from its log holds the approval count it had, and goes on counting from it"
+    <| fun expect ->
+        let helper = Agent("model", "7", "helper")
+        let other = Agent("model", "7", "other")
+
+        let limitOf principal =
+            if principal = helper then
+                Some(ApprovalLimit.PerSession 3)
+            elif principal = other then
+                Some(ApprovalLimit.PerSpan(2, 1_000L))
+            else
+                None
+
+        // Every field withheld: what the count is read from passes no disclosure.
+        let vault = Dictionary<string, string>()
+
+        let opts = {
+            options with
+                Disclose = fun _ _ -> Withheld
+                OnWithheld = fun field value -> vault.[field.Commitment] <- value
+        }
+
+        let reveal (field: WithheldField) =
+            match vault.TryGetValue field.Commitment with
+            | true, value -> Some value
+            | _ -> None
+
+        let durable = Store.inMemory ()
+        let budget = ApprovalBudget limitOf
+        let session = openSession opts (counting budget durable)
+        // Attached to the host as well as counted at the store: each step is noted twice and counted once.
+        let runtime =
+            Runtime(journal, Live().Interpreter, budget.Attach(hostFor session.Record), ())
+
+        runtime.Start()
+        runtime.Dispatch(Add "ask-1", helper) |> ignore
+        runtime.Dispatch(Add "plain", helper) |> ignore
+        runtime.Dispatch(Add "ask-2", other) |> ignore
+        runtime.Dispatch(Add "ask-3", helper) |> ignore
+        runtime.Dispatch(Add "ask-4", User "alice") |> ignore
+        runtime.Dispatch(Add "deny", helper) |> ignore
+        // One of the three is answered before the session stops; the rest are still waiting.
+        runtime.Reject runtime.Parked.Head.Id |> ignore
+
+        let counts (b: ApprovalBudget) (at: int64) =
+            [ helper; other; User "alice"; Host ] |> List.map (fun p -> b.Count(p, at))
+
+        same expect "the count before the stop" (counts budget 1_100L) [ 2; 1; 1; 0 ]
+
+        // A new process: a new budget over the same log, and a restore.
+        let again = ApprovalBudget limitOf
+        let store = counting again durable
+        same expect "the count from the log alone" (counts again 1_100L) (counts budget 1_100L)
+
+        same
+            expect
+            "and its times, for a span that has passed"
+            (counts again 5_000L, (counts again 5_000L).[1])
+            (counts budget 5_000L, 0)
+
+        match replayed opts reveal (records session) with
+        | Error(i, f) -> expect (sprintf "stopped at %d: %A" i f) false
+        | Ok folded ->
+            let resumed = openSession opts store
+
+            let restored =
+                Log.restore
+                    journal
+                    ()
+                    (Live().Interpreter)
+                    (again.Attach(hostFor ignore))
+                    {
+                        Idempotent = Set.empty
+                        Interrupted = fun _ -> None
+                    }
+                    resumed
+                    folded
+
+            restored.Start()
+            expect "the steps left waiting were cancelled" (restored.Model.Cancelled = 3)
+            same expect "a step cancelled by the restore was still asked" (counts again 1_100L) [ 2; 1; 1; 0 ]
+
+            restored.Dispatch(Add "ask-5", helper) |> ignore
+            expect "the one ask left parks" (restored.Parked.Length = 1)
+            restored.Dispatch(Add "ask-6", helper) |> ignore
+
+            expect
+                "the next is denied: the restore handed out no fresh budget"
+                (restored.Parked.Length = 1
+                 && List.last restored.Refusals = Denied Gate.ApprovalBudgetSpent)
+
+            // A third process reads the log the restore continued.
+            let third = ApprovalBudget limitOf
+            counting third durable |> ignore
+            same expect "the whole log, the restore included, gives the count" (counts third 1_100L) [ 3; 1; 1; 0 ]
+
+            match replayed opts reveal (records resumed) with
+            | Ok folded ->
+                expect "and it replays, the denial with it, to the restored model" (folded.Model = restored.Model)
+            | Error(i, f) -> expect (sprintf "the whole log stopped at %d: %A" i f) false
 ]
 
 #if !FABLE_COMPILER

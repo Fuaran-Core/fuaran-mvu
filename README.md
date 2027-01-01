@@ -163,6 +163,24 @@ that puts `ApprovalFor` on every principal, its human approvers included, leaves
 of everyone, ask through a host gate (`Gate.create`'s second argument): the grant lifts a host gate's ask, and a
 principal whose own restrictions neither ask nor refuse can approve.
 
+An approver who is asked too often stops reading, so a host can bound how often one principal's steps are put to a
+person. The budget counts asks, not steps: a step allowed outright costs nothing, and so does a preview. Past the
+limit a step that needs approval is denied whole, with the fixed reason `Gate.ApprovalBudgetSpent`, and is not parked.
+
+```fsharp
+let budget =
+    ApprovalBudget(fun principal ->
+        match principal with
+        | Agent _ -> Some(ApprovalLimit.PerSpan(10, 3_600_000L))   // ten asks in any hour; or PerSession 10
+        | _ -> None)                                               // no limit
+
+let runtime = Runtime(app, interpreter, budget.Attach { host with Decide = decide }, ())   // one budget per session
+```
+
+A budget bounds how often a person is asked. It does not make them read what they approve, and it does not show that
+they did. The best way to keep asks rare is a policy that allows the common case. A limit is per principal as the host
+names it, so an agent given a new id starts a new count. To carry the count across a restore, see the next section.
+
 ### A session log, replayed and restored
 
 Nothing is recorded unless the host attaches a sink. The log is a Core op-stream; the host decides what each field
@@ -171,6 +189,7 @@ memory: `Runtime.Log` is a ring of `Fuel.Log` records (1,024 by default; zero ke
 says how many it dropped, so the whole history is the sink's. Two more holdings are bounded by the
 fuel: at most `Fuel.Parked` steps await approval (256 by default; a step beyond it is denied), and `Runtime.Refusals`
 keeps the most recent `Fuel.Refusals` refusals (1,024 by default), counting the rest in `Runtime.RefusalsDropped`.
+An `ApprovalBudget`, where a host uses one, holds two numbers for each step it counted, for as long as the host keeps it.
 The rest grow with the host's own work, and no fuel limits them. The runtime holds one token for each effect whose
 reply is outstanding, until the reply arrives, its performer throws or the runtime terminates. It holds one entry for
 each resource the model asks for, whether running or held because its start threw. The queue of waiting messages is
@@ -196,6 +215,27 @@ let idempotent = Log.declareIdempotent interpreter [ "save" ] |> Result.defaultW
 let restored =
     Log.restore app () interpreter host { Idempotent = idempotent; Interrupted = fun e -> Some(Interrupted e) } session folded
 restored.Start()   // re-sends each outstanding save under its first placement; every other is answered `Interrupted`
+```
+
+An approval budget's count is in the log: it is the steps recorded as parked. `Log.restore` puts the session's sink in
+place of the host's own `Record`, so a host with both counts at the store, where every record arrives. A new budget over
+the same store then holds the count the session had, and a restore gives an agent no fresh one. It is safe to count a
+step at the store and through `Attach` too: a step is counted once. Hand `Log.restore` the attached host, whose
+decision the budget bounds.
+
+```fsharp
+/// The store a session with a budget is opened over, before a restore and after it.
+let counting (budget: ApprovalBudget) (store: Store) =
+    let note (record: OpRecord<Entry>) =
+        match record.Op with
+        | Entry.Step({ Outcome = EntryOutcome.Parked _ } as step) ->
+            budget.Asked(step.Author, step.Stamp.Sequence, step.Stamp.At)
+        | _ -> ()
+
+    store.Records() |> Result.defaultWith failwith |> List.iter note     // what the log already holds
+    { store with Append = fun record -> store.Append record; note record }
+
+let session = Session.Open(options, counting budget store) |> Result.defaultWith failwith
 ```
 
 ### Mounting in React
@@ -409,7 +449,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | Path | What it is |
 |---|---|
 | `src/Fuaran.MVU.Kernel/` | The kernel: `Drain.fs`, `Ring.fs`, `Diff.fs`. FSharp.Core only |
-| `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Composition.fs` (erased child composition), `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
+| `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Composition.fs` (erased child composition), `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry, the approval budget). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
 | `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |

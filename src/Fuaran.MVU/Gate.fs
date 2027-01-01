@@ -370,6 +370,13 @@ module Gate =
     [<Literal>]
     let ApproverCeilingRefuses = "the approver's ceiling refuses the step: "
 
+    /// The whole reason of a denial an `ApprovalBudget` gives (DECISIONS.md D49): the step needs approval, and its
+    /// author's steps have been put to a person as often as the host allows. A host or a component tells it from any
+    /// other denial by equality.
+    [<Literal>]
+    let ApprovalBudgetSpent =
+        "the approval budget is spent: this principal's steps have been put to a person as often as the host allows"
+
     /// Whether `approver`'s own restrictions ask approval for any invocation of a step, read with no grant in hand and
     /// the approver as the actor (DECISIONS.md D34.1). Its own are what `Restrictions` returns for it, so an ask from a
     /// gate on `Host` or from the `Policy` is not among them. Each restriction is read alone: joined, a restriction
@@ -476,3 +483,80 @@ module Gate =
         (expiresAt: int64)
         : Fuaran.MVU.Grant =
         Grant.mint parked.Id parked.Proposal approver expiresAt gate.Generation
+
+/// How often one principal's steps may be put to a person for approval (DECISIONS.md D49). What counts is an ask: a step
+/// parked for approval, at the time the step was accepted, whatever became of it. A limit of zero asks or less asks
+/// nobody.
+[<RequireQualifiedAccess>]
+type ApprovalLimit =
+    /// At most `asks` in the whole session, every restore of it included.
+    | PerSession of asks: int
+    /// At most `asks` within any `span` of the host's clock (milliseconds, as `Stamp.At` is): an ask counts until `span`
+    /// has passed since it. A span of zero or less never passes, so every ask of the session counts.
+    | PerSpan of asks: int * span: int64
+
+/// A session's approval budget (DECISIONS.md D49): the limit the host sets per principal, and the asks counted against
+/// it. Past its author's limit, a step that needs approval is denied with `Gate.ApprovalBudgetSpent` instead of parked.
+/// A step allowed or denied outright, a preview, and a step refused at `Fuel.Parked` ask nobody and cost nothing. It
+/// bounds how often a person is asked, and nothing about whether they read what they approve.
+///
+/// One budget serves one session. `Attach` puts it on a host. A session restored from its log needs a second step:
+/// `Log.restore` puts the session's sink in place of the host's `Record`, so the host counts each `Parked` entry at the
+/// store, with `Asked`: those the store already holds, and each one appended.
+[<Sealed>]
+type ApprovalBudget(limitOf: Principal -> ApprovalLimit option) =
+    // Each principal's asks: the sequence number of each step put to a person, and when the step was accepted.
+    let mutable asks: Map<Principal, Map<int64, int64>> = Map.empty
+
+    let asksOf (principal: Principal) : Map<int64, int64> =
+        asks |> Map.tryFind principal |> Option.defaultValue Map.empty
+
+    let countUnder (limit: ApprovalLimit option) (principal: Principal) (at: int64) : int =
+        match limit with
+        | Some(ApprovalLimit.PerSpan(_, span)) when span > 0L ->
+            asksOf principal |> Map.filter (fun _ asked -> at - asked < span) |> Map.count
+        | _ -> asksOf principal |> Map.count
+
+    /// How many asks count against `principal`'s limit when the host's clock reads `at`. For a principal with no limit,
+    /// every ask of the session.
+    member _.Count(principal: Principal, at: int64) : int =
+        countUnder (limitOf principal) principal at
+
+    /// Count one ask: the step of `principal` with this sequence number, accepted at `at`, was parked for approval. A
+    /// sequence number already counted for the principal is not counted again.
+    member _.Asked(principal: Principal, sequence: int64, at: int64) : unit =
+        asks <- asks |> Map.add principal (asksOf principal |> Map.add sequence at)
+
+    /// `inner` under the budget: a step `inner` says needs approval is denied once its author's limit is reached. Every
+    /// other answer, and every answer for a step presented with a grant, is `inner`'s. It reads the count and never
+    /// moves it, so a preview costs nothing; the count moves when the step is recorded as parked (`Attach`, `Asked`).
+    member _.Decide(inner: Decide<'effect, 'resource>) : Decide<'effect, 'resource> =
+        fun proposal ->
+            match inner proposal with
+            | NeedsApproval when proposal.Grant.IsNone ->
+                let limit = limitOf proposal.Author
+
+                match limit with
+                | Some(ApprovalLimit.PerSession most)
+                | Some(ApprovalLimit.PerSpan(most, _)) when countUnder limit proposal.Author proposal.At >= most ->
+                    Deny Gate.ApprovalBudgetSpent
+                | _ -> NeedsApproval
+            | decision -> decision
+
+    /// `host` under the budget: its decision bounded, and each step it records as parked counted before its own `Record`
+    /// is called.
+    member this.Attach
+        (host: Host<'model, 'msg, 'effect, 'resource, 'view>)
+        : Host<'model, 'msg, 'effect, 'resource, 'view> =
+        {
+            host with
+                Decide = this.Decide host.Decide
+                Record =
+                    fun step ->
+                        match step.Outcome with
+                        | StepOutcome.Parked _ ->
+                            this.Asked(StepOf.author step.Of, StepOf.sequence step.Of, StepOf.at step.Of)
+                        | _ -> ()
+
+                        host.Record step
+        }

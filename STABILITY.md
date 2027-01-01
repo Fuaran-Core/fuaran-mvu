@@ -32,6 +32,21 @@ change opens the next slot. No public signature moves.
 own restrictions do not ask for the class. A host that put `ApprovalFor` on every principal, its human approvers
 included, has no one left who can approve: move the ask to a host gate, passed to `Gate.create` in `hostGates`.
 
+### `Fuaran.MVU` — a session has an approval budget (Phase 960, `DECISIONS.md` D49) — additive
+
+- **New: `ApprovalLimit`** (`PerSession of asks`, `PerSpan of asks * span`) and **`ApprovalBudget`**, made from a
+  function that gives each principal its limit, or none. `Attach` puts the budget on a `Host`; `Decide` bounds a
+  decision alone; `Asked` counts one ask, for a host that restores from a log; `Count` reads the count.
+- **New: the literal `Gate.ApprovalBudgetSpent`**, the whole reason of the denial a budget gives. A step that needs
+  approval past its author's limit is denied with it and is not parked.
+- **No existing type or member changes**, and a host that attaches no budget behaves as it did.
+- **Claim level: tested**, on .NET and under Fable (`approval-budget-on-both-hosts` and
+  `approval-budget-survives-restore` in `proofs.json`). The budget bounds how often a person is asked. It claims
+  nothing about whether they read what they approve.
+
+**What a consumer does.** Nothing, unless it wants a budget. A host that has one and also restores sessions counts at
+the session's store: `Log.restore` does not call the host's own `Record`. README.md shows the few lines.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
