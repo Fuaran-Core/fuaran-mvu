@@ -847,13 +847,17 @@ module private Resourced =
             Interpreter = Linking.interpreter linking loader
         }
 
-    /// Both routes over children `ids`, each with its own probe; the linked route's loader answers at once.
-    let routes (ids: string list) : (Route * Probe) list = [
+    /// Both routes over children `ids` with the bodies `bodyOf` gives, each with its own probe; the linked route's loader
+    /// answers at once.
+    let routesOf (bodyOf: Probe -> string -> ChildBody<unit, Model>) (ids: string list) : (Route * Probe) list = [
         let p = probe ()
-        registered [ for id in ids -> ChildRegistration.ofBody (manifest id) (body p id) ], p
+        registered [ for id in ids -> ChildRegistration.ofBody (manifest id) (bodyOf p id) ], p
         let q = probe ()
-        linkedWith (fun id reply -> reply (Ok(body q id))) ids, q
+        linkedWith (fun id reply -> reply (Ok(bodyOf q id))) ids, q
     ]
+
+    /// Both routes over children `ids`, each with `body`.
+    let routes: string list -> (Route * Probe) list = routesOf body
 
     /// The host: it opens, shows, hides and drops children; its own `own` resource is listed beside theirs.
     let host (route: Route) : Component<unit, HostModel, HostMsg, HostEffect, HostResource, int> = {
@@ -2706,6 +2710,91 @@ let cases: Case list = [
                 (rt.Refusals = [ Unregistered "a:outside-its-key"; Unregistered "z:unregistered" ])
 
             expect "nothing started" (List.ofSeq probe.Log = [ "start own" ]))
+
+    case
+        "Phase 901: a child whose resource handler throws has the step that would start it refused, and its siblings run on"
+        (fun expect ->
+            let mutable throwing = true
+
+            // Child `b`'s handler throws while `throwing`; every other child's is the ordinary one.
+            let bodyOf (probe: Resourced.Probe) (id: string) =
+                let handler = Resourced.handlerOf (id + "/tick") probe id
+
+                ChildBody.erase
+                    Resourced.noEffect
+                    (fun key resource ->
+                        if id = "b" && throwing then
+                            failwith "the child's handler threw"
+
+                        handler key resource)
+                    Resourced.child
+
+            for route, probe in Resourced.routesOf bodyOf [ "a"; "b" ] do
+                let at what = route.Name + ": " + what
+                throwing <- true
+                let rt, reports = Resourced.run route probe
+
+                let wanted id =
+                    Resourced.modelOf route id rt.Model |> Option.map _.Wanted
+
+                for id in [ "a"; "b" ] do
+                    rt.Dispatch(Resourced.Open id, User "u") |> ignore
+                    rt.Dispatch(Resourced.Show id, User "u") |> ignore
+
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("t", 1)), User "u") |> ignore
+                let siblings = [ Resourced.keyOf "a" "t"; ResourceKey.constant "own" ]
+                let instances = siblings |> List.map rt.InstanceOf
+                let before = probe.Log.Count
+
+                let escaped =
+                    try
+                        rt.Dispatch(Resourced.send "b" (Resourced.Want("t", 1)), User "u") |> ignore
+                        None
+                    with ex ->
+                        Some ex.Message
+
+                expect (at (sprintf "nothing escapes the dispatch: %A" escaped)) escaped.IsNone
+
+                expect
+                    (at "that step is refused, with the child's own throw")
+                    (match rt.Refusals with
+                     | [ DescriptionThrew ex ] -> ex.Message = "the child's handler threw"
+                     | _ -> false)
+
+                expect
+                    (at "and reported once")
+                    (reports
+                     |> Seq.filter (fun r ->
+                         match r with
+                         | StepRefused(_, DescriptionThrew _) -> true
+                         | _ -> false)
+                     |> Seq.length = 1)
+
+                expect (at "the child's model is unchanged") (wanted "b" = Some Map.empty)
+                expect (at "nothing was started or stopped") (Resourced.since probe before = [])
+
+                expect
+                    (at "its sibling's instance and the host's own are the ones that ran before")
+                    (instances |> List.forall Option.isSome
+                     && siblings |> List.map rt.InstanceOf = instances)
+
+                (Resourced.emitter probe "a:t=1") "tick" (Resourced.Tick("t", 1))
+
+                expect
+                    (at "the sibling's events still reach it")
+                    (Resourced.modelOf route "a" rt.Model |> Option.map _.Ticks = Some [ "t", 1 ])
+
+                rt.Dispatch(Resourced.send "a" (Resourced.Want("u", 2)), User "u") |> ignore
+                expect (at "and it starts another") (Resourced.since probe before = [ "start a:u=2" ])
+
+                throwing <- false
+                rt.Dispatch(Resourced.send "b" (Resourced.Want("t", 1)), User "u") |> ignore
+
+                expect
+                    (at "once its handler answers, the child's resource starts")
+                    (Resourced.since probe before = [ "start a:u=2"; "start b:t=1" ])
+
+                expect (at "no other step was refused") (rt.Refusals.Length = 1))
 
     case "a throw in one child's Resources is not contained: the host's plan for that step is empty" (fun expect ->
         let probe = Resourced.probe ()

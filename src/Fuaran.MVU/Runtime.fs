@@ -386,6 +386,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         | UpdateThrew ex -> "update threw: " + ex.Message
         | ChainTooLong limit -> sprintf "chain longer than %d" limit
         | Unregistered kind -> "unregistered kind: " + kind
+        | DescriptionThrew ex -> "description threw: " + ex.Message
         | Refusal.PerformerThrew(_, ex) -> "performer threw: " + ex.Message
         | Stale -> "stale"
         | Rejected -> "rejected"
@@ -549,7 +550,8 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
     /// Describe a chain's effects and the plan's starts through the interpreter, before anything of the step commits:
     /// each effect with its handler, and the proposal the host decides, with no grant presented. The step is refused
-    /// whole on a kind the interpreter has not registered, whose reply could not be authored (rule 2).
+    /// whole on a kind the interpreter has not registered, whose reply could not be authored (rule 2), and on a throw
+    /// from the interpreter, whose handlers may be a loaded child's and not the host's own (DECISIONS.md D52).
     let describe
         (author: Principal)
         (sequence: int64)
@@ -557,26 +559,29 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         (chain: Chain<'model, 'effect>)
         (plan: ResourceDiff.Plan<ResourceKey, 'resource>)
         : Result<(Handled<'msg> * 'effect) list * Proposal<'effect, 'resource>, Refusal<'effect>> =
-        let handled = chain.Effects |> List.map (fun e -> interpreter.Effect e, e)
+        try
+            let handled = chain.Effects |> List.map (fun e -> interpreter.Effect e, e)
 
-        let proposal = {
-            Author = author
-            Sequence = sequence
-            At = at
-            Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
-            Starts =
-                plan.Starts
-                |> List.map (fun (key, r) -> key, (interpreter.Resource key r).Invocation, r)
-            Stops = plan.Stops
-            Grant = None
-        }
+            let proposal = {
+                Author = author
+                Sequence = sequence
+                At = at
+                Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
+                Starts =
+                    plan.Starts
+                    |> List.map (fun (key, r) -> key, (interpreter.Resource key r).Invocation, r)
+                Stops = plan.Stops
+                Grant = None
+            }
 
-        let unregistered (invocation: Invocation) =
-            (Interpreter.tryKind invocation.Kind interpreter).IsNone
+            let unregistered (invocation: Invocation) =
+                (Interpreter.tryKind invocation.Kind interpreter).IsNone
 
-        match Proposal.invocations proposal |> List.tryFind unregistered with
-        | Some invocation -> Error(Unregistered invocation.Kind)
-        | None -> Ok(handled, proposal)
+            match Proposal.invocations proposal |> List.tryFind unregistered with
+            | Some invocation -> Error(Unregistered invocation.Kind)
+            | None -> Ok(handled, proposal)
+        with ex ->
+            Error(DescriptionThrew ex)
 
     /// Decide a computed chain as a unit (rules 7 to 10): allow commits, needs-approval parks, deny refuses.
     let decide (step: StepOf<'msg>) (chain: Chain<'model, 'effect>) =
@@ -852,7 +857,8 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         result
 
     /// What `msg` would do on the current model under `stamp`: the chain, the proposal and the decision,
-    /// nothing performed or installed. Reads no clock.
+    /// nothing performed or installed. A step whose description is refused (an unregistered kind, or a throw from the
+    /// interpreter) answers a denial with that reason and no proposal. Reads no clock.
     member _.Preview(stamp: Stamp, msg: 'msg, author: Principal) : Preview<'model, 'msg, 'effect, 'resource> =
         match Chain.compute comp.Update stamp host.Fuel.Chain model msg with
         | Computed chain ->

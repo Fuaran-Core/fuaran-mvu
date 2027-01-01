@@ -1179,7 +1179,7 @@
     {
       "id": "step-machine-boundary",
       "level": "policy",
-      "statement": "What the step machine's model does not cover and the rule tests do: the boot (paint, then Init's steps as the host's step, then the drain), the identity skip, Resources throwing, a start that throws (held and reported through Lost), the interpreter's DrainEnded hook, envelopes accepted synchronously inside a step, the rejection of a parked step, the approval's lookup of the parked step by the grant and its single use (the decision an approval is held to, the stale check and the grant's expiry and generation are the gate's model's, gate-grant-covers-one-step), the stamp and the seed function, and, from fuaran-core#789, the check of a reply's message kind against its kind's Replies at acceptance (an answer or a resource event of a kind not declared is refused as ReplyUndeclared) and the placement a performer is handed (its step's sequence number and its position, kept across a restore). The model has no performer, no reply delivery, no message kinds and no reply tokens, so neither is on the proved rung. Each is named here so its absence from the proved rows is read as a boundary, not a claim that failed.",
+      "statement": "What the step machine's model does not cover and the rule tests do: the boot (paint, then Init's steps as the host's step, then the drain), the identity skip, Resources throwing, a throw while a step is described (fuaran-core#901: the model takes no interpreter, and the step it refuses makes the transition of a denied one), a start that throws (held and reported through Lost), the interpreter's DrainEnded hook, envelopes accepted synchronously inside a step, the rejection of a parked step, the approval's lookup of the parked step by the grant and its single use (the decision an approval is held to, the stale check and the grant's expiry and generation are the gate's model's, gate-grant-covers-one-step), the stamp and the seed function, and, from fuaran-core#789, the check of a reply's message kind against its kind's Replies at acceptance (an answer or a resource event of a kind not declared is refused as ReplyUndeclared) and the placement a performer is handed (its step's sequence number and its position, kept across a restore). The model has no performer, no reply delivery, no message kinds and no reply tokens, so neither is on the proved rung. Each is named here so its absence from the proved rows is read as a boundary, not a claim that failed.",
       "boundary": "A boundary statement.",
       "phase": "fuaran-core#647",
       "evidence": {
@@ -1208,6 +1208,23 @@
           "t5: a withheld field replays through the host's vault, and only to the value its commitment opens to",
           "t5: the disclosure function is handed every field: the message's, an answer's kind, a resource key, a reason and a grant's request",
           "t5: the commitment's HMAC-SHA-256 meets RFC 4231, and a short key is refused"
+        ]
+      }
+    },
+    {
+      "id": "description-throw-refuses-step",
+      "level": "tested",
+      "statement": "A throw from the interpreter while it describes a step, from its Effect or from its Resource for a start, refuses that step whole: the model is unmoved, nothing of the step is performed or started, and the refusal (Refusal.DescriptionThrew) is held, recorded, reported and told to the interpreter once. An envelope queued behind it runs in the same drain, which renders once. A dispatch, the boot and an approval take the same path, the approval with its grant on the record and spent; a preview answers a denial and records nothing. A resource that throws in its start, after the step committed, is held and reported as lost, and refuses nothing.",
+      "boundary": "Tests over chosen inputs, on .NET and under Fable from one list. The step machine's model takes no interpreter, so the throw is outside it (step-machine-boundary). What a host's own decision, report, record or render throws is not held, and is not claimed.",
+      "phase": "fuaran-core#901",
+      "evidence": {
+        "family": "Suite:RuntimeLaws.cases",
+        "cases": [
+          "Phase 901: a description that throws refuses its step alone: recorded, reported and told once, and the envelope queued behind it runs in the same drain, which renders once",
+          "Phase 901: a description that throws when a parked step is approved refuses it with its grant on the record, and the grant is spent",
+          "Phase 901: a preview of a step whose description throws answers a denial, and records, reports and tells nothing",
+          "Phase 901: a boot step whose description throws is refused, not thrown, on a fresh boot and a resumed one: the model stays painted and the next step runs",
+          "Phase 901: a resource described before the commit and throwing in its start is still a held start, reported as lost, and no refusal"
         ]
       }
     },

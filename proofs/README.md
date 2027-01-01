@@ -118,8 +118,9 @@ tested), the guidance text, the destination as a field, the runtime's lookup of 
 last section and the ladder's `gate-grant-covers-one-step` boundary. `ArrayRing` is the exception to the first
 sentence: it opens Pulse's library and F\*'s machine integers beside `FixedRing`, and its extraction names none of
 them (an array, two reference cells, `uint32`), so the stand-in is unchanged.
-What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a held
-start, the `DrainEnded` hook, envelopes accepted synchronously inside a step, approval and rejection of
+What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a throw while a
+step is described (`description-throw-refuses-step`), a held start, the `DrainEnded` hook, envelopes accepted
+synchronously inside a step, approval and rejection of
 parked steps, the stamp, the check of a reply's message kind against its kind's `Replies` (a refusal as
 `ReplyUndeclared`) and the placement a performer is handed — is the ladder's `step-machine-boundary` row, and
 each is a case of the `RuntimeLaws` family. The model has no performer, no reply delivery, no message kinds and

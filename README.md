@@ -86,6 +86,11 @@ let effect (Save note) : Handled<Msg> =
             Reply(fun deliver -> store.Save(key, note, fun () -> deliver "Saved" (Saved note.Id))) }
 ```
 
+The runtime calls `effect` to describe the step before it decides it, and performs nothing until the step commits. If
+`effect` itself throws there, or the function that describes a resource does, the step is refused whole as
+`Refusal.DescriptionThrew`: it is recorded and reported, the interpreter's `Refused` may answer it with a message, and the
+next queued message runs.
+
 ### A long job that streams and then ends
 
 An effect has one answer or none, so a job that reports as it goes (a model call, an import, a cell of code) is a
@@ -468,7 +473,8 @@ Each child's key is listed under its id (`ResourceKey.prefix "clock" (ResourceKe
 children's equal descriptions are two instances, and a child initialised again restarts what it lists. The composed
 interpreter (`Composition.interpreter` or `Linking.interpreter`) starts each one through its child's own handler,
 handed the child's own key; an event from it reaches the incarnation that listed it, and one from a stopped instance
-is refused. A throw in one child's `Resources` is not contained: the host's plan for that step is empty, as for any
+is refused. A handler that throws when it is asked for its resource has that step refused, and the other children's
+resources run on. A throw in one child's `Resources` is not contained: the host's plan for that step is empty, as for any
 `Resources` that throws (`STABILITY.md`).
 
 ## Running
