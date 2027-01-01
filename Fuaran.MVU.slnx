@@ -9,6 +9,9 @@
     <Project Path="src/Fuaran.MVU.Remote/Fuaran.MVU.Remote.fsproj" />
     <Project Path="src/Fuaran.MVU.EventSourcing/Fuaran.MVU.EventSourcing.fsproj" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/SeatBooking/Idl/SeatBooking.Idl.fsproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Fuaran.MVU.Tests/Fuaran.MVU.Tests.fsproj" />
     <Project Path="tests/Fuaran.MVU.Tests/Fable/Fuaran.MVU.Tests.Fable.fsproj" />

@@ -42,6 +42,13 @@
          binding of a hash-chained record to a store. No store beyond the library's memory store is referenced. -->
     <PackageVersion Include="Fuaran.StreamStore" Version="$(FuaranStreamStoreVersion)" />
     <PackageVersion Include="Fuaran.StreamStore.Bound" Version="$(FuaranStreamStoreVersion)" />
+    <!-- The SeatBooking sample (samples/SeatBooking, Phase 875, DECISIONS.md D55) and the suite that runs it, and no
+         package: Core's interface-definition language and its generator, which the sample's events are declared in, and the
+         SQLite store its scenarios also run on. -->
+    <PackageVersion Include="Fuaran.Core.Wire" Version="$(FuaranCoreVersion)" />
+    <PackageVersion Include="Fuaran.Core.Idl" Version="$(FuaranCoreVersion)" />
+    <PackageVersion Include="Fuaran.Core.Idl.Codegen" Version="$(FuaranCoreVersion)" />
+    <PackageVersion Include="Fuaran.StreamStore.Sqlite" Version="$(FuaranStreamStoreVersion)" />
     <!-- TEST-ONLY. -->
     <PackageVersion Include="Expecto" Version="10.2.3" />
   </ItemGroup>
