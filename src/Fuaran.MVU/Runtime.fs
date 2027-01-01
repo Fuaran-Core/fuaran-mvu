@@ -386,11 +386,11 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         | UpdateThrew ex -> "update threw: " + ex.Message
         | ChainTooLong limit -> sprintf "chain longer than %d" limit
         | Unregistered kind -> "unregistered kind: " + kind
-        | DescriptionThrew ex -> "description threw: " + ex.Message
         | Refusal.PerformerThrew(_, ex) -> "performer threw: " + ex.Message
         | Stale -> "stale"
         | Rejected -> "rejected"
         | Cancelled -> "cancelled"
+        | DescriptionThrew ex -> "description threw: " + ex.Message
 
     /// Accept the message a hook of the interpreter answered with, if it answered: authored by the host, its cause the
     /// step the hook was told about.

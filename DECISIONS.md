@@ -2973,7 +2973,7 @@ held and told through `Lost` (rule 19), and a law keeps the two apart.
 
 **The case carries the exception and nothing else.** Which effect or resource threw is in the exception if the handler
 put it there. The type has a parameter for the effect and none for the resource, so naming the resource would change the
-type's arity and break every mention of it, not only the matches.
+type's arity and break every mention of it, not only the matches. It is declared last, so no other case's tag moves.
 
 **The model.** The step machine's model stands outside the throw and covers what follows it. It takes no interpreter: the
 decision is a function of the effects, the starts and the stops, so nothing in it can throw, as with `update`

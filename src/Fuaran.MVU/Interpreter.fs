@@ -118,9 +118,6 @@ type Refusal<'effect> =
     /// An effect of the step names a kind the interpreter has not registered, so its reply could not be
     /// authored.
     | Unregistered of kind: string
-    /// The interpreter threw while it described the step: its `Effect`, for an effect of the chain, or its `Resource`,
-    /// for a resource the step would start. The step had not committed, so nothing of it was performed or started.
-    | DescriptionThrew of exn
     /// A performer threw when the committed step's effect was handed over.
     | PerformerThrew of effect: 'effect * exn
     /// An approval arrived, the chain was computed again, and its effects or plan no longer matched.
@@ -129,6 +126,9 @@ type Refusal<'effect> =
     | Rejected
     /// A parked step was resolved as cancelled by termination.
     | Cancelled
+    /// The interpreter threw while it described the step: its `Effect`, for an effect of the chain, or its `Resource`,
+    /// for a resource the step would start. The step had not committed, so nothing of it was performed or started.
+    | DescriptionThrew of exn
 
 /// Why the runtime did not accept an envelope; the producer is told.
 type NotAccepted =
