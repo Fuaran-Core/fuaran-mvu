@@ -38,6 +38,7 @@
     <Compile Include="../../../src/Fuaran.MVU.Session/Session.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Harness.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Law.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.Testing/Audit.fs" />
     <Compile Include="../../../proofs/oracle/Drain.fs" />
     <Compile Include="../../../proofs/oracle/FixedRing.fs" />
     <Compile Include="../../../proofs/oracle/KeyedDiff.fs" />
@@ -59,6 +60,7 @@
     <Compile Include="../Shared/SessionLaws.fs" />
     <Compile Include="../Shared/CompositionLaws.fs" />
     <Compile Include="../Shared/RunLaws.fs" />
+    <Compile Include="../Shared/AuditLaws.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
   <ItemGroup>

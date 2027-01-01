@@ -1115,14 +1115,65 @@
       }
     },
     {
+      "id": "performer-classes-audited",
+      "level": "tested",
+      "statement": "Where an application's tests run the performer audit of Fuaran.MVU.Testing, a performer that reaches a wrapped capability of a class its kind does not declare fails, named by the kind and the class. The audit performs each sample of an effect or a resource once, with the host's own interpreter built over capabilities that record their authority class, and charges what was recorded to the sample's kind: a resource's start and stop, a call made later while the audit is open, and a batch flushed when the drain ends included. A performer that keeps to its classes passes. A kind with no sample is reported as unaudited, and a sample that throws or names an unregistered kind is a failure. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "Evidence about the samples performed, and only in an application that runs the audit: the runtime does not run it, and a clean audit does not prove that a performer keeps to its kind. What the audit cannot see is performer-unwrapped-call, and one of these cases shows it passing such a call.",
+      "phase": "fuaran-core#957",
+      "evidence": {
+        "family": "Suite:AuditLaws.cases",
+        "cases": [
+          "Phase 957: a performer that touches a class its kind lacks fails, named by the kind and the class",
+          "Phase 957: performers that keep to their classes pass, and the classes they touched are reported",
+          "Phase 957: a kind with no sample is reported unaudited, never clean",
+          "Phase 957: a resource is audited as an effect is: its start, and its stop",
+          "Phase 957: a call made after the performance returned counts, until the audit is finished",
+          "Phase 957: a performer that batches and calls when the drain ends is charged with the call",
+          "Phase 957: a sample that throws, or names a kind nobody registered, is not clean",
+          "Phase 957: a wrapped capability answers as it did, and one that is not a function is touched by hand",
+          "Phase 957: a capability called while the interpreter is built is charged to every sample",
+          "Phase 957: a capability half applied when the interpreter is built is charged to the performer that finishes it",
+          "Phase 957: each sample is performed once, under a placement of its own",
+          "Phase 957: what the audit cannot see: a call that goes round the wrapped capability passes"
+        ]
+      }
+    },
+    {
+      "id": "standard-kinds-keep-their-classes",
+      "level": "tested",
+      "statement": "Each of the fourteen standard kinds of Fuaran.MVU.Browser is audited over a stand-in for the DOM, and its performer touches the classes the kind declares and no other. The audit fails when any one class is taken from any one kind. Pass on .NET and under Node.",
+      "boundary": "The class of each member of the DOM is this package's own statement (BrowserHost.touching), which nothing checks against a browser. The performers run over a stand-in, so what a browser does when it is called is not covered. An application's own kinds are its own to audit.",
+      "phase": "fuaran-core#957",
+      "evidence": {
+        "family": "Suite:BrowserLaws.cases",
+        "cases": [
+          "Phase 957: every standard kind's performer touches the classes the kind declares, and no other",
+          "Phase 957: the audit fails when any one class is taken from any one standard kind",
+          "Phase 957: a standard kind's performer that reaches another class fails, by name",
+          "Phase 957: a DOM that reports its classes answers as the one it was given"
+        ]
+      }
+    },
+    {
+      "id": "performer-unwrapped-call",
+      "level": "assumed",
+      "class": "premise",
+      "statement": "The performer audit sees a call only through a capability the host's test wrapped. A performer that reaches the network or a store without going through a wrapped capability passes the audit, and so does one that does it only on a path no sample takes, or after the audit is finished. That a capability was wrapped under the class it has is the test's own statement.",
+      "boundary": "Nothing in this repository finds an unwrapped call. The gate's rows take each kind's declared classes as given, so where this premise fails a step is decided on the wrong classes and every proof still holds.",
+      "phase": "fuaran-core#957",
+      "evidence": {
+        "assumption": "every capability a performer reaches is one the audit wrapped, under the class it has, on a path a sample takes"
+      }
+    },
+    {
       "id": "performer-is-the-hosts",
       "level": "assumed",
       "class": "premise",
-      "statement": "The step machine's model records each effect handed over and nothing of what the performer does with it, and models a reply as an envelope accepted through a one-shot token. That a performer does what its kind says, answers at most once and never answers into the step that emitted it is the host's.",
+      "statement": "The step machine's model records each effect handed over and nothing of what the performer does with it, and models a reply as an envelope accepted through a one-shot token. That a performer answers at most once and never answers into the step that emitted it is the host's. So is that it does the work its kind is for, and that the kind's determinism sources are the ones it reads. The authority classes it touches are performer-classes-audited, as far as an audit sees them.",
       "boundary": "Not expressible as a theorem; the harness's scripted interpreter and the differential's signal performers discharge it in the tests.",
       "phase": "fuaran-core#647",
       "evidence": {
-        "assumption": "a performer behaves as its registered kind declares"
+        "assumption": "a performer answers at most once and never into its own step, and does the work its kind is registered for"
       }
     },
     {

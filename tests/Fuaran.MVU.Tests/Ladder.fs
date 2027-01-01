@@ -47,24 +47,32 @@ let private strings (e: JsonElement) (name: string) =
     | true, v when v.ValueKind = JsonValueKind.Array -> [ for x in v.EnumerateArray() -> x.GetString() ]
     | _ -> []
 
-/// The names of the cases a `tested` family holds, by family.
-let private casesOf (family: string) : string list option =
-    if family = "Proofs.Oracle" then
-        Some(List.map (fun (c: Case) -> c.Name) (Differential.cases @ StepDifferential.cases @ GateDifferential.cases))
-    elif family = "Suite:Laws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) Laws.cases)
-    elif family = "Suite:PortLaws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) PortLaws.cases)
-    elif family = "Suite:RuntimeLaws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) RuntimeLaws.cases)
-    elif family = "Suite:GateLaws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) GateLaws.cases)
-    elif family = "Suite:SessionLaws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) (SessionLaws.cases @ SessionLaws.dotnetCases))
-    elif family = "Suite:RemoteLaws.cases" then
-        Some(List.map (fun (c: Case) -> c.Name) RemoteTests.cases)
-    else
-        None
+/// The names of the browser package's laws, read from their source: they belong to another test host, which runs them.
+let private browserLaws =
+    lazy
+        (let source =
+            File.ReadAllText(Path.Combine(repoRoot, "tests", "Fuaran.MVU.Browser.Tests", "BrowserLaws.fs"))
+
+         [
+             for m in Regex.Matches(source, "\\bcase\\s+\"([^\"]+)\"") -> m.Groups[1].Value
+         ])
+
+/// Each family a `tested` row may name, with the names of the cases it holds.
+let private families: (string * Lazy<string list>) list =
+    let held (cases: Case list) =
+        lazy (cases |> List.map (fun c -> c.Name))
+
+    [
+        "Proofs.Oracle", held (Differential.cases @ StepDifferential.cases @ GateDifferential.cases)
+        "Suite:Laws.cases", held Laws.cases
+        "Suite:PortLaws.cases", held PortLaws.cases
+        "Suite:RuntimeLaws.cases", held RuntimeLaws.cases
+        "Suite:GateLaws.cases", held GateLaws.cases
+        "Suite:SessionLaws.cases", held (SessionLaws.cases @ SessionLaws.dotnetCases)
+        "Suite:AuditLaws.cases", held AuditLaws.cases
+        "Suite:RemoteLaws.cases", held RemoteTests.cases
+        "Suite:BrowserLaws.cases", browserLaws
+    ]
 
 /// The rosters of broken variants the differentials hold, each by the model its `tested` row names: the models whose
 /// proved rows it answers for, and its cases, each beside the row whose rule it breaks.
@@ -216,22 +224,23 @@ let check (root: string) (ladderText: string) : string list =
             | "tested" ->
                 let family = str ev "family" |> Option.defaultValue ""
 
-                match casesOf family with
+                match families |> List.tryFind (fun (name, _) -> name = family) with
                 | None ->
                     fail (
                         sprintf
-                            "%s: family %A is not one this tree holds (Proofs.Oracle, Suite:Laws.cases, Suite:PortLaws.cases, Suite:RuntimeLaws.cases, Suite:GateLaws.cases, Suite:SessionLaws.cases, Suite:RemoteLaws.cases)"
+                            "%s: family %A is not one this tree holds (%s)"
                             id
                             family
+                            (families |> List.map fst |> String.concat ", ")
                     )
-                | Some known ->
+                | Some(_, known) ->
                     let cases = strings ev "cases"
 
                     if cases.IsEmpty then
                         fail (sprintf "%s: a tested row names no cases" id)
 
                     for case in cases do
-                        if not (List.contains case known) then
+                        if not (List.contains case known.Value) then
                             fail (sprintf "%s: case %A is not in family %s" id case family)
 
                 match str ev "model" |> Option.bind (fun model -> Map.tryFind model rosters) with
@@ -272,12 +281,17 @@ let private extraction (relative: string) =
 let private kernelRing = extraction "src/Fuaran.MVU.Kernel/ArrayRing.fs"
 let private oracleRing = extraction "proofs/oracle/ArrayRing.fs"
 
-/// The approval budget's laws that a ladder text does not name. `check` refuses a cited case no family holds; this is
-/// the other direction, so a law cannot be added to the budget, or renamed, and its rows left behind.
-let private budgetLawsNotIn (text: string) : string list =
-    GateLaws.cases @ SessionLaws.cases
-    |> List.map (fun c -> c.Name)
-    |> List.filter (fun name -> name.StartsWith "Phase 960: " && not (text.Contains("\"" + name + "\"")))
+/// Those of a phase's laws that a ladder text does not name. `check` refuses a cited case no family holds; this is the
+/// other direction, so a law cannot be added to the phase's rows, or renamed, and the rows left behind.
+let private lawsNotIn (prefix: string) (laws: string list) (text: string) : string list =
+    laws
+    |> List.filter (fun name -> name.StartsWith prefix && not (text.Contains("\"" + name + "\"")))
+
+let private budgetLawsNotIn =
+    lawsNotIn "Phase 960: " (GateLaws.cases @ SessionLaws.cases |> List.map (fun c -> c.Name))
+
+let private auditLawsNotIn =
+    lawsNotIn "Phase 957: " ((AuditLaws.cases |> List.map (fun c -> c.Name)) @ browserLaws.Value)
 
 /// The ladder held to the tree, and the go-red fixtures beside it.
 let cases: Case list = [
@@ -301,6 +315,11 @@ let cases: Case list = [
         t.Replace(
             "Proofs.Oracle drain: the extracted model and DrainBuffer answer alike",
             "Proofs.Oracle drain: a case nobody wrote"
+        ))
+    goesRed "a case of another test host that its source does not hold" (fun t ->
+        t.Replace(
+            "the audit fails when any one class is taken from",
+            "the audit passes when any one class is taken from"
         ))
     goesRed "a row that names no roster where its differential holds one" (fun t ->
         t.Replace("\"roster\": {", "\"variants\": {"))
@@ -330,4 +349,16 @@ let cases: Case list = [
                 (budgetLawsNotIn (
                     ladderText.Value.Replace("Phase 960: a step noted twice", "Phase 960: a step noted thrice")
                 ) = [ "Phase 960: a step noted twice is one ask" ]))
+    case
+        "Proofs.Ladder: the performer audit's rows name every law of it (go-red: a law taken out is missed)"
+        (fun expect ->
+            for name in auditLawsNotIn ladderText.Value do
+                expect (sprintf "no row names %s" name) false
+
+            expect
+                "one name changed in the ladder is found"
+                (auditLawsNotIn (
+                    ladderText.Value.Replace("Phase 957: what the audit cannot see", "Phase 957: what the audit sees")
+                 )
+                 |> List.length = 1))
 ]

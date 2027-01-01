@@ -16,7 +16,7 @@ and an approval is a grant bound to one parked step as it was previewed. The ste
 held to an F\* model by a differential test on .NET and under Fable. `Fuaran.MVU.Session` is the optional session log: a host that
 attaches it records each decided step in a `Fuaran.Core` op-stream, under its own disclosure function, and can
 replay and restore the session; a host that attaches none records nothing and takes no code for it.
-`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
+`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on, and the audit that runs its performers against the classes their kinds declare. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
 prototype is not part of this repository; see [DECISIONS.md](DECISIONS.md) D4 and D31. What is promised, and at which level, is
 [`STABILITY.md`](STABILITY.md) and the claims ladder [`proofs.json`](proofs.json).
 
@@ -184,7 +184,46 @@ let runtime = Runtime(app, interpreter, budget.Attach host, ())   // one budget 
 
 A budget bounds how often a person is asked. It does not make them read what they approve, and it does not show that
 they did. The best way to keep asks rare is a policy that allows the common case. A limit is per principal as the host
-names it, so an agent given a new id starts a new count. To carry the count across a restore, see the next section.
+names it, so an agent given a new id starts a new count. To carry the count across a restore, see
+[A session log, replayed and restored](#a-session-log-replayed-and-restored).
+
+### Auditing a performer against its kind's classes
+
+The gate decides a step from the classes its kinds declare. Nothing in the runtime checks that a kind's performer keeps
+to them: a kind registered without `egress` whose performer makes a call out is decided wrongly, and every proof still
+holds. `Audit`, in `Fuaran.MVU.Testing`, lets an application's tests check it. The test wraps each capability the
+performers use under its class, builds the application's own interpreter over them, and gives a sample of each effect
+and each resource.
+
+```fsharp
+open Fuaran.MVU.Testing
+
+// `interpreterOver` is the application's own; `send` and `save` are a test's stand-ins for what it calls.
+let audited =
+    Audit.run
+        (fun recorder ->
+            interpreterOver { Send = recorder.Wrap("egress", send); Save = recorder.Wrap("writes", save) })
+        [ SaveNote "n1"; Publish "n1" ]                  // a sample of each effect
+        [ ResourceKey.constant "feed", Feed ]            // and of each resource, with its key
+
+Audit.failures audited   // empty is a pass
+// "notes/save: its performer touched the class egress, which the kind does not declare"
+// "notes/share: unaudited, no sample of it was performed"
+```
+
+A kind with no sample is reported as unaudited, never as clean. A performer that makes its later calls after it has
+returned, as one built on promises does, is audited with `Audit.start`: let those calls happen, then call `Finish`.
+
+**What the audit cannot see.** It sees a call only through a capability the test wrapped. A performer that opens its own
+connection, or holds the store itself, passes. So does one whose samples do not take the path that makes the call. And
+the audit believes the class a capability was wrapped under. A capability left unwrapped shows as a class the kind
+declares and its performer never touched, which is no failure: compare `Touched` with `Declared` in the answer to find
+it. A clean audit is evidence about the samples, not a proof
+about the performer. `proofs.json` keeps the two apart: `performer-classes-audited` is tested, and
+`performer-unwrapped-call` is assumed.
+
+The kinds of `Fuaran.MVU.Browser` are audited in this repository. An application that embeds them wraps its DOM in one
+call, `BrowserHost.touching recorder.Touch dom`, which knows the class of each of the DOM's members.
 
 ### A session log, replayed and restored
 
@@ -460,10 +499,10 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
 | `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the threads check). `Fuaran.MVU` and FSharp.Core |
-| `src/Fuaran.MVU.Testing/` | The harness over a scripted interpreter (`Harness.fs`) and the laws (`Law.fs`). No test framework |
-| `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the three differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
+| `src/Fuaran.MVU.Testing/` | The harness over a scripted interpreter (`Harness.fs`), the laws (`Law.fs`) and the audit of a host's performers against their kinds' classes (`Audit.fs`). No test framework |
+| `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the performer audit's laws (`Shared/AuditLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the three differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
 | `tests/Fuaran.MVU.React.Tests/` | The React adapter's laws against a stand-in for React and the DOM, on .NET and under Node; and the negative build a governed admission of an element view must fail |
-| `tests/Fuaran.MVU.Browser.Tests/` | The browser package's laws: the standard effects as values, each performer against a stand-in for the DOM, the gate's refusals and the browser host, on .NET and under Node; under Node, the live binding against stubbed globals |
+| `tests/Fuaran.MVU.Browser.Tests/` | The browser package's laws: the standard effects as values, each performer against a stand-in for the DOM, each audited against its kind's classes, the gate's refusals and the browser host, on .NET and under Node; under Node, the live binding against stubbed globals |
 | `tests/Fuaran.MVU.Tests/Node/` | The same laws and differentials, transpiled with Fable and run under Node |
 | `tests/Fuaran.MVU.Tests/Fable/` | The proof leg's Fable oracle: the extracted models over the derived support stand-in, fingerprinted across hosts |
 | `proofs/` | The models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`, `StepChain.fst`, `StepMachine.fst`, `Authority.fst`, `ArrayRing.fst`), the proof leg (`check.ps1`, `modules.json`, `proofs-kit.json`) and the committed oracle the prover writes (`oracle/`) |

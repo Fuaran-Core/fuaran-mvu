@@ -2,21 +2,23 @@
 <!--
     Fuaran.MVU.Testing: what an application's tests use. The harness over a scripted interpreter (Harness.fs:
     effects recorded as values and answered from a table or by the test, resources recorded and emitted
-    through, every view kept) and the laws (Law.fs: determinism, replay). It takes no test framework: each law
-    answers its failures as sentences, which any framework on either host reports. Phase 647. References
-    Fuaran.MVU and FSharp.Core only.
+    through, every view kept), the laws (Law.fs: determinism, replay) and the performer audit (Audit.fs: the host's own
+    performers run over capabilities that record their authority class, against what each kind declares, Phase 957). It
+    takes no test framework: each law, and the audit, answers its failures as sentences, which any framework on either
+    host reports. Phase 647. References Fuaran.MVU and FSharp.Core only.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <PackageId>Fuaran.MVU.Testing</PackageId>
-    <Description>Fuaran.MVU.Testing: the test harness for Fuaran.MVU components — a runtime over a scripted interpreter that records effects as values and answers them from a table, records resources and emits through them — and the determinism and replay laws. No test framework dependency.</Description>
+    <Description>Fuaran.MVU.Testing: the test harness for Fuaran.MVU components — a runtime over a scripted interpreter that records effects as values and answers them from a table, records resources and emits through them — the determinism and replay laws, and the audit of a host's performers against the authority classes their kinds declare. No test framework dependency.</Description>
     <PackageTags>fsharp;fable;mvu;testing</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Harness.fs" />
     <Compile Include="Law.fs" />
+    <Compile Include="Audit.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Fuaran.MVU/Fuaran.MVU.fsproj" />

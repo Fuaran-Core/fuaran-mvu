@@ -78,7 +78,8 @@ module HarnessOptions =
 /// The test harness: a runtime over a scripted interpreter. Effects are recorded as values and answered
 /// from the options' table or by the test; resources are recorded as started and stopped, and the test
 /// emits through a running instance; every rendered view is kept. A whole session runs on .NET or under
-/// Fable with no host and no waiting. The stamp a direct `Update` call reads is the test's (`Stamp.forTest`);
+/// Fable with no host and no waiting. No performer of the application runs, so a session here says nothing about one:
+/// `Audit` runs them. The stamp a direct `Update` call reads is the test's (`Stamp.forTest`);
 /// the stamps the runtime fixes come from the options' clock and seed.
 [<Sealed>]
 type Harness<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equality and 'resource: equality>

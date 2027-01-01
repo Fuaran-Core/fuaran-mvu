@@ -259,6 +259,31 @@ let private every: StandardEffect list = [
     After("soon", 50)
 ]
 
+let private resources: (ResourceKey * StandardResource) list = [
+    ResourceKey.constant "tick", Every("tick", 1000)
+    ResourceKey.constant "address", Location "address"
+]
+
+/// An audit of the standard performers over the stand-in, as `change` leaves the interpreter, held open until every
+/// task has run, every interval has ticked and the address has moved.
+let private auditing (change: Dom -> Interpreter<Msg, StandardEffect, StandardResource> -> Interpreter<Msg, _, _>) =
+    let s = StandIn()
+    s.AddElement("name", None)
+    s.AddElement("upload", Some "body")
+
+    let running =
+        Audit.start
+            (fun recorder ->
+                let dom = BrowserHost.touching recorder.Touch s.Dom
+                change dom (StandardInterpreter.create dom Answered))
+            (Client(Navigate("https://example.com/", NavigateTarget.Blank)) :: every)
+            resources
+
+    s.RunTasks()
+    s.Tick()
+    s.Move "https://app.test/moved"
+    s, running.Finish()
+
 let private kindNamed (name: string) =
     Standard.kinds |> List.find (fun k -> k.Id = Standard.Prefix + name)
 
@@ -958,6 +983,92 @@ let cases: Case list = [
                 StepRefused(step, UpdateThrew(exn "update bug"))
 
             expect "an update that threw otherwise is" ((BrowserHost.describe threw).IsSome))
+
+    case "Phase 957: every standard kind's performer touches the classes the kind declares, and no other" (fun expect ->
+        let s, audited = auditing (fun _ interpreter -> interpreter)
+
+        expect
+            "every kind is audited"
+            (audited |> List.map (fun k -> k.KindId) = (Standard.kinds |> List.map (fun k -> k.Id)))
+
+        for failure in Audit.failures audited do
+            expect failure false
+
+        // More than the audit asks: a class declared and never touched would be a kind refused for what it cannot do.
+        for kind in audited do
+            expect (sprintf "%s touches what it declares" kind.KindId) (kind.Touched = kind.Declared)
+
+        expect "the performers ran: the browser was called" (List.contains "focus name" s.Calls)
+        expect "the audit stopped the resources it started" (s.Intervals = 0 && s.Listeners = 0))
+
+    case "Phase 957: the audit fails when any one class is taken from any one standard kind" (fun expect ->
+        let declared = [
+            for kind in Standard.kinds do
+                for cls in kind.Classes -> kind.Id, cls
+        ]
+
+        expect "there are classes to take" (List.length declared = 13)
+
+        for id, cls in declared do
+            let _, audited =
+                auditing (fun _ interpreter -> {
+                    interpreter with
+                        Kinds =
+                            interpreter.Kinds
+                            |> List.map (fun kind ->
+                                if kind.Id = id then
+                                    {
+                                        kind with
+                                            Classes = Set.remove cls kind.Classes
+                                    }
+                                else
+                                    kind)
+                })
+
+            expect
+                (sprintf "%s without %s" id cls)
+                (Audit.failures audited = [
+                    sprintf "%s: its performer touched the class %s, which the kind does not declare" id cls
+                ]))
+
+    case "Phase 957: a standard kind's performer that reaches another class fails, by name" (fun expect ->
+        // A history entry that also remembers where the reader was.
+        let _, audited =
+            auditing (fun dom interpreter -> {
+                interpreter with
+                    Effect =
+                        fun effect ->
+                            match effect with
+                            | Client(PushState route) -> {
+                                interpreter.Effect effect with
+                                    Perform =
+                                        fun _ ->
+                                            Signal(fun () ->
+                                                dom.PushState route
+                                                dom.StorageSet StorageArea.Local "last" route)
+                              }
+                            | other -> interpreter.Effect other
+            })
+
+        expect
+            "the kind and the class are named"
+            (Audit.failures audited = [
+                "fuaran.mvu.browser/PushState: its performer touched the class writes, which the kind does not declare"
+            ]))
+
+    case "Phase 957: a DOM that reports its classes answers as the one it was given" (fun expect ->
+        let s = StandIn()
+        let touched = ResizeArray<string>()
+        let dom = BrowserHost.touching touched.Add s.Dom
+        expect "the address" (dom.Href() = "https://app.test/")
+        dom.StorageSet StorageArea.Session "k" "v"
+        expect "storage" (dom.StorageGet StorageArea.Session "k" = Some "v")
+        expect "a confirmation" (dom.Confirm "q")
+        expect "an id nobody has" (dom.Resolve "nobody" = None)
+        dom.Delay 5 ignore
+        dom.Error "e"
+        expect "each is reported as it is used" (List.ofSeq touched = [ "reads"; "writes"; "reads"; "user-visible" ])
+        expect "and reaches the browser" (s.Calls = [ "confirm q"; "delay 5" ] && s.Errors = [ "e" ]))
 ]
 
 // ---------------------------------------------------------------------------------------------------------------

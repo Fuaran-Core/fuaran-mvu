@@ -67,6 +67,40 @@ module BrowserHost =
                         | None -> ()
         }
 
+    /// `dom`, calling `touch` with the authority class of each capability before it is used, in the words of
+    /// `Standard.kinds`: what a test hands a performer audit (`recorder.Touch` of `Fuaran.MVU.Testing`'s `Audit`), over a
+    /// stand-in or `Live.dom ()`. Finding an element, waiting and writing to the developer's console have no class, and
+    /// call nothing. Every member is written out, so one added to `Dom` does not compile here until it is classed.
+    let touching (touch: string -> unit) (dom: Dom) : Dom =
+        let under (cls: string) (call: unit -> 'answer) : 'answer =
+            touch cls
+            call ()
+
+        {
+            WriteClipboard = fun text -> under Standard.Writes (fun () -> dom.WriteClipboard text)
+            Assign = fun url -> under Standard.Navigation (fun () -> dom.Assign url)
+            OpenBlank = fun url -> under Standard.Navigation (fun () -> dom.OpenBlank url)
+            PushState = fun route -> under Standard.Navigation (fun () -> dom.PushState route)
+            Resolve = dom.Resolve
+            Focus = fun element -> under Standard.UserVisible (fun () -> dom.Focus element)
+            // A file leaves the page, and the browser shows the reader that it did.
+            Download =
+                fun url name ->
+                    under Standard.Writes (fun () -> under Standard.UserVisible (fun () -> dom.Download url name))
+            ReadFile =
+                fun element encoding deliver -> under Standard.Reads (fun () -> dom.ReadFile element encoding deliver)
+            Print = fun () -> under Standard.UserVisible dom.Print
+            Confirm = fun prompt -> under Standard.UserVisible (fun () -> dom.Confirm prompt)
+            StorageGet = fun area key -> under Standard.Reads (fun () -> dom.StorageGet area key)
+            StorageSet = fun area key value -> under Standard.Writes (fun () -> dom.StorageSet area key value)
+            StorageRemove = fun area key -> under Standard.Writes (fun () -> dom.StorageRemove area key)
+            Delay = dom.Delay
+            Repeat = dom.Repeat
+            Href = fun () -> under Standard.Reads dom.Href
+            ListenLocation = fun callback -> under Standard.Reads (fun () -> dom.ListenLocation callback)
+            Error = dom.Error
+        }
+
     /// Mount a component on a host: the runtime built and started (its boot paint, the boot step, the boot drain).
     let mount
         (host: Host<'model, 'msg, 'effect, 'resource, 'view>)

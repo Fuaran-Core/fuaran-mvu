@@ -2893,3 +2893,59 @@ untouched, so no claim moves. The change is breaking and rides the 0.7.0 draft. 
 Fable: a host that names `Decide.allowAll` is, in everything it performs, renders, records and reports, the host
 0.6.0 built; and the decision given is the one the runtime asks, once for each step. Each was seen red first against a
 `Host.create`, or an `allowAll`, that breaks it.
+
+## D51 — A performer is audited against its kind's classes, by running it over capabilities that record them (2027-01-01)
+
+The gate decides a step from the classes its kinds declare (D27.2), and the ladder assumed, in one row, that a performer
+behaves as its kind declares. So a kind registered without `egress` whose performer makes a call out was decided
+wrongly, with every theorem still true and nothing to show it. Phase 957 gives an application's tests a way to find it.
+
+**The audit runs the host's own performers.** The harness cannot do it: it records an effect as a value and answers from
+a table, and no performer runs. `Audit` takes a function that builds the host's interpreter from a recorder, performs one
+sample of each effect and resource as the runtime would, and compares the classes recorded with the classes declared. It
+knows class names, so the testing package gains no dependency and a capability of any library can be wrapped.
+
+**Each sample has a recorder and an interpreter of its own.** A call is charged to the sample that made it even when it is
+made later, and a batch flushed when the drain ends is charged to the effect that was batched. The price is that a
+wrapped capability used while the interpreter is being built is charged to every sample, since nothing says which
+performer it was for. That errs toward a failure. Each sample also has its own placement, so a performer that keys
+idempotency on it (D35) does not take the second sample for a retry of the first.
+
+**The audit can be held open.** A performer built on promises returns before its second call, always under Fable. An
+audit that answered as soon as the samples were performed would call it clean. `Audit.start` performs and `Finish`
+answers, and `run` is the two together.
+
+**The kinds are read from the interpreter.** They could have been an argument beside it. A second list could declare more
+than the runtime registers, and the audit would then pass a kind the gate decides on other classes.
+
+**Nothing uncertain is clean.** A kind with no sample, a sample that throws part-way, and a sample described under a kind
+nobody registers are each a failure with its own sentence. A declared class that was never touched is not: declaring too
+much is safe for the gate. It is in the answer (`Touched` beside `Declared`), because it is also what a capability left
+unwrapped looks like.
+
+**The browser package says what class each member of its DOM is.** The performers already took the `Dom` as an argument, so
+no signature had to change. `BrowserHost.touching` writes out every member, and the compiler refuses a new one until it
+is classed. It takes a function and not a recorder, so the package does not depend on the testing package. Finding an
+element, a delay, an interval and the developer's console have no class, as the timers' kinds have none (D30.2). The
+fourteen standard kinds are held to touching exactly what they declare, which is stricter than the audit asks.
+
+**What it cannot see is an assumption with a row.** A call that goes round the wrapped capabilities, a path no sample
+takes, a call after the audit is finished, and a capability wrapped under the wrong class. `performer-is-the-hosts` is
+split: the classes are `performer-classes-audited`, tested; the limits are `performer-unwrapped-call`, assumed; and that
+a performer answers at most once, never into its own step, and does its kind's work stays where it was. One of the laws
+performs an unwrapped call and shows the audit passing it, so the limit cannot quietly become a claim.
+
+What lost:
+
+- **Classes checked in the runtime, by capabilities the host registers.** It would put every host's capabilities behind
+  the runtime's own interface, to check at each effect what a test can check once.
+- **One recorder for the whole audit, told which sample is current.** A call made later is charged to whichever sample is
+  current then, which is a wrong kind or none.
+- **A recording transport and a recording store.** Each ties the package to one library, and an application has others.
+- **An audit that throws, or takes a test framework's assertion.** The laws of this package answer sentences (D26.7), and
+  an application may read the audit for more than its failures.
+- **Auditing determinism sources as well.** They are declared beside the classes and nothing checks them either, but no
+  decision reads them. The ladder names them as the host's.
+
+The change is additive and rides the 0.7.0 draft. The laws were seen red first on .NET and under Fable, against an audit
+that performs every sample and reports every kind clean.
