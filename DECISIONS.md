@@ -2716,3 +2716,66 @@ proof-kit pin is its own pin and does not move with this one.
 The raise rides the draft and `<Version>` stays 0.6.0. Core 0.49.0 is a breaking release, and taking this package takes
 it, which is the class 0.5.0 carried by its dependencies alone (D41); the draft is already a breaking slot over
 `v0.5.1`, so nothing advances.
+
+## D48 — Each proved rule of the step machine and of the gate has a broken variant its differential refuses (2027-01-01)
+
+The theorems over `proofs/StepMachine.fst`, `proofs/StepChain.fst` and `proofs/Authority.fst` are about the models. What
+ties them to the code that ships is two differentials, and a differential that cannot fail ties nothing. Each had one
+go-red control. The step machine's asked the model alone, so nothing had shown that the comparison with the runtime
+could go red at all. Phase 955 gives each differential a roster: the shipped code with one proved rule broken, theorem by
+theorem, and the differential has to refuse it.
+
+### D48.1 — What a variant is, and what its red has to say
+
+A variant is made from outside the library: through the component, the interpreter and the host a `Runtime` is given,
+in front of its members, or through what a `Gate` reads and answers. `src/` has no switch for any of them and no file
+there changed. Every rule could be broken this way, so no stand-in runtime was written.
+
+The case passes when three things hold: some seed turns the differential red; the comparison the variant names is among
+those that disagree at the first operation that differs; and the shipped code is green at the same seed. The second is
+what ties the red to the rule. Without it a variant that broke something else, or that threw, would pass.
+
+Lost:
+
+- **A stand-in runtime with a fault switch.** It would test a copy of the runtime, and the differential's subject has
+  to be the one that ships.
+- **A fault switch in `src/`, internal to the tests.** It puts a way to break the rules into the package.
+- **Any red counts.** See above.
+- **Mutating the source text and rebuilding.** It reaches more faults, but each is a build per host, so it could not run
+  in the lists that run on both.
+
+### D48.2 — The step machine is driven by a second script
+
+The first script drains each envelope before the next arrives. In it no backlog forms, the queue is never full and no
+drain yields, so a runtime that took its backlog newest first, dropped it on a yield or accepted past its bound agreed
+with the model. The second script offers up to seven envelopes behind one drain, to a queue of five, in drains of two.
+It is a second case and not a change to the first, whose inputs are the ones the row already stood on. The rows'
+boundaries say what each draws.
+
+### D48.3 — The gate is also asked one decision at a time
+
+The gate's first comparison draws the grant and a second ceiling inside one larger check. The roster's comparison asks
+one question for each generated step, under one ceiling or two, with no grant or one, so that a red is about one
+decision. It is run over the shipped gate as a case of its own. Folding the two into one is left for later: the older
+one is being changed by other work.
+
+### D48.4 — What has no variant
+
+`chain-fuel-monotone`. It compares one chain under two bounds and the differential runs under one; a runtime that broke
+it would disagree with the model at one of the two bounds, and there it is a variant of `chain-messages-bounded` or
+`chain-whole`. Two rules a reader may look for are not theorems of these models and so have no variant: that what stops
+is stopped before what starts is started is the plan's (`diff-sequence-shape`), and that a grant is spent once is the
+runtime's, tested (`step-machine-boundary`).
+
+### D48.5 — The ladder holds the roster
+
+`proofs.json` names each variant under the proved row whose rule it breaks, with the count, and each property without
+one with the reason. `Proofs.Ladder` holds that to the tree in both directions, with a go-red fixture per clause. So a
+theorem added to these models as a proved row is red until it has a variant or a reason. The lists are in the row's
+`evidence.roster` and not in `cases`, which keeps what the two sides agree on apart from what shows they could have
+disagreed.
+
+Two step machine cases were named as comparing both sides and ask the model alone. Their names now say so. The ring's
+differential had no go-red control, where the drain's and the diff's have one; it has one now.
+
+The change is tests and records, so it rides the draft and `<Version>` does not move.

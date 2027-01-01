@@ -33,6 +33,20 @@ signature moves, and no answer a caller can observe moves.
 
 **What a consumer does.** Nothing.
 
+### Every package — the step machine's and the gate's differentials refuse broken variants (Phase 955, `DECISIONS.md` D48) — no signature moves
+
+- **Tests and records only.** No source file of any package changed, and no claim changed its level.
+- **What the two `tested` rows now rest on.** `step-machine-agrees-with-runtime` and `gate-agrees-with-model` in
+  `proofs.json` each name a roster: fourteen runtimes and thirteen gates, each the shipped one with one proved rule
+  broken, and each refused by the differential on .NET and under Fable. One proved property has no variant,
+  `chain-fuel-monotone`, and the row says why.
+- **The step machine's differential runs a second script**, in which envelopes queue behind a drain, fill a bounded
+  queue and outlast a drain. Before it, the rules about order within a backlog, yielding and a full queue were
+  compared only where no backlog formed.
+
+**What a consumer does.** Nothing. A reader of `proofs.json` finds a new object, `roster`, in the `evidence` of those
+two rows.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
