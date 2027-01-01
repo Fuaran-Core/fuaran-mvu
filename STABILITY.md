@@ -13,8 +13,9 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 
 ## 0.7.0 — draft slot (untagged)
 
-**Class: breaking in behaviour.** 0.6.0 is released as `v0.6.0`. This slot was opened as 0.6.1, which was never
-tagged, and advanced to 0.7.0 because an approval that 0.6.0 commits may now be refused. No public signature moves.
+**Class: breaking.** 0.6.0 is released as `v0.6.0`. This slot was opened as 0.6.1, which was never tagged, and
+advanced to 0.7.0 because an approval that 0.6.0 commits may now be refused. Five entry points that build a host
+now take the decision as their first argument (Phase 958), so a call written for 0.6.0 does not compile.
 
 ### `Fuaran.MVU` — a supervised approver cannot approve the class it is supervised for (Phase 900, `DECISIONS.md` D34.1) — behavioural
 
