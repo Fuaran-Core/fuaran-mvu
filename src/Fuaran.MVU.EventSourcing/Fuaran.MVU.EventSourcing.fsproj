@@ -23,6 +23,10 @@
     <Compile Include="Aggregate.fs" />
     <Compile Include="Stored.fs" />
     <Compile Include="ReadModel.fs" />
+    <Compile Include="AggregateComponent.fs" />
+    <Compile Include="Performers.fs" />
+    <Compile Include="Reaction.fs" />
+    <Compile Include="MessageText.fs" />
     <Compile Include="Scenario.fs" />
   </ItemGroup>
   <ItemGroup>

@@ -37,6 +37,10 @@
     <Compile Include="Shared/EventSourcingLaws.fs" />
     <Compile Include="Shared/DeciderDifferential.fs" />
     <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. Before the ladder, which holds its rows to these cases. -->
+    <!-- The SeatBooking sample's scenarios (Phase 875): over the memory store here and under Node, and over the SQLite
+         store here alone. They live with the sample; it does not compile them. -->
+    <Compile Include="../../samples/SeatBooking/Scenarios.fs" />
+    <Compile Include="../../samples/SeatBooking/SqliteStorage.fs" />
     <Compile Include="RemoteTests.fs" />
     <Compile Include="Ladder.fs" />
     <!-- .NET only: the packages as they ship, read from artifacts/pack/, which run.ps1's pack stage writes. -->
@@ -50,9 +54,12 @@
     <ProjectReference Include="../../src/Fuaran.MVU.Testing/Fuaran.MVU.Testing.fsproj" />
     <ProjectReference Include="../../src/Fuaran.MVU.Remote/Fuaran.MVU.Remote.fsproj" />
     <ProjectReference Include="../../src/Fuaran.MVU.EventSourcing/Fuaran.MVU.EventSourcing.fsproj" />
+    <ProjectReference Include="../../samples/SeatBooking/SeatBooking.fsproj" />
+    <ProjectReference Include="../../samples/SeatBooking/Idl/SeatBooking.Idl.fsproj" />
     <ProjectReference Include="../../proofs/oracle/Custard.fsproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Fuaran.StreamStore.Sqlite" />
     <PackageReference Include="Expecto" />
   </ItemGroup>
 </Project>

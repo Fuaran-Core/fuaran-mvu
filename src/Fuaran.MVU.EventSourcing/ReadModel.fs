@@ -38,7 +38,7 @@ module ReadModel =
 
     /// The record a feed's row holds, checked as far as one row can be: it is at the row's place, names the row's
     /// links, and hashes to what it says. That the rows of a stream follow one another is what a stream's own reader checks.
-    let private record (binding: Binding<OpRecord<Fact<'event>>>) (row: Row) : Result<OpRecord<Fact<'event>>, string> =
+    let internal record (binding: Binding<OpRecord<Fact<'event>>>) (row: Row) : Result<OpRecord<Fact<'event>>, string> =
         binding.Decode row
         |> Result.bind (fun record ->
             let anchor = {

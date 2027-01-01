@@ -18,6 +18,8 @@ let private failed =
     + runAll "run-laws" RunLaws.cases
     + runAll "audit-laws" AuditLaws.cases
     + runAll "event-sourcing-laws" EventSourcingLaws.cases
+    + runAll "seat-booking" SeatBooking.Scenarios.storeless
+    + runAll "seat-booking" (SeatBooking.Scenarios.cases SeatBooking.Scenarios.memory)
     + runAll "oracle" Differential.cases
     + runAll "oracle" StepDifferential.cases
     + runAll "oracle" GateDifferential.cases

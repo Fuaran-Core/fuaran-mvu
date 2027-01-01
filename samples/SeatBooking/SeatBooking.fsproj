@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The SeatBooking sample, Phase 875 (DECISIONS.md D55): the worked example of Fuaran.MVU.EventSourcing. Generated/ (the
+    event type and its text, written by Idl/ from its vocabulary), Sailing.fs (the aggregate), Availability.fs (a read
+    model), Lapse.fs (a reaction with a timer), Desk.fs (the component a desk runs, its gate and its session codec) and
+    StoredLines.fs (the corpus of stored lines). Scenarios.fs is what the test hosts run over it, on .NET and under
+    Fable; they compile it, and this project does not. Built by the solution and NOT packed.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Generated/SeatEvent.fs" />
+    <Compile Include="Generated/SeatEventText.fs" />
+    <Compile Include="Sailing.fs" />
+    <Compile Include="Availability.fs" />
+    <Compile Include="Lapse.fs" />
+    <Compile Include="Desk.fs" />
+    <Compile Include="StoredLines.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Fuaran.MVU.EventSourcing/Fuaran.MVU.EventSourcing.fsproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <!-- The JSON value the generated text is written through. -->
+    <PackageReference Include="Fuaran.Core.Wire" />
+  </ItemGroup>
+</Project>

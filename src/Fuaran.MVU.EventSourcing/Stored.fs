@@ -44,33 +44,28 @@ type StoredRefusal<'rej> =
 /// defines no store. A host passes the one it trusts.
 module Stored =
 
-    let private binding (aggregate: Aggregate<'cmd, 'event, 'state, 'rej>) =
+    let internal binding (aggregate: Aggregate<'cmd, 'event, 'state, 'rej>) =
         Facts.binding aggregate.HashFn aggregate.Codec
 
-    /// The head a store holds for a stream that stands where the aggregate does.
-    let private headOf (current: Current<'state>) : Head =
-        if current.Tip.Seq = 0 then
+    /// The head a store holds for a stream whose next record hangs from `tip`.
+    let private headAt (tip: Anchor) : Head =
+        if tip.Seq = 0 then
             Head.empty
         else
-            {
-                Seq = current.Tip.Seq
-                Hash = current.Tip.PrevHash
-            }
+            { Seq = tip.Seq; Hash = tip.PrevHash }
 
-    /// The aggregate after whatever the stream has gained since it was read: one verified read of the tail, folded on. When
-    /// the read answers no rows the store is asked for its head as well, because a stream compacted or retired
-    /// under the reader answers no rows either, and that is not the same as having gained none.
-    let catchUp
-        (aggregate: Aggregate<'cmd, 'event, 'state, 'rej>)
+    /// The records a stream has gained after a place in it: one verified read. When it answers no rows the store is asked
+    /// for its head as well, because a stream compacted or retired under the reader answers no rows either, and that is
+    /// not the same as having gained none. That the records follow the place is for `Aggregate.advance` to say.
+    let internal tail
+        (binding: Binding<OpRecord<Fact<'event>>>)
         (store: StreamStore)
         (stream: string)
-        (current: Current<'state>)
-        : Reply<Result<Current<'state>, LoadFault>> =
-        let binding = binding aggregate
-
+        (after: Anchor)
+        : Reply<Result<OpRecord<Fact<'event>> list, LoadFault>> =
         // A row may land between the read and the question, so a head further on is read for once more.
         let rec read (again: bool) =
-            Bound.read binding store stream (current.Tip.Seq + 1) System.Int32.MaxValue
+            Bound.read binding store stream (after.Seq + 1) System.Int32.MaxValue
             |> Reply.bind (fun tail ->
                 match tail with
                 | Error fault -> Reply.now (Error(LoadFault.Read fault))
@@ -79,23 +74,34 @@ module Stored =
                     |> Reply.bind (fun head ->
                         match head with
                         | Error reason -> Reply.now (Error(LoadFault.Read(BoundFault.Store reason)))
-                        | Ok head when head = headOf current -> Reply.now (Ok current)
-                        | Ok head when again && head.Seq > current.Tip.Seq -> read false
+                        | Ok head when head = headAt after -> Reply.now (Ok [])
+                        | Ok head when again && head.Seq > after.Seq -> read false
                         | Ok head ->
                             Reply.now (
                                 Error(
                                     LoadFault.Detached {
-                                        Expected = current.Tip
+                                        Expected = after
                                         Found = Bound.anchorOf binding stream head
                                     }
                                 )
                             ))
-                | Ok records ->
-                    Aggregate.advance aggregate current records
-                    |> Result.mapError LoadFault.Detached
-                    |> Reply.now)
+                | Ok records -> Reply.now (Ok records))
 
         read true
+
+    /// The aggregate after whatever the stream has gained since it was read: one verified read of the tail, folded on.
+    let catchUp
+        (aggregate: Aggregate<'cmd, 'event, 'state, 'rej>)
+        (store: StreamStore)
+        (stream: string)
+        (current: Current<'state>)
+        : Reply<Result<Current<'state>, LoadFault>> =
+        tail (binding aggregate) store stream current.Tip
+        |> Reply.map (
+            Result.bind (fun records ->
+                Aggregate.advance aggregate current records
+                |> Result.mapError LoadFault.Detached)
+        )
 
     /// The aggregate a stream holds: one verified read of the whole stream, and the fold (`Aggregate.rehydrate`). It never
     /// calls `Decide`. A stream never appended to is an aggregate with no event.
@@ -124,6 +130,31 @@ module Stored =
                         )
         }
 
+    /// Append a command's records after a place in the stream, in one guarded append, every one or none. Where the store
+    /// offers keyed append the command's key goes with them, and an earlier call's receipt is answered as `Duplicate`.
+    let internal append
+        (binding: Binding<OpRecord<Fact<'event>>>)
+        (store: StreamStore)
+        (stream: string)
+        (key: string)
+        (after: Anchor)
+        (records: OpRecord<Fact<'event>> list)
+        : Reply<Result<KeyedOutcome, BoundRefusal>> =
+        fun answer ->
+            // Set by this reply's own append, before its answer arrives.
+            let landed = ref None
+
+            let target =
+                match StreamStore.keyed store with
+                | Some keyed -> under key (fun receipt -> landed.Value <- Some receipt) keyed store
+                | None -> store
+
+            Bound.append binding target stream (headAt after) records (fun appended ->
+                match appended, landed.Value with
+                | Ok _, Some receipt -> answer (Ok(KeyedOutcome.Duplicate receipt))
+                | Ok head, None -> answer (Ok(KeyedOutcome.Appended head))
+                | Error refusal, _ -> answer (Error refusal))
+
     /// Handle one command against the aggregate as read: `Aggregate.handle`, then one guarded append of the events it
     /// decided, every one or none, at the head the aggregate was read at. Where the store offers keyed append the
     /// command's key goes with it; where it does not, the aggregate's own index is the guard, and it misses nothing,
@@ -140,26 +171,19 @@ module Stored =
         | Error refused -> Reply.now (Error(StoredRefusal.Refused refused))
         | Ok(Handled.Duplicate existing) -> Reply.now (Ok(StoredOutcome.Duplicate existing))
         | Ok(Handled.Appended(current, records)) ->
-            fun answer ->
-                let binding = binding aggregate
+            let binding = binding aggregate
 
-                let hashOf head =
-                    (Bound.anchorOf binding stream head).PrevHash
-                // Set by this reply's own append, before its answer arrives.
-                let landed = ref None
+            let hashOf head =
+                (Bound.anchorOf binding stream head).PrevHash
 
-                let target =
-                    match StreamStore.keyed store with
-                    | Some keyed -> under command.Key (fun receipt -> landed.Value <- Some receipt) keyed store
-                    | None -> store
-
-                Bound.append binding target stream (headOf read) records (fun appended ->
-                    match appended, landed.Value with
-                    | Ok _, Some receipt -> answer (Ok(StoredOutcome.AlreadyStored receipt))
-                    | Ok _, None -> answer (Ok(StoredOutcome.Appended(current, records)))
-                    | Error(BoundRefusal.Store(AppendRefusal.Stale(expected, actual))), _ ->
-                        answer (Error(StoredRefusal.Refused(Refused.Stale(hashOf expected, hashOf actual))))
-                    | Error refusal, _ -> answer (Error(StoredRefusal.Unstored refusal)))
+            append binding store stream command.Key read.Tip records
+            |> Reply.map (fun appended ->
+                match appended with
+                | Ok(KeyedOutcome.Duplicate receipt) -> Ok(StoredOutcome.AlreadyStored receipt)
+                | Ok(KeyedOutcome.Appended _) -> Ok(StoredOutcome.Appended(current, records))
+                | Error(BoundRefusal.Store(AppendRefusal.Stale(expected, actual))) ->
+                    Error(StoredRefusal.Refused(Refused.Stale(hashOf expected, hashOf actual)))
+                | Error refusal -> Error(StoredRefusal.Unstored refusal))
 
     /// `handle`, and when the stream had moved, catch up and decide again, at most `retries` times: what is stored was
     /// decided against the state of the head it is stored after. The last answer is given when they are spent, so a stream

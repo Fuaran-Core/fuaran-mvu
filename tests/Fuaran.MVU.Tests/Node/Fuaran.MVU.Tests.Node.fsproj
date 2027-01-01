@@ -41,7 +41,19 @@
     <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Aggregate.fs" />
     <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Stored.fs" />
     <Compile Include="../../../src/Fuaran.MVU.EventSourcing/ReadModel.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/AggregateComponent.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Performers.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Reaction.fs" />
+    <Compile Include="../../../src/Fuaran.MVU.EventSourcing/MessageText.fs" />
     <Compile Include="../../../src/Fuaran.MVU.EventSourcing/Scenario.fs" />
+    <!-- The SeatBooking sample (Phase 875), its sources and its scenarios over the memory store. -->
+    <Compile Include="../../../samples/SeatBooking/Generated/SeatEvent.fs" />
+    <Compile Include="../../../samples/SeatBooking/Generated/SeatEventText.fs" />
+    <Compile Include="../../../samples/SeatBooking/Sailing.fs" />
+    <Compile Include="../../../samples/SeatBooking/Availability.fs" />
+    <Compile Include="../../../samples/SeatBooking/Lapse.fs" />
+    <Compile Include="../../../samples/SeatBooking/Desk.fs" />
+    <Compile Include="../../../samples/SeatBooking/StoredLines.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Harness.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Law.fs" />
     <Compile Include="../../../src/Fuaran.MVU.Testing/Audit.fs" />
@@ -70,6 +82,7 @@
     <Compile Include="../Shared/AuditLaws.fs" />
     <Compile Include="../Shared/EventSourcingLaws.fs" />
     <Compile Include="../Shared/DeciderDifferential.fs" />
+    <Compile Include="../../../samples/SeatBooking/Scenarios.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>
   <ItemGroup>

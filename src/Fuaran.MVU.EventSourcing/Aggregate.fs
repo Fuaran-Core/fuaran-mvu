@@ -44,6 +44,14 @@ type Refused<'rej> =
 /// Records that do not follow the aggregate they were handed to: the place they should hang from, and the place they do.
 type Detached = { Expected: Anchor; Found: Anchor }
 
+module internal Detached =
+
+    let describe (detached: Detached) : string =
+        sprintf
+            "the stream does not follow what was read: a record after place %d was expected, and one after place %d was found"
+            detached.Expected.Seq
+            detached.Found.Seq
+
 module Aggregate =
 
     /// An aggregate kind whose streams are chained under SHA-256 (`OpStream.sha256Hash`).

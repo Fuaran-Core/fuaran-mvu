@@ -28,6 +28,12 @@ let private tests =
         ofCases "RunLaws" (RunLaws.cases @ RunLaws.dotnetCases)
         ofCases "AuditLaws" AuditLaws.cases
         ofCases "EventSourcingLaws" EventSourcingLaws.cases
+        ofCases
+            "SeatBooking"
+            (SeatBooking.Scenarios.storeless
+             @ SeatBooking.Scenarios.cases SeatBooking.Scenarios.memory
+             @ SeatBooking.Scenarios.cases SeatBooking.SqliteStorage.sqlite
+             @ SeatBooking.SqliteStorage.cases)
         ofCases "RemoteLaws" RemoteTests.cases
         ofCases
             "Proofs.Oracle"
