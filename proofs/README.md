@@ -1,6 +1,6 @@
 # The proof leg
 
-The kernel's three parts, the runtime's step machine and its gate are each held to an F\* model: `Drain.fst` (the
+The kernel's three parts, the runtime's step machine, its gate and the event-sourcing package are each held to an F\* model: `Drain.fst` (the
 drain buffer), `FixedRing.fst` (the fixed-capacity ring), `KeyedDiff.fst` (the keyed resource diff),
 `StepChain.fst` (the chain of a step, with its fuel), `StepMachine.fst` (the step machine over it:
 acceptance, the step decided whole, the drain with its one render, resources with their tokens,
@@ -8,7 +8,9 @@ termination) and `Authority.fst` (the gate: a principal's registry as the host's
 the join of the policy, the grant verdict and every invocation's registry verdict, and the grant presented — with
 Core's join as a parameter under Core's own definition as the premise). A seventh model, `ArrayRing.fst`, is the
 fixed-capacity ring as array code, written in Pulse and proved against `FixedRing.fst`; its extraction is the ring
-the kernel ships (see [the ring the kernel ships](#the-ring-the-kernel-ships)). What each proves, what is only tested, what
+the kernel ships (see [the ring the kernel ships](#the-ring-the-kernel-ships)). The eighth, `Decider.fst`, is event
+sourcing: an aggregate's fold, a command handled over a store with and without keys, the bounded retry with other writers
+between its acts, a run of interleaved writers, and a read model caught up as its feed grows. What each proves, what is only tested, what
 is assumed and what is policy is the claims ladder, [`../proofs.json`](../proofs.json), one row per claim, held to
 this tree by the `Proofs.Ladder` test family.
 
@@ -22,13 +24,14 @@ it. The engine installs the pinned prover (F\* `v2026.10.11`, Z3 4.13.3, hash-pi
 system) under the gitignored `.fstar/v2026.10.11/`, then:
 
 1. **Checks** every model in `modules.json`'s roster from a cold cache, under `--z3rlimit 40 --quake 3
-   --report_assumes error`, and measures each against its declared budget (the six list models together take about
-   twenty seconds on the development machine; the step machine is the largest of them at five, the gate's model at
-   about one; the array ring was seeded at twelve on a contended machine). `-Runs 3` (`run.ps1
+   --report_assumes error`, and measures each against its declared budget (the six list models of the kernel, the
+   step machine and the gate together take about twenty seconds on the development machine; the step machine is the largest
+   of them at five, the gate's model at about one; the array ring was seeded at twelve on a contended machine, and the
+   event-sourcing model, the largest here, at thirty-eight). `-Runs 3` (`run.ps1
    -ProofRuns 3`) repeats it; `-Strict` makes an incomplete budget declaration red.
 2. **Extracts** every model in ONE Custard run (`--codegen FSharp --custard_split`), and holds
    `oracle/` byte for byte to what the prover writes: `Drain.fs`, `FixedRing.fs`, `KeyedDiff.fs`,
-   `StepChain.fs`, `StepMachine.fs`, `Authority.fs`, `ArrayRing.fs`, the support library `FStarCustard.fs` and
+   `StepChain.fs`, `StepMachine.fs`, `Authority.fs`, `ArrayRing.fs`, `Decider.fs`, the support library `FStarCustard.fs` and
    `Custard.fsproj`, and nothing else. `oracle/` is never edited
    and never formatted; a model edit without `-Extract` is a red leg. The oracle project is built as
    generated and checked for independence: it reaches FSharp.Core, Prims and its own modules, and no
@@ -41,7 +44,8 @@ system) under the gitignored `.fstar/v2026.10.11/`, then:
    their fingerprint over a fixed corpus to the value the .NET host computes.
 4. **The host step**: `dotnet run --project tests/Fuaran.MVU.Tests -- --filter Proofs.Oracle` (the
    differentials: the extracted kernel models beside the shipped kernel over generated sequences, the
-   extracted step machine beside the shipped `Runtime` over generated envelope scripts, and the
+   extracted step machine beside the shipped `Runtime` over generated envelope scripts, the extracted gate beside the
+   shipped `Gate`, the extracted event-sourcing model beside the shipped package over the memory store, and the
    fingerprint) and `--filter Proofs.Ladder` (the ladder held to the tree, and the kernel's copy of
    `ArrayRing.fs` held to the extraction byte for byte).
 
@@ -52,21 +56,21 @@ above may not.
 ## The rosters of broken variants
 
 A theorem is about the code that ships only as far as a differential ties the two, so each differential has to be one
-that could fail. Two of them hold a roster for that: `StepDifferential.roster` (fourteen broken runtimes) and
-`GateDifferential.roster` (thirteen broken gates, eight asked alone and five under the runtime), in
-`../tests/Fuaran.MVU.Tests/Shared/`. Each variant is the shipped code with one proved rule broken, and its case passes
+that could fail. Three of them hold a roster for that: `StepDifferential.roster` (fourteen broken runtimes),
+`GateDifferential.roster` (thirteen broken gates, eight asked alone and five under the runtime) and
+`DeciderDifferential.roster` (nine broken aggregates and read models), in `../tests/Fuaran.MVU.Tests/Shared/`. Each variant is the shipped code with one proved rule broken, and its case passes
 when the differential refuses it. Four things hold of every variant:
 
 - **It is broken from outside.** A step machine variant changes the component, the interpreter or the host the shipped
   `Runtime` is given, or stands in front of its members; a gate variant changes what the shipped gate reads or its
-  answer. The library has no switch for one.
+  answer; an event-sourcing variant changes what the shipped functions are given, the store among it, or what they answer. The library has no switch for one.
 - **It is refused for its rule.** The case names the comparison that must disagree, and looks for it among those of
   the first operation that differs. A variant that goes red for another reason fails.
 - **The shipped code is green at the same seed**, by the same comparison.
 - **It runs on both hosts**, in the same lists as the differentials themselves.
 
-The ladder names every variant: the rows `step-machine-agrees-with-runtime` and `gate-agrees-with-model` list each
-case under the proved row whose rule it breaks, with the count, and name each proved property that has no variant,
+The ladder names every variant: the rows `step-machine-agrees-with-runtime`, `gate-agrees-with-model` and
+`es-agrees-with-model` list each case under the proved row whose rule it breaks, with the count, and name each proved property that has no variant,
 with the reason. There is one, `chain-fuel-monotone`. `Proofs.Ladder` holds the lists to the tree both ways, so a new
 proved row of these models is red until it has a variant or a reason. A model edit that adds a theorem adds one of the
 two in the same change.
@@ -107,7 +111,7 @@ Two choices in the model are there for the hosts, and each was measured or refus
 
 ## What is in each model
 
-Every list model opens nothing but a sibling model (`StepMachine` opens `StepChain`; `Authority` opens nothing): its list
+Every list model opens nothing but a sibling model (`StepMachine` opens `StepChain`; `Authority` and `Decider` open nothing): its list
 helpers are its own, so the extraction references `Prims` and the sibling and nothing else, and the Fable stand-in
 needs the `Prims` block alone. The step machine's model takes `update`, `resources` and `decide` as
 parameters, so the differential drives the extraction with the same functions it drives the runtime with. The gate's model takes
@@ -118,6 +122,10 @@ tested), the guidance text, the destination as a field, the runtime's lookup of 
 last section and the ladder's `gate-grant-covers-one-step` boundary. `ArrayRing` is the exception to the first
 sentence: it opens Pulse's library and F\*'s machine integers beside `FixedRing`, and its extraction names none of
 them (an array, two reference cells, `uint32`), so the stand-in is unchanged.
+The event-sourcing model takes `decide`, `evolve` and the chain's hash as functions, and assumes nothing of the hash, so
+the differential hands it Core's own and compares records whole; what other writers do between a retry's acts is a function
+too, under the hypothesis that it only appends. What it does NOT model — a record's text, a store that fails, a row that
+does not decode, a stream compacted under its reader — is its header's last section and the `es-laws-on-both-hosts` row.
 What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a held
 start, the `DrainEnded` hook, envelopes accepted synchronously inside a step, approval and rejection of
 parked steps, the stamp, the check of a reply's message kind against its kind's `Replies` (a refusal as

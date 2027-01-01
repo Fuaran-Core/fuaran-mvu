@@ -125,6 +125,28 @@ let run = Harness.start Decide.allowAll counter ()   // and `{ HarnessOptions.de
 **What a consumer does.** Nothing, unless it wants the audit. An application whose gate restricts a principal by class
 has a reason to: README.md shows the call.
 
+### `Fuaran.MVU.EventSourcing` — a new package: event sourcing, its pure half (Phase 874, `DECISIONS.md` D53) — additive
+
+- **New: the package `Fuaran.MVU.EventSourcing`**, the eighth. It depends on `Fuaran.MVU`, FSharp.Core and the published
+  `Fuaran.Core.OpStream`, `Fuaran.StreamStore` and `Fuaran.StreamStore.Bound`. Nothing here references it.
+- **The aggregate.** `Decider` (`Initial`, `Decide`, `Evolve`; `Decider.upcasting`), `EventCodec`, `Fact`, `Command`
+  (`Command.create` makes its key), `Aggregate` (`create`, `stream`, `initial`, `rehydrate`, `advance`, `handle`),
+  `Current`, `Handled`, `Refused`, `Detached`, `Never`.
+- **Over a store.** `Facts` (the text, the key index, the stream, the binding) and `Stored` (`rehydrate`, `catchUp`,
+  `handle`, `handleWithin`), with `StoredOutcome`, `StoredRefusal` and `LoadFault`.
+- **Read models.** `ReadModel` (`start`, `advance`, `catchUp`), `ReadModelCheckpoint`, `ReadModelFault`.
+- **For an application's tests.** `Scenario` (`outcome`, `failures`, `deterministic`) and `Corpus` (`events`, `stream`).
+- **Stored text is a contract from the first release:** a record line is Core's, and its op is
+  `{"key":…,"place":…,"event":…}` with the application's own event text inside.
+- **No existing type or member of any package changes.**
+- **Claim level: six properties proved** of `proofs/Decider.fst` (`es-state-is-the-fold`, `es-handle-whole-or-nothing`,
+  `es-replay-never-decides`, `es-retry-decides-on-what-it-appends-to`, `es-idempotent-command`,
+  `es-read-model-catch-up`), held to the package by a differential with nine broken variants on .NET and under Fable
+  (`es-agrees-with-model`). Assumed: `es-host-serialises-a-stream`, `es-evolve-is-a-function`.
+
+**What a consumer does.** Nothing, unless it stores events. README.md shows an aggregate, a read model, and what to do when
+an event changes.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
@@ -666,5 +688,6 @@ rows. The `Proofs.Ladder` test family holds every row to the tree.
 | The React adapter | — (no model: it decides nothing the runtime decides) | the React laws (`tests/Fuaran.MVU.React.Tests`, on .NET and under Node, transpiled in Debug and in Release): one publish per drain, a yielded drain's continuation, unmount revocation, hydration with `Init` once, the after-paint kind's one answer, hot reload, the bridge, one dispatch per mount handed to every render (`DECISIONS.md` D32), the slice hook; the negative build (a governed admission of an element view must not compile); a Release transpile carries no hot reload | the runtime's `machine-one-render-per-drain`; React honours `useSyncExternalStore`'s contract | Anything run in a real browser: the live binding, React's scheduling, the paint, real server markup, a bundler's hot reload, an application's minified bundle (`DECISIONS.md` D29.8) |
 | The browser package | — (no model: it decides nothing the gate decides) | the browser laws (`tests/Fuaran.MVU.Browser.Tests`, on .NET and under Node): every kind registered once with its classes, the invocations, the standard effects as values under the scripted interpreter, each performer against a DOM stand-in, each kind's performer audited against its classes (`standard-kinds-keep-their-classes`), a refused or unregistered kind performing nothing, the host's queue, continuation and reports; under Node only, the live binding against stubbed globals | the gate's rows; the runtime's `machine-effects-handed-once-in-order`; the browser honours the DOM calls `Live` makes | Anything run in a real browser: the live binding against a real DOM, the clipboard's permission, `FileReader`, timer timing, `window.open`'s `noopener`, a save prompt, the print dialogue (`DECISIONS.md` D30.9) |
 | The remote session | — (no model: it decides nothing the runtime and the gate decide) | `remote-events-not-messages`, `remote-principal-is-the-connections`, `remote-sequence-strictly-increases`, `remote-resync-and-effects-at-most-once`, `remote-event-call-never-batched`, `remote-bounded-queue-refuses`, `remote-threads-check` (`tests/Fuaran.MVU.Tests/RemoteTests.fs`, on .NET) | `host-serialises-the-queues` (the host serialises its calls; `Threads.Checked` finds an overlap, it does not serialise); the ring's `ring-push-refused-iff-full` and the runtime's `machine-full-queue-refuses` | Anything under Fable (`DECISIONS.md` D36.9); a binding that honours the never-batched mark; that a client performs an effect it was sent (delivery is at most once, D36.6); authenticating the connection |
+| Event sourcing | `es-state-is-the-fold`, `es-handle-whole-or-nothing`, `es-replay-never-decides`, `es-retry-decides-on-what-it-appends-to`, `es-idempotent-command`, `es-read-model-catch-up` | `es-agrees-with-model`, `es-laws-on-both-hosts`, `es-stored-events-keep-their-bytes`, `models-fingerprint-across-hosts` | `es-host-serialises-a-stream`, `es-evolve-is-a-function` | That two commands have two keys (the writer's name is the host's); once across two streams; progress under contention (a bounded retry may answer stale); an application's own event texts (it runs `Corpus` over them); any store but the memory store |
 
 The prover, its pin and the leg's posture are the `proof-leg` row and [`proofs/README.md`](proofs/README.md).

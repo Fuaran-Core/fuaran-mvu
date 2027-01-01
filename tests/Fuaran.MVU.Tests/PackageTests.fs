@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Diametrical Ltd
 
-/// The seven packages as they ship, read from the nupkg files `run.ps1`'s pack stage writes to `artifacts/pack/`, and
-/// the build settings they ship from (Phase 789, DECISIONS.md D35; the seventh, Phase 851, D36). .NET only: it reads
-/// files.
+/// The eight packages as they ship, read from the nupkg files `run.ps1`'s pack stage writes to `artifacts/pack/`, and
+/// the build settings they ship from (Phase 789, DECISIONS.md D35; the seventh, Phase 851, D36; the eighth,
+/// Phase 874, D53). .NET only: it reads files.
 module Fuaran.MVU.Tests.PackageTests
 
 open System
@@ -23,6 +23,7 @@ let private ids = [
     "Fuaran.MVU.React"
     "Fuaran.MVU.Browser"
     "Fuaran.MVU.Remote"
+    "Fuaran.MVU.EventSourcing"
 ]
 
 let private file (relative: string) : string = Path.Combine(Ladder.repoRoot, relative)
@@ -101,15 +102,18 @@ let cases: Case list = [
                 expect $"{id}: fable/{source} is missing" (List.contains $"fable/{source}" shipped)
 
     case
-        "t5: every package names each Fuaran.Core package at FuaranCoreVersion, its own at the repository's version, and FSharp.Core at the pin"
+        "t5: every package names each Fuaran.Core package at FuaranCoreVersion, each Fuaran.StreamStore package at FuaranStreamStoreVersion, its own at the repository's version, and FSharp.Core at the pin"
     <| fun expect ->
         let core = property "Directory.Packages.props" "FuaranCoreVersion"
+        let streamStore = property "Directory.Packages.props" "FuaranStreamStoreVersion"
         let fsharpCore = property "Directory.Build.props" "FSharpCoreVersion"
 
         for id in ids do
             for dependency, at in dependencies (nuspec id) do
                 if dependency.StartsWith "Fuaran.Core." then
                     expect $"{id}: {dependency} at {at}, not {core}" (at = core)
+                elif dependency.StartsWith "Fuaran.StreamStore" then
+                    expect $"{id}: {dependency} at {at}, not {streamStore}" (at = streamStore)
                 elif dependency.StartsWith "Fuaran.MVU" then
                     expect $"{id}: {dependency} at {at}, not {version ()}" (at = version ())
                 elif dependency = "FSharp.Core" then
@@ -136,6 +140,31 @@ let cases: Case list = [
         // Exactly the runtime and FSharp.Core: the kernel and Core come through the runtime, and nothing of a UI
         // language, a renderer or a transport is reached.
         expect $"the dependencies are {named}" (Set.ofList named = set [ "FSharp.Core"; "Fuaran.MVU" ])
+
+    case
+        "874: Fuaran.MVU.EventSourcing depends on the runtime, Core's op-stream, the stream-store library's two packages and FSharp.Core, and on nothing else"
+    <| fun expect ->
+        let named =
+            dependencies (nuspec "Fuaran.MVU.EventSourcing") |> List.map fst |> Set.ofList
+
+        expect
+            $"the dependencies are {named}"
+            (named = set [
+                "FSharp.Core"
+                "Fuaran.MVU"
+                "Fuaran.Core.OpStream"
+                "Fuaran.StreamStore"
+                "Fuaran.StreamStore.Bound"
+            ])
+
+    case "874: no other package of this repository depends on Fuaran.MVU.EventSourcing or on the stream-store library"
+    <| fun expect ->
+        for id in ids |> List.except [ "Fuaran.MVU.EventSourcing" ] do
+            for dependency, _ in dependencies (nuspec id) do
+                expect
+                    $"{id} depends on {dependency}"
+                    (dependency <> "Fuaran.MVU.EventSourcing"
+                     && not (dependency.StartsWith "Fuaran.StreamStore"))
 
     case "t4: the test host, which references the proof oracle, runs on the FSharp.Core the repository pins"
     <| fun expect ->

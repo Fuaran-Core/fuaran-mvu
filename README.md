@@ -5,7 +5,7 @@ whose effects are values.
 
 [Build and test a counter component](docs/getting-started.md) - A runnable F# example.
 
-**Status: the runtime, its gate, its session log, its React adapter, its browser package and its remote session.** Seven packages. `Fuaran.MVU.Kernel` holds the proved parts
+**Status: the runtime, its gate, its session log, its React adapter, its browser package, its remote session and event sourcing.** Eight packages. `Fuaran.MVU.Kernel` holds the proved parts
 the loop is built from: a drain buffer (the queue for single-threaded hosts), a fixed-capacity ring (the
 queue for hosts that must refuse) and a keyed resource diff. `Fuaran.MVU` is the runtime: the component,
 the step type with its follow-ups, the stamp, envelopes with their authors, kinds and the interpreter, the
@@ -16,7 +16,7 @@ and an approval is a grant bound to one parked step as it was previewed. The ste
 held to an F\* model by a differential test on .NET and under Fable. `Fuaran.MVU.Session` is the optional session log: a host that
 attaches it records each decided step in a `Fuaran.Core` op-stream, under its own disclosure function, and can
 replay and restore the session; a host that attaches none records nothing and takes no code for it.
-`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.Testing` is the harness an application's tests run a component on, and the audit that runs its performers against the classes their kinds declare. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
+`Fuaran.MVU.React` mounts a component in React: one render per drain through a store React subscribes to, hydration, hot reload in development only, a bridge for views that are React elements, and an after-the-next-paint effect kind. `Fuaran.MVU.Browser` performs the standard client kinds (the client effects of `Fuaran.ClientEffects`, storage and the timers), each registered with its classes so the gate decides it, on a browser host. `Fuaran.MVU.Remote` runs a component on a server for a view shown elsewhere: its channel is one call (an event up) and one stream (frames down), generic in the frame body; the client sends events, never messages, which the host's resolver turns into messages against the view last sent; the server stamps the connection's principal; sequence numbers strictly increase; a resync resends view frames or a baseline and never a client effect; the event call is never batched; and the inbound queue is the kernel's fixed ring, whose refusal the client is sent. `Fuaran.MVU.EventSourcing` is event sourcing as pure functions: an aggregate as a decider, a command handled as one guarded append and stored once however often it is retried, an aggregate rehydrated by a fold that decides nothing, and read models that resume at any record, each proved in F\* and held to the code by a differential test. `Fuaran.MVU.Testing` is the harness an application's tests run a component on, and the audit that runs its performers against the classes their kinds declare. A host names its decision, and there is no default: the gate's, or `Decide.allowAll` for a host without a registry. The design's
 prototype is not part of this repository; see [DECISIONS.md](DECISIONS.md) D4 and D31. What is promised, and at which level, is
 [`STABILITY.md`](STABILITY.md) and the claims ladder [`proofs.json`](proofs.json).
 
@@ -282,6 +282,113 @@ let counting (budget: ApprovalBudget) (store: Store) =
 let session = Session.Open(options, counting budget store) |> Result.defaultWith failwith
 ```
 
+### An aggregate whose events are stored
+
+`Fuaran.MVU.EventSourcing` is the pure half of event sourcing (`DECISIONS.md` D53). An aggregate's logic is a
+**decider**, three values: an initial state, a decision, and a total `Evolve`. What a stream stores is the events
+decided, and every later reading folds them. It never decides them again.
+
+```fsharp
+open Fuaran.Core
+open Fuaran.MVU
+open Fuaran.MVU.EventSourcing
+open Fuaran.StreamStore
+
+type Event = | Paid of amount: int * at: int64 | Taken of amount: int
+type Command = | Pay of int | Take of int
+type Refusal = | Short of held: int
+
+let decider: Decider<Command, Event, int, Refusal> = {
+    Initial = 0
+    Decide =
+        fun stamp command held ->
+            match command with
+            | Pay amount -> Ok [ Paid(amount, stamp.At) ]   // the time and any fresh id come from the stamp
+            | Take amount when amount > held -> Error(Short held)
+            | Take amount -> Ok [ Taken amount ]
+    Evolve =
+        fun held event ->
+            match event with
+            | Paid(amount, _) -> held + amount
+            | Taken amount -> held - amount
+}
+
+let ledger = Aggregate.create decider codec     // codec: an event as one JSON value, and back
+```
+
+A command is handled as one transaction: decided against the aggregate as it was read, then stored by one guarded
+append, every event or none. `store` is any `Fuaran.StreamStore` store; this package defines none.
+
+```fsharp
+let pay (stamp: Stamp) =
+    let command = Command.create "till-3" 0 stamp (Pay 5)   // who sends it, its place under the stamp, the stamp
+
+    Stored.rehydrate ledger store "ledger/7"                // one verified read and the fold
+    |> Reply.bind (fun read ->
+        match read with
+        | Error fault -> Reply.now (Error(StoredRefusal.Unread fault))
+        | Ok current -> Stored.handleWithin 3 ledger store "ledger/7" (Human "ada") command current)
+```
+
+- **A retry is the same command again.** It carries the same key, so its events are stored once. A store that takes keys
+  is given it; for one that does not, the stream's own index of keys is the guard. Give each runtime that writes one
+  stream a writer's name of its own: a stamp's ids are unique within one session's seed and no further.
+- **`handleWithin` decides again when the stream has moved**, at most as often as it is told. `handle` answers `Stale`.
+- **A command that decides no events stores nothing** and takes no key, so a retry of it is decided again.
+- **A stream that lost its first rows is refused**, not folded from where it now starts. Resuming from a stored state is
+  Core's `Snapshots`, over `Aggregate.stream`.
+
+A **read model** is a view folded from the store's feed, across the streams it says it reads. It takes as many entries
+at a time as the host asks for, and stopping makes no difference to where it arrives:
+
+```fsharp
+let takings: ReadModel<Event, int> = {
+    Name = "takings"
+    Reads = fun stream -> stream.StartsWith "ledger/"
+    Initial = 0
+    Apply = fun total _ fact -> match fact.Event with Paid(amount, _) -> total + amount | Taken _ -> total
+}
+
+let next = ReadModel.catchUp takings (Facts.binding ledger.HashFn codec) feed 100   // from a checkpoint to the next
+```
+
+The host keeps the checkpoint, its view and position together, under the read model's `Name`.
+
+A decider is tested as data, with no test framework and no store: given these events, when this command, then these events
+or this refusal.
+
+```fsharp
+Scenario.failures decider [
+    { Name = "no more is taken than is held"
+      Given = [ Paid(3, 0L) ]; At = Stamp.forTest 5L; When = Take 4; Then = Error(Short 3) }
+]   // the scenarios that decided something else, as sentences; [] when all hold
+```
+
+#### When an event changes
+
+**A stored event is a fact, and its case is never edited or removed.** Renaming the F# case is nothing
+while its text stays as it was. A breaking change is a **new case beside the old**, and a function that maps the old case to the new one
+before `Evolve`:
+
+```fsharp
+type Event =
+    | PaidV1 of amount: int                 // stored streams hold it, so it stays, and encodes as it always did
+    | Paid of amount: int * at: int64
+    | Taken of amount: int
+
+let current = function PaidV1 amount -> Paid(amount, 0L) | event -> event
+let decider = Decider.upcasting current { Initial = 0; Decide = decide; Evolve = evolve }   // evolve sees current cases
+```
+
+The upcast is never in the codec. Core checks a stream's hashes over its events encoded again, so a decoder that turned
+an old event into a new one would make every stream that holds it read as tampered with. Keep one stored line of every
+case there has ever been in the application's tests, and run `Corpus.events` over them, and `Corpus.stream` over a stored
+stream: each says what no longer decodes, or no longer encodes to the bytes it was stored as.
+
+Other writers are free to append between every two acts, and the model has them do so; what it does not model is a store
+that lets two appends at one head both land. That a store serialises a stream, and that an application's `Evolve` and
+`Decide` are functions, are assumed, each with a row in [`proofs.json`](proofs.json).
+
 ### Mounting in React
 
 `Fuaran.MVU.React` mounts a component in a React application. The runtime renders once per drain, and each render is
@@ -478,10 +585,10 @@ pwsh ./run.ps1
 ```
 
 Needs PowerShell 7, the .NET SDK that `global.json` pins, and Node. Seven stages: tools, format, build,
-pack (the seven packages, which the package tests read), tests (the Expecto suite — the kernel's laws, the prototype's checks ported, the runtime's rules and the
-ladder — then the prototype scripts), proofs (the pinned proof kit verifies the seven models, holds the
+pack (the eight packages, which the package tests read), tests (the Expecto suite — the kernel's laws, the prototype's checks ported, the runtime's rules and the
+ladder — then the prototype scripts), proofs (the pinned proof kit verifies the eight models, holds the
 committed oracle to a fresh extraction and runs the differential hosts on .NET and under Node) and fable
-(every law, the session log's included, and all three differentials under Node, then the React adapter's laws
+(every law, the session log's included, and all four differentials under Node, then the React adapter's laws
 under Node and the check that a production transpile of it carries no hot reload, then the browser package's laws
 under Node). The tests stage also runs the React adapter's laws on .NET and requires its negative build to fail, and
 runs the browser package's laws on .NET. `-SkipFormat`, `-SkipBuild`, `-SkipTests`,
@@ -499,13 +606,14 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
 | `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the threads check). `Fuaran.MVU` and FSharp.Core |
+| `src/Fuaran.MVU.EventSourcing/` | Event sourcing, its pure half: `Decider.fs` (the three values, the upcast), `Fact.fs` (the stored envelope, a command's key, the binding), `Aggregate.fs` (rehydrate, handle), `Stored.fs` (the same over a store, the bounded retry), `ReadModel.fs`, `Scenario.fs` (given, when, then; the corpus law). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream`, `Fuaran.StreamStore` and `Fuaran.StreamStore.Bound` packages |
 | `src/Fuaran.MVU.Testing/` | The harness over a scripted interpreter (`Harness.fs`), the laws (`Law.fs`) and the audit of a host's performers against their kinds' classes (`Audit.fs`). No test framework |
-| `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the performer audit's laws (`Shared/AuditLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the three differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
+| `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the performer audit's laws (`Shared/AuditLaws.fs`), the event-sourcing laws (`Shared/EventSourcingLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the four differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
 | `tests/Fuaran.MVU.React.Tests/` | The React adapter's laws against a stand-in for React and the DOM, on .NET and under Node; and the negative build a governed admission of an element view must fail |
 | `tests/Fuaran.MVU.Browser.Tests/` | The browser package's laws: the standard effects as values, each performer against a stand-in for the DOM, each audited against its kind's classes, the gate's refusals and the browser host, on .NET and under Node; under Node, the live binding against stubbed globals |
 | `tests/Fuaran.MVU.Tests/Node/` | The same laws and differentials, transpiled with Fable and run under Node |
 | `tests/Fuaran.MVU.Tests/Fable/` | The proof leg's Fable oracle: the extracted models over the derived support stand-in, fingerprinted across hosts |
-| `proofs/` | The models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`, `StepChain.fst`, `StepMachine.fst`, `Authority.fst`, `ArrayRing.fst`), the proof leg (`check.ps1`, `modules.json`, `proofs-kit.json`) and the committed oracle the prover writes (`oracle/`) |
+| `proofs/` | The models (`Drain.fst`, `FixedRing.fst`, `KeyedDiff.fst`, `StepChain.fst`, `StepMachine.fst`, `Authority.fst`, `ArrayRing.fst`, `Decider.fst`), the proof leg (`check.ps1`, `modules.json`, `proofs-kit.json`) and the committed oracle the prover writes (`oracle/`) |
 | `proofs.json` | The claims ladder: proved, tested, assumed, policy |
 | `run.ps1` | The one entry point; `verify.ps1` forwards to it |
 | `gate-reads.json` | What the gate reads and builds |

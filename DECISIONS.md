@@ -2949,3 +2949,76 @@ What lost:
 
 The change is additive and rides the 0.7.0 draft. The laws were seen red first on .NET and under Fable, against an audit
 that performs every sample and reports every kind clean.
+
+## D53 — Event sourcing is a decider over the stream-store library: its pure half (2027-01-01)
+
+An application whose history matters stores the events and folds them. The parts were there, in Core's op-stream and in
+the stream-store library, and every application had to put them together itself: which key makes a retry safe, what a
+refused append means, when it may decide again. Phase 874 puts them together once, as pure functions with a model.
+Running them as effects of a component is a later phase's.
+
+**A package of its own, `Fuaran.MVU.EventSourcing`, which nothing else here references.** The session log (D28) records
+the steps of one runtime. This records the facts of an application's own aggregates, which outlive any runtime and have
+more than one writer. It defines no store and no port: it takes a `Fuaran.StreamStore` store, and is the first package
+here to depend on that library.
+
+**An aggregate is three values, and `Evolve` is total.** `Decide` may refuse, and is asked once, when the command is
+handled. `Evolve` may not, because an event is a fact. Core's reducer may refuse, so the package's is given a
+rejection type with no value (`Never`): a replay cannot fail, and the compiler knows it. `Decide` takes the stamp, as
+`update` does, so a time or an id in an event comes from the runtime's one reading of the clock.
+
+**Rehydrating never decides.** It is the whole point of storing the decision. A rehydrate that ran commands again would
+change its answer with the rules. It is proved of the model and the laws count the calls.
+
+**The key is looked for before the decision is taken.** A retry of a withdrawal that landed would be refused if it were
+decided again on the balance it left. So a command that landed is answered as a duplicate first, whatever the state is now.
+Core's batch verb looks the key up again; the order there is the same.
+
+**The key is made, and not left to the caller's ingenuity.** It is a writer's name, and an id minted from the stamp at the
+command's position. A restored session recomputes its stamps, so it sends the same key. Two facts about it had to
+be said. A stamp's ids are unique within one seed only (D26.4), so the writer's name is what tells two runtimes apart,
+and the host gives it. And one stamp can send two commands: without the position they would share a key and the second would be
+answered as a duplicate and lost. The id is derived from the stamp by a purpose of its own, so it is never one that
+`Decide` mints.
+
+**Every stored fact carries its key and its place.** The index of keys is therefore rebuilt from the stream, and the
+guard against a repeated command does not rest on a second table. Where the store takes keys the key goes with the
+append, and a retry whose writer has not read the first attempt is answered at once; where it does not, that retry is stale,
+catches up, and finds the key. Both are in the model, and mixing them on one stream is too.
+
+**A stale head is not retried unless the caller says how often.** `handle` answers `Stale`. `handleWithin` reads the
+tail and decides again, on the state it will append to. Appending the first decision to the new head would be simpler
+and wrong: it is what the optimistic check exists to prevent.
+
+**A stream that lost its first rows is refused.** The store's reader hangs what it reads from the first row it is given, which
+is right for a window and wrong for a whole aggregate: after a compaction the fold would start from `Initial` in the
+middle of the history. No rows at all needs the store's head to tell an empty stream from one compacted whole.
+
+**They are read models.** The word projection is taken, in this family, by what a view is of a model. A read model names
+the streams it reads, because a store's feed carries every stream it holds, other event types included.
+
+**An event changes by a new case, upcast before `Evolve`, never in the codec.** Core checks the hash of a decoded event over
+its encoding. An upcast in the decoder makes every old stream read as tampered with. `Corpus` is the law an
+application runs over lines it keeps, and verifies over the stored text as well, so it can say whether the stream or the
+codec changed.
+
+**The model assumes nothing of the hash.** The first statement of the retry's theorem needed the chain's hash to be injective.
+It does not: a store's head is a count and a hash, and a writer's history is a prefix of the store's, so a writer whose count
+is the stream's has read the stream. What is assumed has two rows: that a store serialises a stream
+(`es-host-serialises-a-stream`), and that an application's functions are functions (`es-evolve-is-a-function`).
+
+What lost:
+
+- **An event store port in this package.** The library has one, with a law kit and stores that pass it. A second would be
+  the first thing an adopter had to adapt.
+- **Snapshots in `rehydrate`.** Core seals and verifies them, over `Aggregate.stream`. Choosing when to take one, and
+  trusting it, is a policy with its own failure modes, and no application here has a stream long enough to need it.
+- **Storing the command beside its events.** It may hold what the events were written to leave out, and nothing that folds
+  a stream reads it.
+- **An empty decision that takes its key.** It would have to store a record that says nothing happened. A retry of a
+  command that decided nothing is decided again, which is stated.
+- **`Decide` returning its next state.** Two places would say what an event does, and they would come to differ.
+
+The change is additive and rides the 0.7.0 draft. The laws and the differential were seen red first on .NET and under Fable:
+against a rehydrate that asks the rules, a batch written in part, a retried key stored twice, a stale head accepted, a
+catch-up that skips a record and one that repeats it, and an event whose text is not kept.
