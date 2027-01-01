@@ -1,7 +1,7 @@
 {
   "kind": "proofs",
   "subject": "Fuaran.MVU",
-  "$comment": "The repository's claims ladder, as data: what is PROVED, what is only TESTED, what is ASSUMED and what is POLICY, in the schema the proof kit's LADDER.md specifies. Each row says what it claims in `statement` and what it does NOT cover in `boundary`. Levels are the closed set proved | tested | assumed | policy. Authored by hand; the Proofs.Ladder family in tests/Fuaran.MVU.Tests/Ladder.fs holds every row to the tree (a proved row's theorem is a top-level declaration of the model it names, that model is on the roster, every checked model has a proved row, a tested row's cases exist in its family, a policy row's document exists), with a go-red fixture beside each clause. The prose stays a human act.",
+  "$comment": "The repository's claims ladder, as data: what is PROVED, what is only TESTED, what is ASSUMED and what is POLICY, in the schema the proof kit's LADDER.md specifies. Each row says what it claims in `statement` and what it does NOT cover in `boundary`. Levels are the closed set proved | tested | assumed | policy. Authored by hand; the Proofs.Ladder family in tests/Fuaran.MVU.Tests/Ladder.fs holds every row to the tree (a proved row's theorem is a top-level declaration of the model it names, that model is on the roster, every checked model has a proved row, a tested row's cases exist in its family, a differential's roster of broken variants is named case by case with its count and every proved property it does not reach, a policy row's document exists), with a go-red fixture beside each clause. The prose stays a human act.",
   "claims": [
     {
       "id": "drain-fifo",
@@ -324,6 +324,7 @@
         "cases": [
           "Proofs.Oracle ring: the extracted model and FixedRing answer alike over generated sequences",
           "Proofs.Oracle ring: a refused push changes nothing in the model",
+          "Proofs.Oracle ring: the model is a bounded queue (go-red control: a wrong reference disagrees)",
           "Proofs.Oracle ring: the proved ring and the hand-written ring answer alike over generated sequences"
         ],
         "model": "proofs/FixedRing.fst"
@@ -635,16 +636,97 @@
     {
       "id": "step-machine-agrees-with-runtime",
       "level": "tested",
-      "statement": "The extracted step machine and the shipped Runtime, driven over generated envelope sequences — dispatches, events through live and revoked instance tokens, terminations — install the same model, hand over the same effects in the same order, refuse the same steps and acceptances, park the same steps, run the same keys and render the same number of times, after every operation: the only evidence that the proved model is about the code that ships.",
-      "boundary": "Agreement over the inputs drawn (40 seeds of 60 operations on .NET and under Fable), never over all inputs; effects are performed as signals so only resource starts issue tokens, and the drain fuel is high so no drain yields.",
+      "statement": "The extracted step machine and the shipped Runtime, driven over generated envelope sequences — dispatches, bursts queued behind one drain, events through live and revoked instance tokens, terminations — install the same model, hand over the same effects in the same order, refuse the same steps and acceptances, park the same steps, run the same keys and render the same number of times, after every operation: the only evidence that the proved model is about the code that ships. That the comparison can tell is the roster: fourteen runtimes, each the shipped one with one proved rule broken from outside, and each refused at the comparison its rule names, on .NET and under Fable.",
+      "boundary": "Agreement over the inputs drawn (40 seeds of 60 operations, one envelope at a time over a growing queue in which no drain yields; and 40 seeds of 40, up to seven envelopes offered behind a drain to a queue of five, in drains of two; on .NET and under Fable), never over all inputs; effects are performed as signals so only resource starts issue tokens. A variant shows that the comparison sees one way of breaking a rule, not every way. What runs after a step is compared, not the order its stops and starts were called in: that order is not a theorem of this model but the plan's (diff-sequence-shape).",
       "phase": "fuaran-core#647",
       "evidence": {
         "family": "Proofs.Oracle",
         "cases": [
           "Proofs.Oracle step machine: the extracted model and Runtime answer alike over generated envelope sequences",
-          "Proofs.Oracle step machine: a revoked instance is refused on both sides (go-red control: a live one is not)",
-          "Proofs.Oracle step machine: a chain over its fuel is refused whole on both sides"
+          "Proofs.Oracle step machine: the extracted model and Runtime answer alike over bursts that fill a bounded queue and outlast a drain",
+          "Proofs.Oracle step machine: a revoked instance is refused by the model (go-red control: a live one is not)",
+          "Proofs.Oracle step machine: a chain over its fuel is refused whole by the model"
         ],
+        "roster": {
+          "count": 14,
+          "variants": [
+            {
+              "row": "chain-messages-bounded",
+              "cases": [
+                "Proofs.Oracle step machine go-red, chain-messages-bounded: a runtime that runs a chain past its bound, cuts it short and commits it"
+              ]
+            },
+            {
+              "row": "chain-whole",
+              "cases": [
+                "Proofs.Oracle step machine go-red, chain-whole: a runtime that drops a chain's follow-ups"
+              ]
+            },
+            {
+              "row": "machine-exactly-once-in-order",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-exactly-once-in-order: a runtime that takes its backlog newest first",
+                "Proofs.Oracle step machine go-red, machine-exactly-once-in-order: a runtime that takes an envelope through update twice"
+              ]
+            },
+            {
+              "row": "machine-step-whole-or-nothing",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-step-whole-or-nothing: a runtime that hands over the effects of a step it refuses",
+                "Proofs.Oracle step machine go-red, machine-step-whole-or-nothing: a runtime that commits a step and hands over its first effect alone"
+              ]
+            },
+            {
+              "row": "machine-revoked-instance-refused",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-revoked-instance-refused: a runtime that accepts a message from an instance it stopped"
+              ]
+            },
+            {
+              "row": "machine-effects-handed-once-in-order",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-effects-handed-once-in-order: a runtime that hands every effect over twice",
+                "Proofs.Oracle step machine go-red, machine-effects-handed-once-in-order: a runtime that hands a message's effects over last first"
+              ]
+            },
+            {
+              "row": "machine-one-render-per-drain",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-one-render-per-drain: a runtime that renders twice at the end of a drain"
+              ]
+            },
+            {
+              "row": "machine-yield-drops-nothing",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-yield-drops-nothing: a runtime that drops its backlog when a drain yields"
+              ]
+            },
+            {
+              "row": "machine-terminated-absorbing",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-terminated-absorbing: a runtime that says it terminated and goes on"
+              ]
+            },
+            {
+              "row": "machine-full-queue-refuses",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-full-queue-refuses: a runtime that takes every envelope offered to a full queue"
+              ]
+            },
+            {
+              "row": "machine-invariants-from-initial",
+              "cases": [
+                "Proofs.Oracle step machine go-red, machine-invariants-from-initial: a runtime that issues a stopped instance's token again"
+              ]
+            }
+          ],
+          "without": [
+            {
+              "row": "chain-fuel-monotone",
+              "why": "The rule compares one chain under two bounds, and a comparison with the model runs under one. A runtime whose chain changed with the bound would disagree with the model at one of the two bounds, and there it would be a variant of chain-messages-bounded or of chain-whole. None breaks this rule and neither of those."
+            }
+          ]
+        },
         "model": "proofs/StepMachine.fst"
       }
     },
@@ -920,16 +1002,61 @@
     {
       "id": "gate-agrees-with-model",
       "level": "tested",
-      "statement": "The extracted gate model and the shipped Gate, handed Core's own join, answer alike over generated principals (the host, a user, an agent and a foreign source with restrictions drawn), steps of registered and unregistered kinds, grants for exactly the request (valid, expired, from another generation) and a second ceiling; and the extracted model and the shipped Runtime over the gate agree on what every dispatch commits, parks or refuses and on every grant presented — as minted, expired, forged for another request (stale) or for another parked step. The only evidence that the proved model is about the code that ships.",
-      "boundary": "Agreement over the inputs drawn (40 seeds on .NET and under Fable), never over all inputs; resources are not drawn, so the plan's starts and stops enter the request identity by construction (Proposal.request) and are not exercised here; the approver is never the author.",
+      "statement": "The extracted gate model and the shipped Gate, handed Core's own join, answer alike over generated principals (the host, a user, an agent and a foreign source with restrictions drawn), steps of registered and unregistered kinds, grants for exactly the request (valid, expired, from another generation) and a second ceiling; and the extracted model and the shipped Runtime over the gate agree on what every dispatch commits, parks or refuses and on every grant presented — as minted, expired, forged for another request (stale) or for another parked step. The only evidence that the proved model is about the code that ships. That the comparison can tell is the roster: thirteen gates, each the shipped one with one proved rule broken from outside, eight asked alone and five under the runtime, and each refused, on .NET and under Fable. Every proved property of the gate has one.",
+      "boundary": "Agreement over the inputs drawn (40 seeds on .NET and under Fable), never over all inputs; resources are not drawn, so the plan's starts and stops enter the request identity by construction (Proposal.request) and are not exercised here; the approver is never the author. A variant shows that the comparison sees one way of breaking a rule, not every way. A grant accepted twice has no variant, because the model states no single use: that is the runtime's, tested (step-machine-boundary).",
       "phase": "fuaran-core#648",
       "evidence": {
         "family": "Proofs.Oracle",
         "cases": [
           "Proofs.Oracle authority: the extracted gate model and Gate.decide answer alike over generated principals, registries, steps and grants",
           "Proofs.Oracle authority: the extracted model and Runtime agree on what a dispatch commits, parks or refuses, and on every grant presented",
+          "Proofs.Oracle authority: the extracted gate model and Gate.decideUnder answer alike on one decision per step, under one ceiling or two, with no grant or one",
           "Proofs.Oracle authority: an unregistered kind is refused on both sides (go-red control: a registered one is not)"
         ],
+        "roster": {
+          "count": 13,
+          "variants": [
+            {
+              "row": "gate-permitted-or-granted",
+              "cases": [
+                "Proofs.Oracle authority go-red, gate-permitted-or-granted: a gate that commits a step that needs an approval, with no grant presented",
+                "Proofs.Oracle authority go-red, gate-permitted-or-granted: a gate that lifts a refusal because a valid grant is presented",
+                "Proofs.Oracle authority go-red, gate-permitted-or-granted: a runtime over a gate that commits a step that needs an approval, with no grant presented"
+              ]
+            },
+            {
+              "row": "gate-restricted-never-looser",
+              "cases": [
+                "Proofs.Oracle authority go-red, gate-restricted-never-looser: a gate that does not ask the host's own gate about an agent's step",
+                "Proofs.Oracle authority go-red, gate-restricted-never-looser: a gate that forgets what a principal's registry was restricted to",
+                "Proofs.Oracle authority go-red, gate-restricted-never-looser: a runtime over a gate that does not ask the host's own gate about an agent's step"
+              ]
+            },
+            {
+              "row": "gate-unregistered-refused",
+              "cases": [
+                "Proofs.Oracle authority go-red, gate-unregistered-refused: a gate that registers a kind because a step asks for it"
+              ]
+            },
+            {
+              "row": "gate-two-ceilings",
+              "cases": [
+                "Proofs.Oracle authority go-red, gate-two-ceilings: a gate that reads the author's ceiling and not the second"
+              ]
+            },
+            {
+              "row": "gate-grant-covers-one-step",
+              "cases": [
+                "Proofs.Oracle authority go-red, gate-grant-covers-one-step: a gate that accepts an expired grant",
+                "Proofs.Oracle authority go-red, gate-grant-covers-one-step: a gate that accepts a grant minted under another generation",
+                "Proofs.Oracle authority go-red, gate-grant-covers-one-step: a runtime over a gate that accepts an expired grant",
+                "Proofs.Oracle authority go-red, gate-grant-covers-one-step: a runtime over a gate that commits a stale grant, for a request the step no longer makes",
+                "Proofs.Oracle authority go-red, gate-grant-covers-one-step: a runtime over a gate that spends a grant on a parked step it does not name"
+              ]
+            }
+          ],
+          "without": []
+        },
         "model": "proofs/Authority.fst"
       }
     },

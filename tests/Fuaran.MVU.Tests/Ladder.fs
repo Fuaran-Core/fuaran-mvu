@@ -4,7 +4,9 @@
 /// The claims ladder (`proofs.json` at the repository root) held to the tree: every `proved` row names a
 /// theorem that is a top-level declaration of the model it names, and that model is on the proof leg's
 /// roster; every checked model has a `proved` row; every `tested` row's family is one of the closed forms
-/// and its cases exist in that family; levels and phases are the closed forms; every row carries a
+/// and its cases exist in that family; the `tested` row of a model whose differential holds a roster of broken
+/// variants names every case of that roster and their count, and every proved property of the model is either on
+/// the roster or named as having no variant, with the reason; levels and phases are the closed forms; every row carries a
 /// non-empty statement and boundary; every document a `policy` row names exists. What it does NOT check is
 /// the prose. Beside each clause sits a go-red fixture, so a green ladder is known to be one that could
 /// have failed. It also holds the one extraction the kernel ships, `src/Fuaran.MVU.Kernel/ArrayRing.fs`, to
@@ -64,6 +66,62 @@ let private casesOf (family: string) : string list option =
     else
         None
 
+/// The rosters of broken variants the differentials hold, each by the model its `tested` row names: the models whose
+/// proved rows it answers for, and its cases, each beside the row whose rule it breaks.
+let private rosters: Map<string, string list * (string * Case) list> =
+    Map.ofList [
+        "proofs/StepMachine.fst", ([ "proofs/StepChain.fst"; "proofs/StepMachine.fst" ], StepDifferential.roster)
+        "proofs/Authority.fst", ([ "proofs/Authority.fst" ], GateDifferential.roster)
+    ]
+
+/// Hold a `tested` row's roster, in `evidence`, to the tree's: the failures. `proved` is every proved row with its
+/// model. A property the roster does not reach and the row does not name is a failure: a silent gap is not a gap
+/// recorded.
+let private checkRoster (proved: (string * string) list) (models: string list, tree: (string * Case) list) evidence =
+    match (evidence: JsonElement).TryGetProperty "roster" with
+    | false, _ -> [ "names no roster, and its differential holds one" ]
+    | true, roster ->
+        let entries (name: string) =
+            match roster.TryGetProperty name with
+            | true, v when v.ValueKind = JsonValueKind.Array -> [ for x in v.EnumerateArray() -> x ]
+            | _ -> []
+
+        let rowOf entry =
+            str entry "row" |> Option.defaultValue ""
+
+        let named = [
+            for entry in entries "variants" do
+                for case in strings entry "cases" -> rowOf entry, case
+        ]
+
+        let held = tree |> List.map (fun (row, case) -> row, case.Name)
+        let without = entries "without" |> List.map rowOf
+        let reached = held |> List.map fst
+
+        let properties =
+            proved
+            |> List.filter (fun (_, model) -> List.contains model models)
+            |> List.map fst
+
+        [
+            for row, case in List.except held named do
+                sprintf "the roster holds no case %A for %s" case row
+            for row, case in List.except named held do
+                sprintf "the roster's case %A for %s is not named" case row
+            match roster.TryGetProperty "count" with
+            | true, n when n.ValueKind = JsonValueKind.Number && n.GetInt32() = List.length held -> ()
+            | _ -> sprintf "the roster's count is not %d" (List.length held)
+            for row in List.except properties (reached @ without) do
+                sprintf "%s is not a proved row of %s" row (String.concat " or " models)
+            for row in List.except (reached @ without) properties do
+                sprintf "%s has no variant on the roster and is not named as having none" row
+            for row in without |> List.filter (fun row -> List.contains row reached) do
+                sprintf "%s is named as having no variant, and the roster holds one" row
+            for entry in entries "without" do
+                if (str entry "why" |> Option.defaultValue "").Trim() = "" then
+                    sprintf "%s is named as having no variant, with no reason" (rowOf entry)
+        ]
+
 /// Hold the ladder text to the tree at `root`; the failures, each naming its row.
 let check (root: string) (ladderText: string) : string list =
     let failures = ResizeArray<string>()
@@ -98,6 +156,13 @@ let check (root: string) (ladderText: string) : string list =
 
     for duplicate in ids |> List.countBy id |> List.filter (fun (_, n) -> n > 1) |> List.map fst do
         fail (sprintf "row id %s is not unique" duplicate)
+
+    let proved = [
+        for c in claims do
+            match str c "id", str c "level", c.TryGetProperty "evidence" with
+            | Some id, Some "proved", (true, ev) -> id, str ev "model" |> Option.defaultValue ""
+            | _ -> ()
+    ]
 
     let provedModels = ResizeArray<string>()
 
@@ -168,6 +233,12 @@ let check (root: string) (ladderText: string) : string list =
                     for case in cases do
                         if not (List.contains case known) then
                             fail (sprintf "%s: case %A is not in family %s" id case family)
+
+                match str ev "model" |> Option.bind (fun model -> Map.tryFind model rosters) with
+                | Some roster ->
+                    for failure in checkRoster proved roster ev do
+                        fail (sprintf "%s: %s" id failure)
+                | None -> ()
             | "assumed" ->
                 if (str ev "assumption" |> Option.defaultValue "").Trim() = "" then
                     fail (sprintf "%s: an assumed row states no assumption" id)
@@ -224,6 +295,19 @@ let cases: Case list = [
             "Proofs.Oracle drain: the extracted model and DrainBuffer answer alike",
             "Proofs.Oracle drain: a case nobody wrote"
         ))
+    goesRed "a row that names no roster where its differential holds one" (fun t ->
+        t.Replace("\"roster\": {", "\"variants\": {"))
+    goesRed "a roster case the differential does not hold" (fun t ->
+        t.Replace(
+            "machine-yield-drops-nothing: a runtime that drops",
+            "machine-yield-drops-nothing: a runtime that keeps"
+        ))
+    goesRed "a roster's count that is not the tree's" (fun t ->
+        Regex.Replace(t, "\"count\": [0-9]+", "\"count\": 1", RegexOptions.None, TimeSpan.FromSeconds 5.0))
+    goesRed "a proved property with no variant that the roster does not name" (fun t ->
+        t.Replace("\"row\": \"chain-fuel-monotone\"", "\"row\": \"chain-whole\""))
+    goesRed "a property named as having no variant, with no reason" (fun t ->
+        Regex.Replace(t, "\"why\": \"[^\"]+\"", "\"why\": \"\"", RegexOptions.None, TimeSpan.FromSeconds 5.0))
     goesRed "a model off the roster" (fun t ->
         t.Replace("\"model\": \"proofs/KeyedDiff.fst\"", "\"model\": \"proofs/check.ps1\""))
     goesRed "an empty boundary" (fun t ->

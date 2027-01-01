@@ -13,6 +13,44 @@ open Fuaran.MVU.Kernel
 open Fuaran.MVU.Tests.Check
 open Fuaran.MVU.Tests.Rand
 
+/// One roster case, for the differentials that hold a roster of broken variants (the step machine's and the gate's).
+/// `differential` is run over `broken` from seed 1 to `seeds`; some seed must turn it red, the disagreement `caught`
+/// names must be among those of the first operation that differs, and the same seed must be green over `shipped`.
+/// Naming the disagreement is what ties the red to the rule broken: a variant that goes red for another reason fails
+/// here. A disagreement of an operation compared in several ways reads "<operation>): <comparison>".
+let goesRed
+    (name: string)
+    (seeds: int)
+    (differential: 'subject -> (string -> bool -> unit) -> int -> unit)
+    (shipped: 'subject)
+    (broken: 'subject)
+    (caught: string)
+    : Case =
+    case name (fun expect ->
+        let disagreements (subject: 'subject) (seed: int) =
+            (case name (fun inner -> differential subject inner seed)).Run()
+
+        let operationOf (disagreement: string) =
+            match disagreement.IndexOf "): " with
+            | -1 -> disagreement
+            | at -> disagreement.Substring(0, at)
+
+        let firstRed =
+            seq { 1..seeds }
+            |> Seq.tryPick (fun seed ->
+                match disagreements broken seed with
+                | [] -> None
+                | first :: _ as all -> Some(seed, all |> List.takeWhile (fun d -> operationOf d = operationOf first)))
+
+        match firstRed with
+        | None -> expect (sprintf "no seed of %d told the variant from the shipped code" seeds) false
+        | Some(seed, first) ->
+            expect
+                (sprintf "the first operation that differs says %A, and not %A" first caught)
+                (first |> List.exists (fun disagreement -> disagreement.Contains caught))
+
+            expect (sprintf "the shipped code is green at seed %d" seed) (disagreements shipped seed).IsEmpty)
+
 /// A generated sequence of pushes (`Some item`) and pops (`None`).
 let private script (seed: int) (steps: int) (pushBias: int) =
     let rand = Rand seed
@@ -116,6 +154,25 @@ let private ringCases = [
         let refused = FixedRing.push 3 full
         expect "refused" (not refused.second)
         expect "unchanged" (refused.first = full))
+    case "Proofs.Oracle ring: the model is a bounded queue (go-red control: a wrong reference disagrees)" (fun expect ->
+        let ops = [
+            FixedRing.Push 1
+            FixedRing.Push 2
+            FixedRing.Push 3
+            FixedRing.Pop
+            FixedRing.Pop
+            FixedRing.Pop
+        ]
+
+        let model = (FixedRing.run (FixedRing.create 2I) ops).second |> List.map ringOut
+        let pushed = List.map Choice2Of2
+        let popped = List.map Choice1Of2
+
+        expect "refused when full, then FIFO" (model = pushed [ true; true; false ] @ popped [ Some 1; Some 2; None ])
+
+        expect
+            "a reference that drops its oldest to make room would disagree"
+            (model <> pushed [ true; true; true ] @ popped [ Some 2; Some 3; None ]))
     case
         "Proofs.Oracle ring: the proved ring and the hand-written ring answer alike over generated sequences"
         (fun expect ->
