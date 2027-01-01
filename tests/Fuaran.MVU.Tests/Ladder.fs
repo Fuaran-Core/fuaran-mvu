@@ -7,7 +7,9 @@
 /// and its cases exist in that family; levels and phases are the closed forms; every row carries a
 /// non-empty statement and boundary; every document a `policy` row names exists. What it does NOT check is
 /// the prose. Beside each clause sits a go-red fixture, so a green ladder is known to be one that could
-/// have failed. .NET only: it reads the tree.
+/// have failed. It also holds the one extraction the kernel ships, `src/Fuaran.MVU.Kernel/ArrayRing.fs`, to
+/// the prover's output byte for byte: a proved row about the ring is about the kernel only while that
+/// holds. .NET only: it reads the tree.
 module Fuaran.MVU.Tests.Ladder
 
 open System
@@ -133,7 +135,15 @@ let check (root: string) (ladderText: string) : string list =
                     let text = File.ReadAllText path
 
                     for name in (str ev "theorem" |> Option.toList) @ strings ev "supporting" do
-                        if not (Regex.IsMatch(text, sprintf "(?m)^(let rec |let |val )%s\\b" (Regex.Escape name))) then
+                        // A theorem is a `let` or a `val`, or in a Pulse model a `fn`, whose signature is its statement.
+                        if
+                            not (
+                                Regex.IsMatch(
+                                    text,
+                                    sprintf "(?m)^(let rec |let |val |fn |ghost fn )%s\\b" (Regex.Escape name)
+                                )
+                            )
+                        then
                             fail (sprintf "%s: %s is not a top-level declaration of %s" id name model)
 
                     if str ev "theorem" = None then
@@ -182,11 +192,30 @@ let private goesRed (what: string) (mutate: string -> string) =
         expect "the mutation took" (mutated <> ladderText.Value)
         expect "the checker refuses it" (not (check repoRoot mutated).IsEmpty))
 
+/// Whether the ring the kernel compiles is the extraction the proof leg holds to the prover's output.
+let private shipsTheExtraction (kernel: byte array) (oracle: byte array) = kernel = oracle
+
+let private extraction (relative: string) =
+    lazy (File.ReadAllBytes(Path.Combine(repoRoot, relative.Replace('/', Path.DirectorySeparatorChar))))
+
+let private kernelRing = extraction "src/Fuaran.MVU.Kernel/ArrayRing.fs"
+let private oracleRing = extraction "proofs/oracle/ArrayRing.fs"
+
 /// The ladder held to the tree, and the go-red fixtures beside it.
 let cases: Case list = [
     case "Proofs.Ladder: proofs.json agrees with this tree" (fun expect ->
         for failure in check repoRoot ladderText.Value do
             expect failure false)
+    case "Proofs.Ladder: the ring the kernel ships is the prover's extraction, byte for byte" (fun expect ->
+        expect
+            "src/Fuaran.MVU.Kernel/ArrayRing.fs differs from proofs/oracle/ArrayRing.fs: copy the extraction over it, never edit it"
+            (shipsTheExtraction kernelRing.Value oracleRing.Value))
+    case "Proofs.Ladder go-red: a kernel ring one byte away from the extraction is refused" (fun expect ->
+        expect "the extraction is not empty" (oracleRing.Value.Length > 0)
+
+        expect
+            "one byte more is refused"
+            (not (shipsTheExtraction (Array.append oracleRing.Value [| 10uy |]) oracleRing.Value)))
     goesRed "a theorem that is not declared" (fun t ->
         t.Replace("\"theorem\": \"drain_is_queue\"", "\"theorem\": \"drain_is_a_stack\""))
     goesRed "a level outside the closed set" (fun t -> t.Replace("\"level\": \"policy\"", "\"level\": \"guessed\""))

@@ -6,3 +6,5 @@ node_modules/
 # proofs/oracle/ is what the prover writes, held byte for byte; the Fable stand-in is cut from it by the leg.
 proofs/oracle/
 tests/Fuaran.MVU.Tests/Fable/FStarCustard.fs
+# The kernel's ring is the prover's extraction, a byte copy of proofs/oracle/ArrayRing.fs that the suite holds to it.
+src/Fuaran.MVU.Kernel/ArrayRing.fs

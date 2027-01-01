@@ -2,8 +2,10 @@
 // Copyright 2026 Diametrical Ltd
 
 /// The differential: the extracted models (proofs/oracle/, compiled from what the prover writes) run beside
-/// the shipped kernel over generated sequences, and must answer the same. This is the only evidence that
-/// the proved models are about the code that ships. Host-neutral: the Expecto suite runs it on .NET under
+/// the shipped kernel over generated sequences, and must answer the same. For the drain buffer and the diff
+/// this is the only evidence that the proved models are about the code that ships. The ring ships the
+/// prover's own extraction (Phase 717), so for it the differential is evidence about what the proof does
+/// not reach: the shell, the extraction and the host. Host-neutral: the Expecto suite runs it on .NET under
 /// the proof leg's `Proofs.Oracle` filter, and the Node runner runs it under Fable.
 module Fuaran.MVU.Tests.Differential
 
@@ -114,6 +116,42 @@ let private ringCases = [
         let refused = FixedRing.push 3 full
         expect "refused" (not refused.second)
         expect "unchanged" (refused.first = full))
+    case
+        "Proofs.Oracle ring: the proved ring and the hand-written ring answer alike over generated sequences"
+        (fun expect ->
+            // The same script through both rings, with items of a value type and of a reference type: the
+            // cleared slot holds a different blank for each.
+            let agree (label: string) (item: int -> 'item) (seed: int) =
+                // -1 to 6: below the capacity floor, at it and above it.
+                let capacity = seed % 8 - 1
+                let proved = FixedRing<'item>(capacity)
+                let written = Fuaran.MVU.Tests.HandWrittenRing<'item>(capacity)
+                expect (sprintf "%s, seed %d: the same capacity" label seed) (proved.Capacity = written.Capacity)
+                let mutable agreed = true
+
+                for step in script seed 250 (3 + seed % 6) do
+                    let sameAnswer =
+                        match step with
+                        | Some v -> proved.Push(item v) = written.Push(item v)
+                        | None -> proved.Pop() = written.Pop()
+
+                    if
+                        not (
+                            sameAnswer
+                            && proved.Count = written.Count
+                            && proved.IsEmpty = written.IsEmpty
+                            && proved.IsFull = written.IsFull
+                        )
+                    then
+                        agreed <- false
+
+                expect
+                    (sprintf "%s, seed %d: the same answer, count, emptiness and fullness after every step" label seed)
+                    agreed
+
+            for seed in 1..60 do
+                agree "int" id seed
+                agree "string" string seed)
 ]
 
 /// A deterministic start outcome both sides read: the description's parity decides, salted by the seed.

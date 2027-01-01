@@ -19,10 +19,16 @@
 ///
 /// # What this module is
 ///
-/// A hand-written model of `FixedRing<'item>` (`src/Fuaran.MVU.Kernel/Ring.fs`), clause for clause:
-/// the two-state representation, `Push` with its refusal, and `Pop`. The ring is the queue for a host
-/// that must refuse rather than grow — a server connection, a device with a single producer — so what
-/// it promises is the order of every message on those hosts, and that a refused push costs nothing.
+/// A hand-written model of the kernel's fixed-capacity ring, clause for clause: the two-state
+/// representation, `Push` with its refusal, and `Pop`. The ring is the queue for a host that must refuse
+/// rather than grow — a server connection, a device with a single producer — so what it promises is the
+/// order of every message on those hosts, and that a refused push costs nothing.
+///
+/// Since Phase 717 the ring the kernel ships is the extraction of `ArrayRing.fst`, array code proved
+/// against this model operation by operation, so this model's theorems are about that ring by proof. The
+/// `F#:` lines below quote the ring as it was written by hand; that class is kept in the test tree
+/// (`tests/Fuaran.MVU.Tests/Shared/HandWrittenRing.fs`) as the differential's other side, and the array
+/// ring's statements are the same ones.
 ///
 /// # What is taken, and what is new
 ///
@@ -134,7 +140,7 @@ let rec replicate (#a: Type0) (n: nat) (v: a) : Tot (list a) (decreases n) =
 let succ (n: nat) (i: nat) : nat = if i + 1 >= n then 0 else i + 1
 
 (* ───────────────────────────────────────────────────────────────────
-   The ring — `Ring.fs`, clause for clause.
+   The ring, clause for clause.
    ─────────────────────────────────────────────────────────────────── *)
 
 /// F#: the mutable state of `FixedRing<'item>`. `readable = false` is `Writable items wix` (nothing
