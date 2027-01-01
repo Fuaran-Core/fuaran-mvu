@@ -9,22 +9,22 @@
     stops the run and exits non-zero, naming the stage:
 
       1. tools    dotnet tool restore (Fantomas, Fable).
-      2. format   fantomas --check over src/ and tests/ (.fantomasignore keeps the generated oracle
-                  and the derived Fable stand-in out of it).
-      3. build    dotnet build Fuaran.MVU.slnx: the eight packages, the five test projects, and the oracle project
-                  the prover generated.
+      2. format   fantomas --check over src/, tests/ and samples/ (.fantomasignore keeps the generated oracle,
+                  the derived Fable stand-in and the sample's generated events out of it).
+      3. build    dotnet build Fuaran.MVU.slnx: the eight packages, the five test projects, the sample
+                  (samples/SeatBooking) and its event generator, and the oracle project the prover generated.
       4. pack     dotnet pack of the eight packages into artifacts/pack/, which the package tests read.
       5. tests    the Expecto suite on .NET (the laws, the differential against the extracted models, the
-                  claims ladder held to the tree, the packages as they ship); then the React adapter's
+                  claims ladder held to the tree, the sample's scenarios, the packages as they ship); then the React adapter's
                   laws on .NET (tests/Fuaran.MVU.React.Tests), and its negative build, which must FAIL: a
                   governed-surface admission of a component whose view is an element view; then the browser
                   package's laws on .NET (tests/Fuaran.MVU.Browser.Tests).
-      6. proofs   the proof leg, pwsh ./proofs/check.ps1: the pinned kit verifies the eight models from a cold
+      6. proofs   the proof leg, pwsh ./proofs/check.ps1: the pinned kit verifies the nine models from a cold
                   cache, holds the committed oracle to a fresh extraction, builds it, runs the Fable oracle
                   under Node and the .NET host's Proofs.Oracle and Proofs.Ladder families. One run per model by
                   default; -ProofRuns 3 -Strict is the recorded form.
       7. fable    the kernel under Fable: tests/Fuaran.MVU.Tests/Node transpiled with the repository's `fable`
-                  tool and run under Node, the laws and the differential both; then the React adapter's laws
+                  tool and run under Node, the laws, the differential and the sample's scenarios; then the React adapter's laws
                   (tests/Fuaran.MVU.React.Tests) under Node, transpiled in Debug and again in Release (a
                   production build's configuration), and the check that a production (Release)
                   transpile of Fuaran.MVU.React carries no hot reload; then the browser package's laws
@@ -104,7 +104,7 @@ if ($SkipFormat) {
 else {
     Write-Stage "format"
     $global:LASTEXITCODE = 0
-    dotnet fantomas --check src tests
+    dotnet fantomas --check src tests samples
     Stop-OnFailure "format"
 }
 
