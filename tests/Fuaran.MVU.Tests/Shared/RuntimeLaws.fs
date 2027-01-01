@@ -179,6 +179,15 @@ let private subject (steps: Msg -> Model -> Step<Msg, Eff> list) (want: Msg -> M
 
 let private noWants _ (m: Model) = m.Wants
 
+/// The component most laws run: `M n` emits `E n`, and no message changes what it wants.
+let private echo =
+    subject
+        (fun msg _ ->
+            match msg with
+            | M n -> [ Do(E n) ]
+            | _ -> [])
+        noWants
+
 /// A runtime over the probe with the host tweaked.
 let private start
     (comp: Component<unit, Model, Msg, Eff, Res, int list>)
@@ -377,18 +386,10 @@ let private stepLog: Case list =
 /// The runtime's other bounds (Phase 778): a drain bound below one is refused when the runtime is made, and the
 /// parked steps and the refusals it holds are bounded by the host's fuel.
 let private bounds: Case list =
-    let effecting =
-        subject
-            (fun msg _ ->
-                match msg with
-                | M n -> [ Do(E n) ]
-                | _ -> [])
-            noWants
-
     // Make a runtime, or answer the message it was refused with.
     let made (tweak: Host<Model, Msg, Eff, Res, int list> -> Host<Model, Msg, Eff, Res, int list>) =
         try
-            let runtime, _, _ = start effecting (Probe()) tweak
+            let runtime, _, _ = start echo (Probe()) tweak
             Ok runtime
         with ex ->
             Error ex.Message
@@ -578,14 +579,6 @@ let private bounds: Case list =
 let private replies: Case list =
     let replyAs (reply: string) =
         Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver reply (Reply n))))
-
-    let echo =
-        subject
-            (fun msg _ ->
-                match msg with
-                | M n -> [ Do(E n) ]
-                | _ -> [])
-            noWants
 
     let undeclared (reports: ResizeArray<Report<Msg, Eff, Res>>) =
         reports
@@ -790,15 +783,7 @@ let private throwingReplies: Case list = [
                                 Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n)))
                 )
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
-            let runtime, _, reports = start comp probe id
+            let runtime, _, reports = start echo probe id
             runtime.Dispatch(M 1, user) |> ignore
             same expect "the throw is refused and the interpreter's message decided" runtime.Model.Seen [ 1; -2 ]
 
@@ -1090,16 +1075,8 @@ let cases: Case list =
                     kindOf = (fun n -> if n = 1 then "model-call" else "first-party")
                 )
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
             let runtime, _, _ =
-                start comp probe (fun h -> {
+                start echo probe (fun h -> {
                     h with
                         Decide =
                             fun p ->
@@ -1391,18 +1368,10 @@ let cases: Case list =
             (fun expect ->
                 let probe = Probe()
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
                 let mutable gate = NeedsApproval
 
                 let runtime, _, _ =
-                    start comp probe (fun h -> {
+                    start echo probe (fun h -> {
                         h with
                             Decide = fun p -> if p.Effects = [] then Allow else gate
                     })
@@ -1416,16 +1385,8 @@ let cases: Case list =
         case "rule 9: a rejected parked step is refused and the model untouched" (fun expect ->
             let probe = Probe()
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
             let runtime, _, _ =
-                start comp probe (fun h -> {
+                start echo probe (fun h -> {
                     h with
                         Decide = fun p -> if p.Effects = [] then Allow else NeedsApproval
                 })
@@ -1439,16 +1400,8 @@ let cases: Case list =
                 let probe = Probe()
                 let authors = ResizeArray<Principal * Source>()
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
                 let runtime, _, _ =
-                    start comp probe (fun h -> {
+                    start echo probe (fun h -> {
                         h with
                             Decide = fun p -> if p.Effects = [] then Allow else Deny "no"
                             Record =
@@ -1511,15 +1464,7 @@ let cases: Case list =
             (fun expect ->
                 let probe = Probe(kindOf = (fun _ -> "nobody-registered-this"))
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
-                let runtime, _, _ = start comp probe id
+                let runtime, _, _ = start echo probe id
                 runtime.Dispatch(M 1, user) |> ignore
 
                 expect
