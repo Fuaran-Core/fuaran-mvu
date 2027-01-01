@@ -11,7 +11,7 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
-## 0.6.0 — draft slot (untagged)
+## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
 tagged, and advanced to 0.6.0 because the URL change below refuses effects that 0.5.1 performed. It is also breaking
