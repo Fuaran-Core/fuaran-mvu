@@ -11,6 +11,28 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.6.1 — draft slot (untagged)
+
+**Class: no signature moves.** 0.6.0 is released as `v0.6.0`, so the change opens the next slot. No public
+signature moves, and no answer a caller can observe moves.
+
+### `Fuaran.MVU.Kernel` — the ring is proved code (Phase 717, `DECISIONS.md` D25.6) — no signature moves
+
+- **`FixedRing<'item>` is now a shell over the prover's own extraction.** Its members, their answers, its
+  capacity floor and ceiling and the text of its refusal are what they were. The ring inside it is
+  `ArrayRing`, extracted from `proofs/ArrayRing.fst`, where `create`, `push` and `pop` are each proved to
+  commute with the list model `proofs/FixedRing.fst`. The shell is not proved; two differentials test it on
+  .NET and under Fable.
+- **The kernel's public surface is unchanged.** `ArrayRing` and the empty `FStarCustard` module are internal.
+  The package's `fable/` folder gains `ArrayRing.fs`, `ArrayRing.fsi` and `FStarCustard.fs`.
+- **Cost.** On .NET a push costs what it did and a pop less. Under Fable on Node a push or a pop takes about
+  1.6 to 1.7 times what it did; neither allocates more than it did.
+- **Claim level.** The ring's behaviour moves from tested to proved for its operations
+  (`ring-array-refines-model` in `proofs.json`); the shell, the extraction and the hosts stay tested and
+  assumed, as those rows say.
+
+**What a consumer does.** Nothing.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
