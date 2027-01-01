@@ -508,6 +508,83 @@ array code itself refines the model, closing the gap the differential only sampl
 `proofs.json` (`extractor-and-compiler-trusted` and the `tested` rows), and taking the Pulse route is a
 decision for a later phase, not a residue of this one.
 
+**Amended 2027-01-01 (Phase 717): the ring is now the Pulse route's extraction.** The drain buffer and the
+diff are unchanged: pure models, tied by the differential, hand-written code. For the ring the alternative
+above was tried as a spike with its question and its price fixed before the proof was written, and the
+answer was yes.
+
+*The question.* Can an array ring written in Pulse, proved to refine `FixedRing.fst`, be the ring the kernel
+ships to both hosts? Yes required all of: (1) it verifies under the pinned prover with the leg's own flags,
+nothing raised, in at most eight prover iterations; (2) its extraction compiles as F# here and the leg holds
+it; (3) that F# compiles under the repository's Fable; (4) the kernel's ring laws and the ring differential
+pass against it on .NET and under Node; (5) per push and per pop it costs at most 2.0 times the hand-written
+ring's time on each host, and allocates no more than it.
+
+*The model.* `proofs/ArrayRing.fst`: a Pulse vector, two boxed heads, a boxed flag. One abstraction, `is_ring`,
+says which model ring a heap ring stands for, and each operation's signature says its diagram commutes with
+the model's: `create`, `push`, `pop`, and the observers `count`, `is_empty`, `is_full`, `capacity`. `push` and
+`pop` also state outright what happens to the unread contents, so nothing is lost or invented and order is
+kept without reading the model. `ring_wf` gives a caller the model's well-formedness, so
+`ring_is_bounded_queue` applies over any sequence.
+
+*What happened, condition by condition.*
+
+1. Verified. Two prover iterations of the eight, both green at the first attempt; the second followed a
+   redesign, not a failed proof. The leg reports 11 to 12 seconds, every query 3/3 under `--quake 3`. A mutant
+   whose refused push writes its item fails to prove `stands_for`, so the statement can fail.
+2. The first design did not pass. It used machine sizes for the heads and allocated its own array, and the leg
+   refused the extraction at its independence guard: `ArrayRing.fs:21: names 'Array', which is not Prims, an
+   FStar module or a module of the oracle's own`. The second design has `create` adopt an array its caller
+   makes, and names no library. The extraction is an array, two reference cells and `uint32` arithmetic; the
+   oracle project builds as generated and the guard holds.
+3. Fable 5.0.0 transpiles it, with an internal signature file over it, and a `uint32` is a plain number there.
+4. The ring laws and the ring differential pass on .NET and under Node against a `FixedRing` that is a shell
+   over the extraction. A third differential was added: the shipped ring beside the hand-written one.
+5. Measured on one machine that was busy with other work, so the ratios are the evidence and the times are not.
+   A ring of capacity 1,024, filled and emptied 5,000 times, push and pop phases timed apart, the rings
+   interleaved and their order alternated, each run checked by the sum of what it popped.
+
+   | Host | Push, shell over hand-written | Pop, shell over hand-written | Allocation |
+   |---|---|---|---|
+   | .NET 10, Release (two runs of 11) | 1.03, 1.03 (2.6 to 2.8 ns against 2.5 to 2.7) | 0.75, 0.70 (3.7 to 4.2 ns against 5.3 to 5.6) | Equal: nothing per push, 24 bytes per pop (the `Some`) |
+   | Node 24 through Fable (five runs of 31) | 1.65, 1.71, 1.49, 1.72, 1.73: median 1.71 | 1.51, 1.72, 1.45, 2.27, 1.59: median 1.59 | Equal: both at the meter's floor, under 0.3 bytes an operation |
+
+   One Node pop run of the five was above the factor. The rule for the noise was fixed before those runs: the
+   median of five. The Node allocation meter is the heap-used delta over a window the collector's trace shows
+   no collection in; a loop that allocates nothing read 0.05 to 1.05 bytes a step on it and one that allocates
+   read 352.
+
+   The first design failed this condition too, and by a wide margin: a machine size extracts to a 64-bit
+   integer, which Fable represents as a BigInt. Under Node it measured 7.65 times the hand-written push and
+   5.81 times the pop, and 56 and 78 bytes an operation where the hand-written ring allocates none. On .NET it
+   was already within the factor. Hence the 32-bit heads.
+
+*What the kernel now holds.* `ArrayRing.fs`, a byte copy of `proofs/oracle/ArrayRing.fs`, which the
+`Proofs.Ladder` family holds to it: the package ships each source under `fable/` by its own name, so the kernel
+cannot link the oracle's file. `ArrayRing.fsi` keeps the generated names internal, so the kernel's surface is
+what it was. `FStarCustard.fs` is an empty internal module: the extraction opens its support library by name
+and uses nothing from it, so the "second support library under Fable" this decision feared is a name.
+`Ring.fs` is the shell: the capacity floor and ceiling (D34.3), the backing array, and the conversions between
+`int` and the heads.
+
+*What is trusted, and was not before.* Nothing new is trusted about the ring's operations; less is. What
+remains outside the proof: the shell, which is not proved (it must hand `create` an array of exactly as many
+elements as slots, each the blank, and does so with `Array.create`); the prover's F# backend writing a vector as
+an array, a box as a reference cell and a 32-bit machine integer as `uint32`; and each host running that F# as
+written. No head can overflow, by proof, so nothing rests on how a host wraps an integer. The differentials
+are the evidence for all three, and the hand-written ring is kept in the test tree as their other side and as
+nothing else.
+
+*What it costs.* Under Node each operation takes about one and a half to one and three quarter times what the
+hand-written ring took: two to four nanoseconds. That was the price named beforehand and it is paid. On .NET
+the ring is as fast or faster. A second source is a real cost as well: the model is now the place a change
+to the ring is made, through the prover, and the kernel's copy follows the extraction.
+
+*What would reopen it.* A host where the cost is outside the factor; a backend release that changes what a
+vector or a 32-bit integer extracts to (the leg's byte-hold on the oracle shows it at once); or a need the
+shell cannot meet without logic of its own, which would put unproved code back between the caller and the
+proof.
+
 ### D25.7 — The proof kit is adopted by pin, not by copy
 
 The phase's shard said "adopt the proof kit by copy". The kit's own rule since its 0.40.0 is that an

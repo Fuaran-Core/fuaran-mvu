@@ -9,21 +9,27 @@ namespace Fuaran.MVU.Kernel
 /// connection or a device with a single producer. It holds at most `Capacity` items; a push onto a full
 /// ring is refused and changes nothing.
 ///
-/// Adapted from the ring buffer of Fable.Elmish. Taken from it: the backing array with one spare slot, the write
-/// and read heads, the readable flag that tells one unread slot from none, and the cyclic index step.
-/// Removed: the growth step, and with it every placeholder slot a grow manufactures. New: the refusal at
-/// the configured capacity, and a read slot is cleared so the ring keeps no reference to an item it has
-/// handed over.
+/// The design is adapted from the ring buffer of Fable.Elmish. Taken from it: the backing array with one spare
+/// slot, the write and read heads, the readable flag that tells one unread slot from none, and the cyclic
+/// index step. Removed: the growth step, and with it every placeholder slot a grow manufactures. New: the
+/// refusal at the configured capacity, and a read slot is cleared so the ring keeps no reference to an item
+/// it has handed over.
 ///
-/// Its model is `proofs/FixedRing.fst`: `ring_is_bounded_queue` says that over any sequence of pushes and
-/// pops the ring answers exactly as a first-in first-out queue of capacity `Capacity` does, refusing a push
-/// exactly when it holds `Capacity` items, and holds exactly what that queue holds; `refused_push_unchanged`
-/// says a refused push leaves the ring as it was. The differential test runs the extracted model beside
-/// this class on .NET and under Fable.
+/// The ring itself is proved code (Phase 717, DECISIONS.md D25.6): `ArrayRing`, the F* extraction of
+/// `proofs/ArrayRing.fst`, where each operation is proved to commute with the list model
+/// `proofs/FixedRing.fst`. So `ring_is_bounded_queue` is about this ring: over any sequence of pushes and
+/// pops it answers exactly as a first-in first-out queue of capacity `Capacity` does, refusing a push
+/// exactly when it holds `Capacity` items.
+///
+/// This class is the shell, and it is not proved: it holds the capacity floor and ceiling, makes the
+/// backing array the proved `create` requires, and converts between `int` and the ring's 32-bit heads. The
+/// differential tests hold it on .NET and under Fable, against the extracted list model and against the
+/// hand-written ring this class was before.
 ///
 /// The model's integers are unbounded and an array's length is an `int`, so the ring has a ceiling the model does
 /// not: a capacity above `MaximumCapacity` is refused when the ring is made, before anything is allocated
-/// (DECISIONS.md D34.3). Below it no index or count this class computes can overflow.
+/// (DECISIONS.md D34.3). Below it every slot count fits the ring's 32-bit heads, and every count the ring
+/// answers fits an `int`.
 type FixedRing<'item>(capacity: int) =
     do
         if capacity > FixedRing<'item>.MaximumCapacity then
@@ -34,16 +40,13 @@ type FixedRing<'item>(capacity: int) =
                     FixedRing<'item>.MaximumCapacity
                     capacity)
 
-    let cap = max capacity FixedRing<'item>.MinimumCapacity
     // One spare slot: in the two-head representation the write head never meets the read head while
-    // items are unread, so `cap` items need `cap + 1` slots.
-    let items: 'item array = Array.zeroCreate (cap + 1)
-    let mutable wix = 0
-    let mutable rix = 0
-    let mutable readable = false
+    // items are unread, so a capacity of `n` needs `n + 1` slots.
+    let slots = max capacity FixedRing<'item>.MinimumCapacity + 1
+    let blank = Unchecked.defaultof<'item>
 
-    let succ i =
-        if i + 1 >= items.Length then 0 else i + 1
+    // What `ArrayRing.create` requires: exactly `slots` elements, each of them `blank`, and at least two.
+    let ring = ArrayRing.create (Array.create slots blank) (uint32 slots) blank
 
     /// The capacity floor: a ring holds at least one item.
     static member MinimumCapacity: int = 1
@@ -52,47 +55,19 @@ type FixedRing<'item>(capacity: int) =
     static member MaximumCapacity: int = 1073741824
 
     /// The most items the ring holds; a push beyond it is refused.
-    member _.Capacity = cap
+    member _.Capacity = int (ArrayRing.capacity ring)
 
     /// The items pushed and not yet popped.
-    member _.Count =
-        if not readable then 0
-        elif wix >= rix then wix - rix
-        else wix + items.Length - rix
+    member _.Count = int (ArrayRing.count ring)
 
     /// Whether nothing is waiting.
-    member _.IsEmpty = not readable
+    member _.IsEmpty = ArrayRing.is_empty ring
 
     /// Whether the next push is refused.
-    member _.IsFull = readable && succ wix = rix
+    member _.IsFull = ArrayRing.is_full ring
 
     /// Append an item: `true`, or `false` when the ring is full and nothing changed.
-    member _.Push(item: 'item) : bool =
-        if not readable then
-            items.[wix] <- item
-            rix <- wix
-            wix <- succ wix
-            readable <- true
-            true
-        else
-            let wix' = succ wix
-
-            if wix' = rix then
-                false
-            else
-                items.[wix] <- item
-                wix <- wix'
-                true
+    member _.Push(item: 'item) : bool = ArrayRing.push ring item
 
     /// The oldest unread item, or `None` when the ring is empty.
-    member _.Pop() : 'item option =
-        if not readable then
-            None
-        else
-            let item = items.[rix]
-            items.[rix] <- Unchecked.defaultof<'item>
-            let rix' = succ rix
-
-            if rix' = wix then readable <- false else rix <- rix'
-
-            Some item
+    member _.Pop() : 'item option = ArrayRing.pop ring

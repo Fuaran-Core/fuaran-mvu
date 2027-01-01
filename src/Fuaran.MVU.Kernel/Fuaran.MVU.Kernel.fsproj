@@ -5,19 +5,32 @@
     proofs/Drain.fst), the fixed-capacity ring (Ring.fs, proofs/FixedRing.fst) and the keyed resource diff
     (Diff.fs, proofs/KeyedDiff.fst). It references FSharp.Core and nothing else: no host, no renderer, no
     other library. Later phases add the step machine and the gate beside these.
+
+    Phase 717: the ring is proved code. ArrayRing.fs is the F* extraction of proofs/ArrayRing.fst, a byte copy
+    of proofs/oracle/ArrayRing.fs that the suite holds to it; it is generated and never edited. It sits here
+    as a file of this project because the package ships each source under fable/ by its own name. Its
+    signature keeps it internal, FStarCustard.fs is the name it opens, and Ring.fs is the shell over it.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <PackageId>Fuaran.MVU.Kernel</PackageId>
-    <Description>Fuaran.MVU.Kernel: the proved core of the Fuaran.MVU model-update-view runtime. A drain buffer for single-threaded hosts, a fixed-capacity ring for hosts that must refuse, and a keyed resource diff, each held to an F* model by a differential test. FSharp.Core only.</Description>
+    <Description>Fuaran.MVU.Kernel: the proved core of the Fuaran.MVU model-update-view runtime. A drain buffer for single-threaded hosts, a fixed-capacity ring for hosts that must refuse, and a keyed resource diff, each held to an F* model by a differential test; the ring is the model's own extraction, proved against it. FSharp.Core only.</Description>
     <PackageTags>fsharp;fable;mvu;verified;runtime</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Drain.fs" />
+    <Compile Include="FStarCustard.fs" />
+    <Compile Include="ArrayRing.fsi" />
+    <Compile Include="ArrayRing.fs" />
     <Compile Include="Ring.fs" />
     <Compile Include="Diff.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The signature ships with the sources: Directory.Build.props packs *.fs under fable/, and a Fable
+         consumer compiles this project file, which names the signature. -->
+    <Content Include="*.fsi" PackagePath="fable/" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

@@ -22,6 +22,8 @@
     <!-- The models' cross-host fingerprint lives in the Fable oracle directory so that project can compile
          it under the kit's independence guard; this host runs it on .NET, as a differential case. -->
     <Compile Include="Fable/OracleFingerprint.fs" />
+    <!-- The ring the kernel shipped before Phase 717, kept as the differential's other side. -->
+    <Compile Include="Shared/HandWrittenRing.fs" />
     <Compile Include="Shared/Differential.fs" />
     <Compile Include="Shared/StepDifferential.fs" />
     <Compile Include="Shared/GateDifferential.fs" />

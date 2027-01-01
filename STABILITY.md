@@ -13,8 +13,8 @@ releasable by default: the release is a separate, recorded act. 0.1.0 is the fir
 
 ## 0.7.0 — draft slot (untagged)
 
-**Class: breaking in behaviour.** 0.6.0 is released as `v0.6.0`. An approval that 0.6.0 commits may be refused, so the
-change opens the next slot. No public signature moves.
+**Class: breaking in behaviour.** 0.6.0 is released as `v0.6.0`. This slot was opened as 0.6.1, which was never
+tagged, and advanced to 0.7.0 because an approval that 0.6.0 commits may now be refused. No public signature moves.
 
 ### `Fuaran.MVU` — a supervised approver cannot approve the class it is supervised for (Phase 900, `DECISIONS.md` D34.1) — behavioural
 
@@ -31,6 +31,23 @@ change opens the next slot. No public signature moves.
 `Gated` gate that asks, has their approvals of that class refused, and the parked step is spent. Name an approver whose
 own restrictions do not ask for the class. A host that put `ApprovalFor` on every principal, its human approvers
 included, has no one left who can approve: move the ask to a host gate, passed to `Gate.create` in `hostGates`.
+
+### `Fuaran.MVU.Kernel` — the ring is proved code (Phase 717, `DECISIONS.md` D25.6) — no signature moves
+
+- **`FixedRing<'item>` is now a shell over the prover's own extraction.** Its members, their answers, its
+  capacity floor and ceiling and the text of its refusal are what they were. The ring inside it is
+  `ArrayRing`, extracted from `proofs/ArrayRing.fst`, where `create`, `push` and `pop` are each proved to
+  commute with the list model `proofs/FixedRing.fst`. The shell is not proved; two differentials test it on
+  .NET and under Fable.
+- **The kernel's public surface is unchanged.** `ArrayRing` and the empty `FStarCustard` module are internal.
+  The package's `fable/` folder gains `ArrayRing.fs`, `ArrayRing.fsi` and `FStarCustard.fs`.
+- **Cost.** On .NET a push costs what it did and a pop less. Under Fable on Node a push or a pop takes about
+  1.6 to 1.7 times what it did; neither allocates more than it did.
+- **Claim level.** The ring's behaviour moves from tested to proved for its operations
+  (`ring-array-refines-model` in `proofs.json`); the shell, the extraction and the hosts stay tested and
+  assumed, as those rows say.
+
+**What a consumer does.** Nothing.
 
 ### `Fuaran.MVU` — a session has an approval budget (Phase 960, `DECISIONS.md` D49) — additive
 
