@@ -126,6 +126,9 @@ type Refusal<'effect> =
     | Rejected
     /// A parked step was resolved as cancelled by termination.
     | Cancelled
+    /// The interpreter threw while it described the step: its `Effect`, for an effect of the chain, or its `Resource`,
+    /// for a resource the step would start. The step had not committed, so nothing of it was performed or started.
+    | DescriptionThrew of exn
 
 /// Why the runtime did not accept an envelope; the producer is told.
 type NotAccepted =
@@ -141,13 +144,15 @@ type NotAccepted =
     | ReplyUndeclared of kind: string * reply: string
 
 /// The host's interpreter: the kinds it registers, one function per effect and per resource returning the
-/// invocation and the performer, and the three hooks.
+/// invocation and the performer, and the three hooks. The runtime calls `Effect` and `Resource` to describe a step
+/// before it is decided, and a throw from either refuses that step (`Refusal.DescriptionThrew`); it calls `Resource`
+/// once more to start what a committed step starts, where a throw holds the key (`Lost`).
 type Interpreter<'msg, 'effect, 'resource> = {
     Kinds: EffectKind list
     Effect: 'effect -> Handled<'msg>
     Resource: ResourceKey -> 'resource -> Started<'msg>
-    /// The step was refused: the gate said no, `update` or a performer threw, the chain was too long. The
-    /// message returned is authored by the host.
+    /// The step was refused: the gate said no, `update` or the step's description threw, the chain was too long; or a
+    /// performer of a committed step threw. The message returned is authored by the host.
     Refused: Refusal<'effect> -> 'msg option
     /// A resource's start threw; the key is held under that description until it changes.
     Lost: ResourceKey -> 'resource -> exn -> 'msg option

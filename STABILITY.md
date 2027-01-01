@@ -125,6 +125,29 @@ let run = Harness.start Decide.allowAll counter ()   // and `{ HarnessOptions.de
 **What a consumer does.** Nothing, unless it wants the audit. An application whose gate restricts a principal by class
 has a reason to: README.md shows the call.
 
+### `Fuaran.MVU` — a throw while a step is described refuses the step (Phase 901, `DECISIONS.md` D52) — breaking
+
+- **New case: `Refusal.DescriptionThrew of exn`.** The interpreter's `Effect`, or its `Resource` for a resource the step
+  would start, threw while the runtime described the step, before it was decided.
+- **Behaviour.** That step is refused whole, and recorded, reported and told through `Refused` once; its record's reason
+  is `description threw: ` and the exception's message. The next queued envelope runs in the same drain, which renders
+  as usual. In 0.6.0 the throw left the call that had opened the drain (`Dispatch`, `Start`, `Approve`, a performer's
+  late answer), or `Preview`, and nothing recorded the step.
+- **Through `Approve`** the parked step is refused with its grant on the record, and the grant is spent. **`Preview`**
+  answers a `Deny` with the same reason and no proposal.
+- **Unchanged:** a resource that throws when a committed step starts it is held and reported as `ResourceLost`.
+- **Claim level: tested**, on .NET and under Fable (`description-throw-refuses-step` in `proofs.json`).
+
+**What a consumer does.** A match over `Refusal` that names every case adds this one; a match with a wildcard compiles as
+it is. A host that caught a handler's throw around `Dispatch`, `Start` or `Approve` reads the refusal instead.
+
+```fsharp
+| DescriptionThrew ex -> sprintf "a handler threw while the step was described: %s" ex.Message
+```
+
+An interpreter whose `Refused` answers with a message should not answer this case while the model itself wants the
+resource whose handler throws: the message's own step is refused for the same reason.
+
 ### `Fuaran.MVU.EventSourcing` — a new package: event sourcing, its pure half (Phase 874, `DECISIONS.md` D53) — additive
 
 - **New: the package `Fuaran.MVU.EventSourcing`**, the eighth. It depends on `Fuaran.MVU`, FSharp.Core and the published
@@ -682,7 +705,7 @@ rows. The `Proofs.Ladder` test family holds every row to the tree.
 | Fixed ring | `ring-bounded-fifo`, `ring-push-refused-iff-full`, `ring-refused-push-unchanged`, `ring-placeholder-unobserved`, `ring-cleared-outside-window` | `ring-agrees-with-kernel`, `kernel-laws-on-both-hosts`, `models-fingerprint-across-hosts` | the same two | Anything about two operations at once; what a host tells a refused producer |
 | Keyed diff | `diff-start-spec`, `diff-stop-spec`, `diff-keep-spec`, `diff-restart-spec`, `diff-keys-after-are-wanted`, `diff-held-unchanged-not-started`, `diff-plan-twice-empty`, `diff-sequence-shape`, `diff-identity-skip-agrees`, `diff-sorted-is-a-map` | `diff-agrees-with-kernel`, `kernel-laws-on-both-hosts`, `models-fingerprint-across-hosts` | `extractor-and-compiler-trusted`, `start-outcome-is-a-function`, `key-order-is-irreflexive` | Liveness tokens, level-triggering and when the skip is taken are the step machine's |
 | The chain | `chain-messages-bounded`, `chain-fuel-monotone`, `chain-whole` | `step-machine-agrees-with-runtime`, `runtime-rules-on-both-hosts`, `models-fingerprint-across-hosts` | `update-is-total` | Which seed each follow-up reads (the stamp laws test it, `prototype-laws-on-both-hosts`) |
-| The step machine | `machine-exactly-once-in-order`, `machine-step-whole-or-nothing`, `machine-revoked-instance-refused`, `machine-effects-handed-once-in-order`, `machine-one-render-per-drain`, `machine-yield-drops-nothing`, `machine-terminated-absorbing`, `machine-full-queue-refuses`, `machine-invariants-from-initial` | `step-machine-agrees-with-runtime`, `runtime-rules-on-both-hosts`, `prototype-laws-on-both-hosts`, `models-fingerprint-across-hosts` | `update-is-total`, `decision-is-a-function` (realised by the gate), `performer-is-the-hosts`, `host-serialises-the-queues` | The boot, the identity skip, `Resources` throwing, a held start, `DrainEnded`, synchronous acceptances inside a step, rejection, the approval's lookup and single use, the stamp: tested, not proved (`step-machine-boundary`) |
+| The step machine | `machine-exactly-once-in-order`, `machine-step-whole-or-nothing`, `machine-revoked-instance-refused`, `machine-effects-handed-once-in-order`, `machine-one-render-per-drain`, `machine-yield-drops-nothing`, `machine-terminated-absorbing`, `machine-full-queue-refuses`, `machine-invariants-from-initial` | `step-machine-agrees-with-runtime`, `runtime-rules-on-both-hosts`, `prototype-laws-on-both-hosts`, `models-fingerprint-across-hosts` | `update-is-total`, `decision-is-a-function` (realised by the gate), `performer-is-the-hosts`, `host-serialises-the-queues` | The boot, the identity skip, `Resources` throwing, a description that throws (`description-throw-refuses-step`), a held start, `DrainEnded`, synchronous acceptances inside a step, rejection, the approval's lookup and single use, the stamp: tested, not proved (`step-machine-boundary`) |
 | The gate | `gate-permitted-or-granted`, `gate-restricted-never-looser`, `gate-unregistered-refused`, `gate-two-ceilings`, `gate-grant-covers-one-step` | `gate-agrees-with-model`, `gate-laws-on-both-hosts`, `performer-classes-audited`, `models-fingerprint-across-hosts` | `performer-unwrapped-call`, `core-join-is-max` (Core's `join_is_max`, `policy_join_monotone_in_context`, `with_gate_tightens_in_context` at v0.43.0), `grant-identity-injective` (Core's D249) | The approver (Core's self-approval refusal, tested), the guidance text, the destination as a field (it rides in the arguments), the runtime's lookup of the parked step; anything about a host's own `Decide`; that an approver understands what they approve |
 | The session log | — (no model of its own: the chain is Core's) | `session-laws-on-both-hosts` (replay performs nothing and reproduces the model, ids and times; the withheld and secret values absent from the log's bytes; no sink, nothing written; decisions and grants replayed; restore) | `session-chain-inherited` (INHERITED from Core's proved chain at v0.43.0: integrity and attribution, `intact_verifies`, `tamper_detected`, `tamper_actor_detected`, `compact_preserves_verify`), `update-is-total` | Tamper-evidence of a log held only by the client (an attestable log needs an anchored head, `DECISIONS.md` D28.8); a snapshot's disclosure (none is written, D28.9); telling a performer that threw from an interrupted one at restore (D28.5) |
 | The React adapter | — (no model: it decides nothing the runtime decides) | the React laws (`tests/Fuaran.MVU.React.Tests`, on .NET and under Node, transpiled in Debug and in Release): one publish per drain, a yielded drain's continuation, unmount revocation, hydration with `Init` once, the after-paint kind's one answer, hot reload, the bridge, one dispatch per mount handed to every render (`DECISIONS.md` D32), the slice hook; the negative build (a governed admission of an element view must not compile); a Release transpile carries no hot reload | the runtime's `machine-one-render-per-drain`; React honours `useSyncExternalStore`'s contract | Anything run in a real browser: the live binding, React's scheduling, the paint, real server markup, a bundler's hot reload, an application's minified bundle (`DECISIONS.md` D29.8) |

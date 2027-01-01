@@ -126,8 +126,9 @@ The event-sourcing model takes `decide`, `evolve` and the chain's hash as functi
 the differential hands it Core's own and compares records whole; what other writers do between a retry's acts is a function
 too, under the hypothesis that it only appends. What it does NOT model — a record's text, a store that fails, a row that
 does not decode, a stream compacted under its reader — is its header's last section and the `es-laws-on-both-hosts` row.
-What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a held
-start, the `DrainEnded` hook, envelopes accepted synchronously inside a step, approval and rejection of
+What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a throw while a
+step is described (`description-throw-refuses-step`), a held start, the `DrainEnded` hook, envelopes accepted
+synchronously inside a step, approval and rejection of
 parked steps, the stamp, the check of a reply's message kind against its kind's `Replies` (a refusal as
 `ReplyUndeclared`) and the placement a performer is handed — is the ladder's `step-machine-boundary` row, and
 each is a case of the `RuntimeLaws` family. The model has no performer, no reply delivery, no message kinds and

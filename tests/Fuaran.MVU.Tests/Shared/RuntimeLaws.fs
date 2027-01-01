@@ -75,9 +75,18 @@ let private invocation (kind: string) : Invocation = {
 }
 
 /// A probe: the interpreter records every call in `Log` and every placement it is handed in `Placements`, performs
-/// effects as the test says, and lets the test emit through started instances (under `Replied`) or throw from a start.
-type Probe(?answer: int -> Performance<Msg>, ?startThrows: int -> bool, ?kindOf: int -> string) =
+/// effects as the test says, and lets the test emit through started instances (under `Replied`) or throw: from a start,
+/// or while an effect or a resource is described.
+type Probe
+    (
+        ?answer: int -> Performance<Msg>,
+        ?startThrows: int -> bool,
+        ?kindOf: int -> string,
+        ?effectThrows: int -> bool,
+        ?resourceThrows: int -> bool
+    ) =
     let log = ResizeArray<string>()
+    let told = ResizeArray<Refusal<Eff>>()
     let placements = ResizeArray<int * Placement>()
     let emitters = ResizeArray<int * Deliver<Msg>>()
     let mutable drainEnded: (unit -> unit) = ignore
@@ -86,6 +95,9 @@ type Probe(?answer: int -> Performance<Msg>, ?startThrows: int -> bool, ?kindOf:
 
     /// Every effect `E n` handed over, as `n` with the placement it was handed, in order.
     member _.Placements: (int * Placement) list = List.ofSeq placements
+
+    /// Every refusal the interpreter's `Refused` was handed, in order.
+    member _.Told: Refusal<Eff> list = List.ofSeq told
 
     member _.Clear() = log.Clear()
 
@@ -107,45 +119,55 @@ type Probe(?answer: int -> Performance<Msg>, ?startThrows: int -> bool, ?kindOf:
     member _.Interpreter: Interpreter<Msg, Eff, Res> = {
         Kinds = registered
         Effect =
-            fun e -> {
-                Invocation =
-                    invocation (
-                        match e with
-                        | E n -> (defaultArg kindOf (fun _ -> "first-party")) n
-                        | Boom -> "first-party"
-                    )
-                Perform =
-                    fun placement ->
-                        match e with
-                        | Boom -> failwith "the performer threw"
-                        | E n ->
-                            log.Add(sprintf "perform %d" n)
-                            placements.Add((n, placement))
+            fun e ->
+                match e, effectThrows with
+                | E n, Some throws when throws n -> failwith "the description threw"
+                | _ -> ()
 
-                            match answer with
-                            | Some f -> f n
-                            | None -> Signal ignore
-            }
+                {
+                    Invocation =
+                        invocation (
+                            match e with
+                            | E n -> (defaultArg kindOf (fun _ -> "first-party")) n
+                            | Boom -> "first-party"
+                        )
+                    Perform =
+                        fun placement ->
+                            match e with
+                            | Boom -> failwith "the performer threw"
+                            | E n ->
+                                log.Add(sprintf "perform %d" n)
+                                placements.Add((n, placement))
+
+                                match answer with
+                                | Some f -> f n
+                                | None -> Signal ignore
+                }
         Resource =
-            fun k (R d) -> {
-                Invocation = invocation "first-party"
-                Start =
-                    fun emit ->
-                        let kn = int (List.head (ResourceKey.segments k))
+            fun k (R d) ->
+                let kn = int (List.head (ResourceKey.segments k))
 
-                        if (defaultArg startThrows (fun _ -> false)) kn then
-                            failwith "the start threw"
+                if (defaultArg resourceThrows (fun _ -> false)) kn then
+                    failwith "the description threw"
 
-                        log.Add(sprintf "start %d/%d" kn d)
-                        emitters.Add((kn, emit))
+                {
+                    Invocation = invocation "first-party"
+                    Start =
+                        fun emit ->
+                            if (defaultArg startThrows (fun _ -> false)) kn then
+                                failwith "the start threw"
 
-                        { new IDisposable with
-                            member _.Dispose() = log.Add(sprintf "stop %d/%d" kn d)
-                        }
-            }
+                            log.Add(sprintf "start %d/%d" kn d)
+                            emitters.Add((kn, emit))
+
+                            { new IDisposable with
+                                member _.Dispose() = log.Add(sprintf "stop %d/%d" kn d)
+                            }
+                }
         Refused =
             fun refusal ->
                 log.Add "refused"
+                told.Add refusal
 
                 match refusal with
                 | Denied reason -> Some(Refusal reason)
@@ -178,6 +200,15 @@ let private subject (steps: Msg -> Model -> Step<Msg, Eff> list) (want: Msg -> M
 }
 
 let private noWants _ (m: Model) = m.Wants
+
+/// The component most laws run: `M n` emits `E n`, and no message changes what it wants.
+let private echo =
+    subject
+        (fun msg _ ->
+            match msg with
+            | M n -> [ Do(E n) ]
+            | _ -> [])
+        noWants
 
 /// A runtime over the probe with the host tweaked.
 let private start
@@ -377,18 +408,10 @@ let private stepLog: Case list =
 /// The runtime's other bounds (Phase 778): a drain bound below one is refused when the runtime is made, and the
 /// parked steps and the refusals it holds are bounded by the host's fuel.
 let private bounds: Case list =
-    let effecting =
-        subject
-            (fun msg _ ->
-                match msg with
-                | M n -> [ Do(E n) ]
-                | _ -> [])
-            noWants
-
     // Make a runtime, or answer the message it was refused with.
     let made (tweak: Host<Model, Msg, Eff, Res, int list> -> Host<Model, Msg, Eff, Res, int list>) =
         try
-            let runtime, _, _ = start effecting (Probe()) tweak
+            let runtime, _, _ = start echo (Probe()) tweak
             Ok runtime
         with ex ->
             Error ex.Message
@@ -578,14 +601,6 @@ let private bounds: Case list =
 let private replies: Case list =
     let replyAs (reply: string) =
         Probe(answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver reply (Reply n))))
-
-    let echo =
-        subject
-            (fun msg _ ->
-                match msg with
-                | M n -> [ Do(E n) ]
-                | _ -> [])
-            noWants
 
     let undeclared (reports: ResizeArray<Report<Msg, Eff, Res>>) =
         reports
@@ -790,15 +805,7 @@ let private throwingReplies: Case list = [
                                 Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n)))
                 )
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
-            let runtime, _, reports = start comp probe id
+            let runtime, _, reports = start echo probe id
             runtime.Dispatch(M 1, user) |> ignore
             same expect "the throw is refused and the interpreter's message decided" runtime.Model.Seen [ 1; -2 ]
 
@@ -827,6 +834,311 @@ let private throwingReplies: Case list = [
             runtime.Dispatch(M 2, user) |> ignore
             same expect "a later reply is accounted as before" runtime.Model.Seen [ 1; -2; 2; 1002 ])
 ]
+
+/// A throw while a step is described (Phase 901, DECISIONS.md D52): the interpreter's `Effect`, or its `Resource` for a
+/// start, is called before the step commits. A throw there refuses that step whole and nothing else, on every path that
+/// describes a step: a dispatch, the boot, an approval and a preview.
+let private descriptions: Case list =
+    // What an action let out, if anything: each law asserts that it is nothing.
+    let escaped (act: unit -> unit) : string option =
+        try
+            act ()
+            None
+        with ex ->
+            Some ex.Message
+
+    // `M 1`'s step holds an effect and a start that are described well beside the ones that may throw.
+    let comp =
+        subject
+            (fun msg _ ->
+                match msg with
+                | M 1 -> [ Do(E 5); Do(E 1) ]
+                | M n -> [ Do(E n) ]
+                | _ -> [])
+            (fun msg m ->
+                match msg with
+                | M 1 -> [ 1, 0; 2, 0 ]
+                | Lost _ -> m.Wants
+                | _ -> [])
+
+    // The two descriptions, each thrown on alone while `throws` answers true. The performer of `E 0` is the test's.
+    let sides (throws: unit -> bool) (performed: int -> unit) : (string * Probe) list =
+        let answer n = Signal(fun () -> performed n)
+
+        [
+            "an effect", Probe(answer = answer, effectThrows = (fun n -> n = 1 && throws ()))
+            "a resource", Probe(answer = answer, resourceThrows = (fun k -> k = 1 && throws ()))
+        ]
+
+    let always () = true
+
+    let reason = "description threw: the description threw"
+
+    let isThrow (refusal: Refusal<Eff>) =
+        match refusal with
+        | DescriptionThrew ex -> ex.Message = "the description threw"
+        | _ -> false
+
+    // The one refusal, told once, held once and reported once, for the step `step` picks.
+    let refusedOnce
+        (same': string -> int -> int -> unit)
+        (probe: Probe)
+        (runtime: Runtime<unit, Model, Msg, Eff, Res, int list>)
+        (reports: ResizeArray<Report<Msg, Eff, Res>>)
+        (step: StepOf<Msg> -> bool)
+        =
+        let refused =
+            reports
+            |> Seq.choose (fun r ->
+                match r with
+                | StepRefused(of', refusal) -> Some(of', refusal)
+                | _ -> None)
+            |> List.ofSeq
+
+        same' "refusals reported" (List.length refused) 1
+        same' "of this step" (refused |> List.filter (fun (s, r) -> step s && isThrow r) |> List.length) 1
+        same' "refusals told to the interpreter" (probe.Told |> List.filter isThrow |> List.length) 1
+        same' "refusals told in all" (List.length probe.Told) 1
+        same' "refusals held" (runtime.Refusals |> List.filter isThrow |> List.length) 1
+        same' "refusals held in all" (List.length runtime.Refusals) 1
+
+    let isMsg (msg: Msg) (step: StepOf<Msg>) =
+        match step with
+        | Step envelope -> envelope.Msg = msg
+        | BootStep _ -> false
+
+    // Each record as its step's message (none for the boot), its outcome and its grant.
+    let recorded (records: StepRecord<Msg> seq) =
+        records
+        |> Seq.map (fun r ->
+            (match r.Of with
+             | Step envelope -> Some envelope.Msg
+             | BootStep _ -> None),
+            r.Outcome,
+            r.Grant)
+        |> List.ofSeq
+
+    [
+        case
+            "Phase 901: a description that throws refuses its step alone: recorded, reported and told once, and the envelope queued behind it runs in the same drain, which renders once"
+            (fun expect ->
+                let mutable inStep: unit -> unit = ignore
+
+                for what, probe in
+                    sides always (fun n ->
+                        if n = 0 then
+                            inStep ()) do
+                    let expect label = expect (what + ": " + label)
+                    let records = ResizeArray<StepRecord<Msg>>()
+
+                    let runtime, views, reports =
+                        start comp probe (fun h -> { h with Record = records.Add })
+
+                    // Both are queued while the step of `M 0` runs, so one drain holds all three.
+                    inStep <-
+                        fun () ->
+                            runtime.Dispatch(M 1, user) |> ignore
+                            runtime.Dispatch(M 2, user) |> ignore
+
+                    let renders = runtime.Renders
+
+                    same expect "escaped" (escaped (fun () -> runtime.Dispatch(M 0, user) |> ignore)) None
+                    same expect "the model is the other steps' alone" runtime.Model.Seen [ 0; 2 ]
+
+                    same expect "nothing of it was performed or started" probe.Log [
+                        "perform 0"
+                        "refused"
+                        "perform 2"
+                    ]
+
+                    expect "nothing of it runs or is held" (runtime.Running.IsEmpty && runtime.Held.IsEmpty)
+                    refusedOnce (same expect) probe runtime reports (isMsg (M 1))
+
+                    same expect "each step is recorded once, in order" (recorded records) [
+                        None, Committed, None
+                        Some(M 0), Committed, None
+                        Some(M 1), Refused reason, None
+                        Some(M 2), Committed, None
+                    ]
+
+                    same expect "renders in the drain" (runtime.Renders - renders) 1
+                    same expect "the last view" (Seq.last views) [ 0; 2 ])
+        case
+            "Phase 901: a description that throws when a parked step is approved refuses it with its grant on the record, and the grant is spent"
+            (fun expect ->
+                let mutable throwing = false
+
+                for what, probe in sides (fun () -> throwing) ignore do
+                    let expect label = expect (what + ": " + label)
+                    throwing <- false
+                    let records = ResizeArray<StepRecord<Msg>>()
+
+                    let runtime, _, reports =
+                        start comp probe (fun h -> {
+                            h with
+                                Record = records.Add
+                                Decide =
+                                    fun p ->
+                                        if List.length p.Effects = 2 && p.Grant.IsNone then
+                                            NeedsApproval
+                                        else
+                                            Allow
+                        })
+
+                    runtime.Dispatch(M 1, user) |> ignore
+                    same expect "parked" (List.length runtime.Parked) 1
+                    let parked = runtime.Parked.Head
+                    let grant = Grant.mint parked.Id parked.Proposal (User "approver") 10L 0
+                    let renders = runtime.Renders
+                    throwing <- true
+                    let mutable named = false
+                    same expect "escaped" (escaped (fun () -> named <- runtime.Approve grant)) None
+                    expect "the grant named a parked step" named
+                    expect "the model is unmoved" (obj.ReferenceEquals(runtime.Model, empty))
+                    same expect "nothing was performed or started" probe.Log [ "refused" ]
+                    same expect "nothing waits" (List.length runtime.Parked) 0
+                    refusedOnce (same expect) probe runtime reports (isMsg (M 1))
+
+                    same expect "parked, then refused under the grant" (recorded records) [
+                        None, Committed, None
+                        Some(M 1), Parked parked.Id, None
+                        Some(M 1), Refused reason, Some grant
+                    ]
+
+                    same expect "renders in the drain" (runtime.Renders - renders) 1
+                    throwing <- false
+                    expect "the grant is single use" (not (runtime.Approve grant))
+                    runtime.Dispatch(M 2, user) |> ignore
+                    same expect "the next step runs" runtime.Model.Seen [ 2 ])
+        case
+            "Phase 901: a preview of a step whose description throws answers a denial, and records, reports and tells nothing"
+            (fun expect ->
+                for what, probe in sides always ignore do
+                    let expect label = expect (what + ": " + label)
+                    let records = ResizeArray<StepRecord<Msg>>()
+
+                    let runtime, _, reports =
+                        start comp probe (fun h -> { h with Record = records.Add })
+
+                    let before = runtime.Model
+                    let renders = runtime.Renders
+                    let mutable preview = None
+
+                    same
+                        expect
+                        "escaped"
+                        (escaped (fun () -> preview <- Some(runtime.Preview(Stamp.forTest 1L, M 1, user))))
+                        None
+
+                    expect
+                        "a denial with the refusal's reason, the chain and no proposal"
+                        (match preview with
+                         | Some {
+                                    Outcome = Computed chain
+                                    Proposal = None
+                                    Decision = Some(Deny why)
+                                } -> chain.Effects = [ E 5; E 1 ] && why = reason
+                         | _ -> false)
+
+                    expect
+                        "nothing refused, reported or told"
+                        (runtime.Refusals = [] && reports.Count = 0 && probe.Told = [])
+
+                    same expect "only the boot is recorded" (recorded records) [ None, Committed, None ]
+
+                    expect
+                        "nothing installed, performed or rendered"
+                        (obj.ReferenceEquals(before, runtime.Model)
+                         && probe.Log = []
+                         && runtime.Renders = renders))
+        case
+            "Phase 901: a boot step whose description throws is refused, not thrown, on a fresh boot and a resumed one: the model stays painted and the next step runs"
+            (fun expect ->
+                let wanting = { empty with Wants = [ 1, 0; 2, 0 ] }
+
+                let fresh interpreter host =
+                    Runtime(
+                        {
+                            comp with
+                                Init = fun () -> wanting, [ Do(E 5); Do(E 1) ]
+                        },
+                        interpreter,
+                        host,
+                        ()
+                    )
+
+                let resumed interpreter host =
+                    let again position effect =
+                        ResumedStep.Again({ Sequence = 3L; Position = position }, effect)
+
+                    Runtime.Resume(comp, interpreter, host, wanting, [ again 0 (E 5); again 1 (E 1) ], 9L)
+
+                for boot, make in [ "fresh", fresh; "resumed", resumed ] do
+                    for what, probe in sides always ignore do
+                        let expect label =
+                            expect (sprintf "%s, %s: %s" boot what label)
+
+                        let records = ResizeArray<StepRecord<Msg>>()
+                        let views = ResizeArray<int list>()
+                        let reports = ResizeArray<Report<Msg, Eff, Res>>()
+
+                        let runtime =
+                            make probe.Interpreter {
+                                Host.create Decide.allowAll (fun () -> 1L) 1UL views.Add with
+                                    Report = reports.Add
+                                    Record = records.Add
+                            }
+
+                        same expect "escaped" (escaped runtime.Start) None
+                        same expect "painted once" (List.ofSeq views) [ [] ]
+                        same expect "nothing was performed or started" probe.Log [ "refused" ]
+
+                        refusedOnce (same expect) probe runtime reports (fun step ->
+                            match step with
+                            | BootStep _ -> true
+                            | Step _ -> false)
+
+                        same expect "the boot is recorded as refused" (recorded records) [ None, Refused reason, None ]
+                        runtime.Dispatch(M 2, user) |> ignore
+                        same expect "the next step runs" (runtime.Model.Seen, views.Count) ([ 2 ], 2))
+        case
+            "Phase 901: a resource described before the commit and throwing in its start is still a held start, reported as lost, and no refusal"
+            (fun expect ->
+                // The first call describes the step; the second is the start's own.
+                let mutable calls = 0
+
+                let probe =
+                    Probe(
+                        resourceThrows =
+                            (fun k ->
+                                if k = 1 then
+                                    calls <- calls + 1
+
+                                k = 1 && calls > 1)
+                    )
+
+                let runtime, _, reports = start comp probe id
+                same expect "escaped" (escaped (fun () -> runtime.Dispatch(M 1, user) |> ignore)) None
+                same expect "calls for the key" calls 2
+
+                expect
+                    "held, and the other key runs"
+                    (runtime.Held = Map.ofList [ key 1, R 0 ] && runtime.Running.Count = 1)
+
+                same expect "the step committed and the component was told of the loss" runtime.Model.Seen [ 1; -101 ]
+                expect "no step was refused" (runtime.Refusals = [] && probe.Told = [])
+
+                same
+                    expect
+                    "reported as lost, once, and nothing else"
+                    (reports
+                     |> Seq.map (fun r ->
+                         match r with
+                         | ResourceLost(k, d, ex) -> k = key 1 && d = R 0 && ex.Message = "the description threw"
+                         | _ -> false)
+                     |> List.ofSeq)
+                    [ true ])
+    ]
 
 /// A value-type or string model (Phase 856, DECISIONS.md D43): the boot drain renders a second time only when an
 /// `update` ran and the model is not the instance painted, and a value both hosts do not hold by reference is never
@@ -1077,6 +1389,7 @@ let cases: Case list =
     @ bounds
     @ replies
     @ throwingReplies
+    @ descriptions
     @ valueModels
     @ placements
     @ [
@@ -1090,16 +1403,8 @@ let cases: Case list =
                     kindOf = (fun n -> if n = 1 then "model-call" else "first-party")
                 )
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
             let runtime, _, _ =
-                start comp probe (fun h -> {
+                start echo probe (fun h -> {
                     h with
                         Decide =
                             fun p ->
@@ -1391,18 +1696,10 @@ let cases: Case list =
             (fun expect ->
                 let probe = Probe()
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
                 let mutable gate = NeedsApproval
 
                 let runtime, _, _ =
-                    start comp probe (fun h -> {
+                    start echo probe (fun h -> {
                         h with
                             Decide = fun p -> if p.Effects = [] then Allow else gate
                     })
@@ -1416,16 +1713,8 @@ let cases: Case list =
         case "rule 9: a rejected parked step is refused and the model untouched" (fun expect ->
             let probe = Probe()
 
-            let comp =
-                subject
-                    (fun msg _ ->
-                        match msg with
-                        | M n -> [ Do(E n) ]
-                        | _ -> [])
-                    noWants
-
             let runtime, _, _ =
-                start comp probe (fun h -> {
+                start echo probe (fun h -> {
                     h with
                         Decide = fun p -> if p.Effects = [] then Allow else NeedsApproval
                 })
@@ -1439,16 +1728,8 @@ let cases: Case list =
                 let probe = Probe()
                 let authors = ResizeArray<Principal * Source>()
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
                 let runtime, _, _ =
-                    start comp probe (fun h -> {
+                    start echo probe (fun h -> {
                         h with
                             Decide = fun p -> if p.Effects = [] then Allow else Deny "no"
                             Record =
@@ -1511,15 +1792,7 @@ let cases: Case list =
             (fun expect ->
                 let probe = Probe(kindOf = (fun _ -> "nobody-registered-this"))
 
-                let comp =
-                    subject
-                        (fun msg _ ->
-                            match msg with
-                            | M n -> [ Do(E n) ]
-                            | _ -> [])
-                        noWants
-
-                let runtime, _, _ = start comp probe id
+                let runtime, _, _ = start echo probe id
                 runtime.Dispatch(M 1, user) |> ignore
 
                 expect

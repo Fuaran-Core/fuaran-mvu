@@ -2950,6 +2950,66 @@ What lost:
 The change is additive and rides the 0.7.0 draft. The laws were seen red first on .NET and under Fable, against an audit
 that performs every sample and reports every kind clean.
 
+## D52 — A throw while a step is described refuses the step (2027-01-01)
+
+The runtime describes a step before it decides it: it calls the interpreter's `Effect` for each effect of the chain, and
+its `Resource` for each resource the step would start, and reads the kind and the invocation each answers with. Neither
+call was guarded. A throw left `Dispatch` by way of the drain: the envelope was gone from the queue with no record and
+no refusal, the drain ended without its render, and what was queued behind it waited for the next dispatch. Through
+`Approve` the parked step and its grant were both spent, again with no record. The handler may not be the host's own
+code, since a child loaded on demand brings one (D38, D40). The same call made again in `start` was already held, and
+reported as `ResourceLost`. The operator ruled on 2026-12-16 that the description is held as well; Phase 901 does it.
+
+**The step is refused whole, by one rule on every path.** `describe` answers a throw from either function with a refusal
+of its own, `Refusal.DescriptionThrew of exn`. Nothing of the step is performed, started, stopped or installed; the
+refusal is held, reported, recorded and told through `Refused`, once each; and the drain goes on to the next envelope
+and its one render. A dispatched step, the boot step (a resumed one included) and an approval take that path. An
+approval's record carries the grant that was presented, as every refusal under a grant does. A preview answers a denial
+with the same words the record would have, and no proposal, and records nothing, as it does for an unregistered kind.
+
+**What is thrown in `start` is still a held start.** There the step has committed and its other effects and resources
+stand, so there is no step left to refuse. A resource that describes well for the step and throws when it is started is
+held and told through `Lost` (rule 19), and a law keeps the two apart.
+
+**The case carries the exception and nothing else.** Which effect or resource threw is in the exception if the handler
+put it there. The type has a parameter for the effect and none for the resource, so naming the resource would change the
+type's arity and break every mention of it, not only the matches. It is declared last, so no other case's tag moves.
+
+**The model.** The step machine's model stands outside the throw and covers what follows it. It takes no interpreter: the
+decision is a function of the effects, the starts and the stops, so nothing in it can throw, as with `update`
+(`update-is-total`). A step refused for its description makes the transition the model gives a denied one, in which one
+sequence number joins the refused and nothing else moves, so no theorem and no extraction changes. That the runtime
+turns the throw into that transition is tested on .NET and under Fable and not proved: `description-throw-refuses-step`
+is the row, and `step-machine-boundary` names it.
+
+**A `Refused` that answers can be refused again.** The refused step leaves the model as it was. If the model already wants
+the resource whose description throws, each later step plans the same start and is refused for it, and that includes
+the step of a message `Refused` answers with. A host that answers every refusal therefore goes round for as long as the
+handler throws, one drain's fuel at a time. This is what an unregistered kind already does (D26.9), and it was measured
+to be the same.
+
+**What it does not reach.** A throw from the host's own `Decide`, `Report`, `Record` or `Render`, or from the hooks
+`Refused` and `Lost`, still leaves the runtime: those are the host's code, called where a refusal could not be told. The
+session log reads an effect's kind through the interpreter outside the runtime, in the fold and before a restore, and a
+performer's audit describes its samples itself. Neither is changed.
+
+What lost:
+
+- **`Unregistered`, with the throw's text as the kind.** It names another fault, and a host that matches on it reads a
+  kind's id.
+- **`PerformerThrew`.** It says that a committed step's effect was handed over. Here nothing committed.
+- **Leaving out the effect or resource that threw and committing the rest.** A step is decided as a unit (rule 7), and
+  the decision would be asked about a step that is not the one the component made.
+- **Holding the resource's key, as `start` does.** The decision has to see the start's invocation, and there is none.
+- **A guard in the composed interpreter.** It would hold a child's handler and not the host's own.
+
+D40.3 chose to refuse a child's misfiled resource under an unregistered kind partly because a throw there would have
+left the runtime. That reason is gone. The rule stays: the kind it names says what was wrong.
+
+`Refusal` is a closed union, so a case is a breaking change, and it rides the 0.7.0 draft, which is breaking already. The
+laws were seen red first on .NET and under Fable, with the case declared and the calls unguarded. The law for a throw in
+`start` passed throughout, as the control, and was seen red against a `start` that raises.
+
 ## D53 — Event sourcing is a decider over the stream-store library: its pure half (2027-01-01)
 
 An application whose history matters stores the events and folds them. The parts were there, in Core's op-stream and in

@@ -379,26 +379,31 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         renders <- renders + 1
         host.Render(comp.View model)
 
+    /// A refusal as the record of its step words it, and as a preview's denial does.
+    let reasonOf (refusal: Refusal<'effect>) : string =
+        match refusal with
+        | Denied r -> "denied: " + r
+        | UpdateThrew ex -> "update threw: " + ex.Message
+        | ChainTooLong limit -> sprintf "chain longer than %d" limit
+        | Unregistered kind -> "unregistered kind: " + kind
+        | Refusal.PerformerThrew(_, ex) -> "performer threw: " + ex.Message
+        | Stale -> "stale"
+        | Rejected -> "rejected"
+        | Cancelled -> "cancelled"
+        | DescriptionThrew ex -> "description threw: " + ex.Message
+
+    /// Accept the message a hook of the interpreter answered with, if it answered: authored by the host, its cause the
+    /// step the hook was told about.
+    let tell (cause: int64) (answer: 'msg option) =
+        match answer with
+        | Some msg -> accept null msg Host FromRuntime (Some cause) |> ignore
+        | None -> ()
+
     let refuseStepWith (grant: Grant option) (step: StepOf<'msg>) (refusal: Refusal<'effect>) =
         addRefusal refusal
         host.Report(StepRefused(step, refusal))
-
-        let reason =
-            match refusal with
-            | Denied r -> "denied: " + r
-            | UpdateThrew ex -> "update threw: " + ex.Message
-            | ChainTooLong limit -> sprintf "chain longer than %d" limit
-            | Unregistered kind -> "unregistered kind: " + kind
-            | Refusal.PerformerThrew(_, ex) -> "performer threw: " + ex.Message
-            | Stale -> "stale"
-            | Rejected -> "rejected"
-            | Cancelled -> "cancelled"
-
-        recordWith grant step (Refused reason)
-
-        match interpreter.Refused refusal with
-        | Some msg -> accept null msg Host FromRuntime (Some(StepOf.sequence step)) |> ignore
-        | None -> ()
+        recordWith grant step (Refused(reasonOf refusal))
+        tell (StepOf.sequence step) (interpreter.Refused refusal)
 
     let refuseStep (step: StepOf<'msg>) (refusal: Refusal<'effect>) = refuseStepWith None step refusal
 
@@ -434,11 +439,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         with ex ->
             token.Revoke()
             host.Report(ResourceLost(key, resource, ex))
-
-            match interpreter.Lost key resource ex with
-            | Some msg -> accept null msg Host FromRuntime (Some cause) |> ignore
-            | None -> ()
-
+            tell cause (interpreter.Lost key resource ex)
             None
 
     /// The resource plan for a chain's final model (rules 16, 20 to 22): skipped when the model is the
@@ -514,10 +515,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             let refusal = Refusal.PerformerThrew(effect, ex)
             addRefusal refusal
             host.Report(Report.PerformerThrew(cause, effect, ex))
-
-            match interpreter.Refused refusal with
-            | Some msg -> accept null msg Host FromRuntime (Some cause) |> ignore
-            | None -> ()
+            tell cause (interpreter.Refused refusal)
 
     /// Commit (rule 8): install the model, record the step, carry out the plan — every stop, then every
     /// start — and hand each effect to its performer, once, in emission order.
@@ -550,43 +548,48 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         effects
         |> List.iteri (fun position (handled, effect) -> perform cause (placementOf step position) handled effect)
 
-    /// Describe a chain's effects and the plan's starts through the interpreter; refuse the step on a kind
-    /// the interpreter has not registered, whose reply could not be authored (rule 2).
+    /// Describe a chain's effects and the plan's starts through the interpreter, before anything of the step commits:
+    /// each effect with its handler, and the proposal the host decides, with no grant presented. The step is refused
+    /// whole on a kind the interpreter has not registered, whose reply could not be authored (rule 2), and on a throw
+    /// from the interpreter, whose handlers may be a loaded child's and not the host's own (DECISIONS.md D52).
     let describe
+        (author: Principal)
+        (sequence: int64)
+        (at: int64)
         (chain: Chain<'model, 'effect>)
         (plan: ResourceDiff.Plan<ResourceKey, 'resource>)
-        : Result<(Handled<'msg> * 'effect) list * (ResourceKey * Invocation * 'resource) list, string> =
-        let handled = chain.Effects |> List.map (fun e -> interpreter.Effect e, e)
+        : Result<(Handled<'msg> * 'effect) list * Proposal<'effect, 'resource>, Refusal<'effect>> =
+        try
+            let handled = chain.Effects |> List.map (fun e -> interpreter.Effect e, e)
 
-        let starts =
-            plan.Starts
-            |> List.map (fun (key, r) -> key, (interpreter.Resource key r).Invocation, r)
+            let proposal = {
+                Author = author
+                Sequence = sequence
+                At = at
+                Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
+                Starts =
+                    plan.Starts
+                    |> List.map (fun (key, r) -> key, (interpreter.Resource key r).Invocation, r)
+                Stops = plan.Stops
+                Grant = None
+            }
 
-        let kinds =
-            (handled |> List.map (fun (h, _) -> h.Invocation.Kind))
-            @ (starts |> List.map (fun (_, inv, _) -> inv.Kind))
+            let unregistered (invocation: Invocation) =
+                (Interpreter.tryKind invocation.Kind interpreter).IsNone
 
-        match kinds |> List.tryFind (fun k -> (Interpreter.tryKind k interpreter).IsNone) with
-        | Some kind -> Error kind
-        | None -> Ok(handled, starts)
+            match Proposal.invocations proposal |> List.tryFind unregistered with
+            | Some invocation -> Error(Unregistered invocation.Kind)
+            | None -> Ok(handled, proposal)
+        with ex ->
+            Error(DescriptionThrew ex)
 
     /// Decide a computed chain as a unit (rules 7 to 10): allow commits, needs-approval parks, deny refuses.
     let decide (step: StepOf<'msg>) (chain: Chain<'model, 'effect>) =
         let wanted, plan = planFor chain.Model
 
-        match describe chain plan with
-        | Error kind -> refuseStep step (Unregistered kind)
-        | Ok(handled, starts) ->
-            let proposal = {
-                Author = StepOf.author step
-                Sequence = StepOf.sequence step
-                At = StepOf.at step
-                Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
-                Starts = starts
-                Stops = plan.Stops
-                Grant = None
-            }
-
+        match describe (StepOf.author step) (StepOf.sequence step) (StepOf.at step) chain plan with
+        | Error refusal -> refuseStep step refusal
+        | Ok(handled, proposal) ->
             match host.Decide proposal with
             | Allow -> commit None step chain wanted plan handled
             | Deny reason -> refuseStep step (Denied reason)
@@ -649,7 +652,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
             for p in parked do
                 addRefusal Cancelled
                 host.Report(StepRefused(Step p.Envelope, Cancelled))
-                record (Step p.Envelope) (Refused "cancelled")
+                record (Step p.Envelope) (Refused(reasonOf Cancelled))
 
             parked <- []
             host.OnTerminated model
@@ -854,34 +857,24 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         result
 
     /// What `msg` would do on the current model under `stamp`: the chain, the proposal and the decision,
-    /// nothing performed or installed. Reads no clock.
+    /// nothing performed or installed. A step whose description is refused (an unregistered kind, or a throw from the
+    /// interpreter) answers a denial with that reason and no proposal. Reads no clock.
     member _.Preview(stamp: Stamp, msg: 'msg, author: Principal) : Preview<'model, 'msg, 'effect, 'resource> =
         match Chain.compute comp.Update stamp host.Fuel.Chain model msg with
         | Computed chain ->
             let _, plan = planFor chain.Model
 
-            match describe chain plan with
-            | Error kind -> {
+            match describe author stamp.Sequence stamp.At chain plan with
+            | Error refusal -> {
                 Outcome = Computed chain
                 Proposal = None
-                Decision = Some(Deny("unregistered kind: " + kind))
+                Decision = Some(Deny(reasonOf refusal))
               }
-            | Ok(handled, starts) ->
-                let proposal = {
-                    Author = author
-                    Sequence = stamp.Sequence
-                    At = stamp.At
-                    Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
-                    Starts = starts
-                    Stops = plan.Stops
-                    Grant = None
-                }
-
-                {
-                    Outcome = Computed chain
-                    Proposal = Some proposal
-                    Decision = Some(host.Decide proposal)
-                }
+            | Ok(_, proposal) -> {
+                Outcome = Computed chain
+                Proposal = Some proposal
+                Decision = Some(host.Decide proposal)
+              }
         | outcome -> {
             Outcome = outcome
             Proposal = None
@@ -913,17 +906,14 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 | Computed chain ->
                     let wanted, plan = planFor chain.Model
 
-                    match describe chain plan with
-                    | Error kind -> refuseStep step (Unregistered kind)
-                    | Ok(handled, starts) ->
+                    match describe p.Envelope.Author p.Envelope.Sequence p.Envelope.Stamp.At chain plan with
+                    | Error refusal -> refuseStep step refusal
+                    | Ok(handled, described) ->
+                        // Decided at the time the approval is presented, under the grant.
                         let proposal = {
-                            Author = p.Envelope.Author
-                            Sequence = p.Envelope.Sequence
-                            At = host.Clock()
-                            Effects = handled |> List.map (fun (h, e) -> h.Invocation, e)
-                            Starts = starts
-                            Stops = plan.Stops
-                            Grant = Some grant
+                            described with
+                                At = host.Clock()
+                                Grant = Some grant
                         }
 
                         if Proposal.request proposal <> grant.Request then
