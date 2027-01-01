@@ -7,7 +7,8 @@
 /// kinds, and grants valid, expired, from another generation, for another step and stale — comparing the
 /// decision, and the committed / parked / refused outcome of a dispatch and of a presentation. The extraction is
 /// handed Core's own `PolicyDecision.join`, so the model's one premise is discharged by the join it was stated
-/// about. Host-neutral: the Expecto suite runs it on .NET under the proof leg's `Proofs.Oracle` filter, and the
+/// about. The roster at the end is the evidence that the comparison can tell: one broken gate per proved property,
+/// each of which it must refuse. Host-neutral: the Expecto suite runs it on .NET under the proof leg's `Proofs.Oracle` filter, and the
 /// Node runner runs it under Fable.
 module Fuaran.MVU.Tests.GateDifferential
 
@@ -406,9 +407,21 @@ let private outcomeOf
         | Parked _ -> Authority.Parked
         | Refused _ -> Authority.Refused)
 
+/// A gate as the roster's comparisons drive it: the decision under further ceilings (`Gate.decideUnder`; none is
+/// `Gate.decide`), and the presentation of a grant to the runtime over it.
+type private Gated = {
+    Decide: Gate<int, NoResource> -> Principal list -> Decide<int, NoResource>
+    Approve: Runtime<unit, int, int, int, NoResource, int> -> Grant -> bool
+}
+
+let private shipped: Gated = {
+    Decide = Gate.decideUnder
+    Approve = fun runtime grant -> runtime.Approve grant
+}
+
 /// The runtime over the gate beside the model: dispatches decided, parked steps presented with grants minted
 /// for them, expired, stale, or for another step.
-let private presentations (expect: string -> bool -> unit) (seed: int) =
+let private presentations (gated: Gated) (expect: string -> bool -> unit) (seed: int) =
     let rand = Rand seed
     let built = build rand
 
@@ -438,7 +451,7 @@ let private presentations (expect: string -> bool -> unit) (seed: int) =
 
     let host = {
         Host.create (fun () -> Subject.now) 1UL ignore with
-            Decide = Gate.decide built.Gate
+            Decide = gated.Decide built.Gate []
     }
 
     let runtime = Runtime(subject, interpreter, host, ())
@@ -494,7 +507,7 @@ let private presentations (expect: string -> bool -> unit) (seed: int) =
                         Some(grantM grant (if variant = 2 then otherRequest else request) grant.Parked)
                 }
 
-                let found = runtime.Approve grant
+                let found = gated.Approve runtime grant
 
                 let modelled =
                     Authority.present
@@ -530,6 +543,268 @@ let private presentations (expect: string -> bool -> unit) (seed: int) =
                             modelled)
                         (outcomeOf runtime sequence = Some modelled)
 
+(* The roster: one gate per proved property with that one rule broken, each refused by a comparison with the model. Every
+   variant is the shipped gate handed something else to read (another registry, other ceilings, another grant) or its
+   answer changed; none needed a gate of its own, and nothing in the library has a switch for one. *)
+
+/// The gate alone beside the model, for the roster: one decision per generated step, under the author's ceiling or
+/// under it and another's, with no grant or with one for exactly the request (valid, expired, or minted under another
+/// generation), so a disagreement is about one decision.
+let private verdicts (gated: Gated) (expect: string -> bool -> unit) (seed: int) =
+    let rand = Rand seed
+    let built = build rand
+
+    for i in 1..30 do
+        let request = Subject.request rand
+        let requestM = request |> List.map Subject.invocationM
+        let author = Subject.principals.[rand.Next 4]
+        let proposal = proposalOf author request
+
+        let ceilings =
+            if rand.Chance(1, 2) then
+                [ Subject.principals.[rand.Next 4] ]
+            else
+                []
+
+        let minted = {
+            Parked = 1
+            Request = Proposal.request proposal
+            Approver = Subject.approver
+            ExpiresAt = 2000L
+            Generation = built.Gate.Generation
+        }
+
+        let presented, grant =
+            match rand.Next 6 with
+            | 0 -> "an expired grant", Some { minted with ExpiresAt = 500L }
+            | 1 ->
+                "a grant of another generation",
+                Some {
+                    minted with
+                        Generation = minted.Generation + 1
+                }
+            | 2
+            | 3 -> "a valid grant", Some minted
+            | _ -> "no grant", None
+
+        let ctx: Authority.ctx = {
+            Authority.ctx.now = bigint Subject.now
+            Authority.ctx.generation = bigint built.Gate.Generation
+            Authority.ctx.presented = grant |> Option.map (fun g -> grantM g request 1)
+        }
+
+        let answered =
+            gated.Decide built.Gate ceilings { proposal with Grant = grant }
+            |> Bridge.outcomeOf
+
+        let verdict =
+            match ceilings with
+            | [] ->
+                Authority.step_verdict
+                    Bridge.coreJoin
+                    Subject.kindsM
+                    Subject.hostGateM
+                    (built.RestrictionsM author)
+                    (policyM request)
+                    ctx
+                    requestM
+            | other :: _ ->
+                Authority.two_ceilings
+                    Bridge.coreJoin
+                    Subject.kindsM
+                    Subject.hostGateM
+                    (built.RestrictionsM author)
+                    (built.RestrictionsM other)
+                    (policyM request)
+                    ctx
+                    requestM
+
+        let modelled = Authority.outcome_of verdict
+
+        expect
+            (sprintf
+                "seed %d step %d: %A by %A under %A with %s: shipped %A, model %A"
+                seed
+                i
+                request
+                author
+                ceilings
+                presented
+                answered
+                modelled)
+            (answered = modelled)
+
+/// The shipped decision, its answer changed by what the step presents.
+let private answering (change: Gate<int, NoResource> -> Grant option -> Decision -> Decision) : Gated = {
+    shipped with
+        Decide = fun gate ceilings proposal -> Gate.decideUnder gate ceilings proposal |> change gate proposal.Grant
+}
+
+/// The shipped decision through another gate, chosen by the author.
+let private through (change: Principal -> Gate<int, NoResource> -> Gate<int, NoResource>) : Gated = {
+    shipped with
+        Decide = fun gate ceilings proposal -> Gate.decideUnder (change proposal.Author gate) ceilings proposal
+}
+
+/// The shipped decision over a grant read otherwise.
+let private reading (change: Gate<int, NoResource> -> Grant -> Grant) : Gated = {
+    shipped with
+        Decide =
+            fun gate ceilings proposal ->
+                Gate.decideUnder gate ceilings {
+                    proposal with
+                        Grant = proposal.Grant |> Option.map (change gate)
+                }
+}
+
+/// A gate over other kinds and other gates of the host's own, the rest as it was.
+let private remade (kinds: EffectKind list) hostGates (gate: Gate<int, NoResource>) : Gate<int, NoResource> =
+    match Gate.create kinds hostGates gate.Restrictions gate.Policy with
+    | Ok made -> made
+    | Error why -> failwith why
+
+/// A requirement of approval read as an approval, with no grant presented.
+let private approvalNotAwaited: Gated =
+    answering (fun _ _ decision ->
+        match decision with
+        | NeedsApproval -> Allow
+        | decided -> decided)
+
+/// The host's own gate not asked about the agent's steps.
+let private agentExempt: Gated =
+    through (fun author gate ->
+        match author with
+        | Agent _ -> remade gate.Kinds [] gate
+        | _ -> gate)
+
+/// No grant ever past its expiry.
+let private expiryUnread: Gated =
+    reading (fun _ grant -> {
+        grant with
+            ExpiresAt = max grant.ExpiresAt Subject.now
+    })
+
+/// The variants, each beside the row of `proofs.json` whose rule it breaks; `Ladder.fs` holds that row's list to this.
+let roster: (string * Case) list =
+    let refused differential (subject: string) (row: string) (what: string) (caught: string) (broken: Gated) =
+        row,
+        Differential.goesRed
+            (sprintf "Proofs.Oracle authority go-red, %s: %s that %s" row subject what)
+            40
+            differential
+            shipped
+            broken
+            caught
+
+    let gate = refused verdicts "a gate"
+
+    // Under Fable an option prints as what it holds, so what the runtime did is named here without its `Some`.
+    let overRuntime = refused presentations "a runtime over a gate"
+
+    [
+        gate
+            "gate-permitted-or-granted"
+            "commits a step that needs an approval, with no grant presented"
+            "with no grant: shipped Committed, model Parked"
+            approvalNotAwaited
+        gate
+            "gate-permitted-or-granted"
+            "lifts a refusal because a valid grant is presented"
+            "with a valid grant: shipped Committed, model Refused"
+            (answering (fun gate grant decision ->
+                match decision, grant with
+                | Deny _, Some g when g.ExpiresAt >= Subject.now && g.Generation = gate.Generation -> Allow
+                | decided, _ -> decided))
+        gate
+            "gate-restricted-never-looser"
+            "does not ask the host's own gate about an agent's step"
+            "shipped Committed, model Refused"
+            agentExempt
+        gate
+            "gate-restricted-never-looser"
+            "forgets what a principal's registry was restricted to"
+            "shipped Committed, model Refused"
+            (through (fun _ gate -> { gate with Restrictions = fun _ -> [] }))
+        gate
+            "gate-unregistered-refused"
+            "registers a kind because a step asks for it"
+            "shipped Committed, model Refused"
+            (through (fun _ gate ->
+                let asked = [
+                    for k in 4..5 ->
+                        {
+                            gate.Kinds.Head with
+                                Id = Subject.kindId k
+                                Classes = Set.empty
+                        }
+                ]
+
+                remade (gate.Kinds @ asked) [ Subject.hostGate ] gate))
+        gate "gate-two-ceilings" "reads the author's ceiling and not the second" "shipped Committed, model Refused" {
+            shipped with
+                Decide = fun gate _ proposal -> Gate.decideUnder gate [] proposal
+        }
+        gate
+            "gate-grant-covers-one-step"
+            "accepts an expired grant"
+            "with an expired grant: shipped Committed, model Refused"
+            expiryUnread
+        gate
+            "gate-grant-covers-one-step"
+            "accepts a grant minted under another generation"
+            "with a grant of another generation: shipped Committed, model Refused"
+            (reading (fun gate grant -> {
+                grant with
+                    Generation = gate.Generation
+            }))
+        overRuntime
+            "gate-permitted-or-granted"
+            "commits a step that needs an approval, with no grant presented"
+            "Committed, model Parked"
+            approvalNotAwaited
+        overRuntime
+            "gate-restricted-never-looser"
+            "does not ask the host's own gate about an agent's step"
+            "Committed, model Refused"
+            agentExempt
+        overRuntime "gate-grant-covers-one-step" "accepts an expired grant" "presented variant 1:" expiryUnread
+        overRuntime
+            "gate-grant-covers-one-step"
+            "commits a stale grant, for a request the step no longer makes"
+            "presented variant 2:"
+            {
+                shipped with
+                    Approve =
+                        fun runtime grant ->
+                            match runtime.Parked |> List.tryFind (fun p -> p.Id = grant.Parked) with
+                            | Some parked ->
+                                runtime.Approve {
+                                    grant with
+                                        Request = Proposal.request parked.Proposal
+                                }
+                            | None -> runtime.Approve grant
+            }
+        overRuntime
+            "gate-grant-covers-one-step"
+            "spends a grant on a parked step it does not name"
+            "a grant for another step names no parked step"
+            {
+                shipped with
+                    Approve =
+                        fun runtime grant ->
+                            let waiting = runtime.Parked |> List.map (fun p -> p.Id)
+
+                            runtime.Approve {
+                                grant with
+                                    Parked =
+                                        (if List.contains grant.Parked waiting then
+                                             grant.Parked
+                                         else
+                                             List.last waiting)
+                            }
+            }
+    ]
+
 /// Every differential case over the gate, each named for the proof leg's `Proofs.Oracle` filter.
 let cases: Case list = [
     case
@@ -554,7 +829,12 @@ let cases: Case list = [
         "Proofs.Oracle authority: the extracted model and Runtime agree on what a dispatch commits, parks or refuses, and on every grant presented"
         (fun expect ->
             for seed in 1..40 do
-                presentations expect seed)
+                presentations shipped expect seed)
+    case
+        "Proofs.Oracle authority: the extracted gate model and Gate.decideUnder answer alike on one decision per step, under one ceiling or two, with no grant or one"
+        (fun expect ->
+            for seed in 1..40 do
+                verdicts shipped expect seed)
     case
         "Proofs.Oracle authority: an unregistered kind is refused on both sides (go-red control: a registered one is not)"
         (fun expect ->
@@ -578,4 +858,5 @@ let cases: Case list = [
             expect "kind 4 refused by the model" (model [ 4, 1 ] = Authority.Refused)
             expect "kind 0 with argument 1 is not refused by the gate" (decide [ 0, 1 ] <> Authority.Refused)
             expect "kind 0 with argument 1 is not refused by the model" (model [ 0, 1 ] <> Authority.Refused))
+    yield! List.map snd roster
 ]

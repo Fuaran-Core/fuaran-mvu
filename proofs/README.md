@@ -49,6 +49,36 @@ The differential also runs under Fable, with the kernel's laws, from `../tests/F
 (`run.ps1`'s `fable` stage) — a test host, which may reach production; the Fable oracle directory
 above may not.
 
+## The rosters of broken variants
+
+A theorem is about the code that ships only as far as a differential ties the two, so each differential has to be one
+that could fail. Two of them hold a roster for that: `StepDifferential.roster` (fourteen broken runtimes) and
+`GateDifferential.roster` (thirteen broken gates, eight asked alone and five under the runtime), in
+`../tests/Fuaran.MVU.Tests/Shared/`. Each variant is the shipped code with one proved rule broken, and its case passes
+when the differential refuses it. Four things hold of every variant:
+
+- **It is broken from outside.** A step machine variant changes the component, the interpreter or the host the shipped
+  `Runtime` is given, or stands in front of its members; a gate variant changes what the shipped gate reads or its
+  answer. The library has no switch for one.
+- **It is refused for its rule.** The case names the comparison that must disagree, and looks for it among those of
+  the first operation that differs. A variant that goes red for another reason fails.
+- **The shipped code is green at the same seed**, by the same comparison.
+- **It runs on both hosts**, in the same lists as the differentials themselves.
+
+The ladder names every variant: the rows `step-machine-agrees-with-runtime` and `gate-agrees-with-model` list each
+case under the proved row whose rule it breaks, with the count, and name each proved property that has no variant,
+with the reason. There is one, `chain-fuel-monotone`. `Proofs.Ladder` holds the lists to the tree both ways, so a new
+proved row of these models is red until it has a variant or a reason. A model edit that adds a theorem adds one of the
+two in the same change.
+
+The step machine is driven by two scripts. In the first each envelope is drained before the next arrives, so no backlog
+forms; the second offers bursts behind one drain to a queue of five, in drains of two, because the rules about order,
+yielding and a full queue cannot be broken where there is never more than one envelope waiting.
+
+A variant shows that the comparison sees one way of breaking a rule. It does not show that it sees every way, and it
+proves nothing about the model. The kernel's differentials (the drain, the ring, the diff) have a control of another
+kind: a wrong reference that the model must disagree with.
+
 ## The ring the kernel ships
 
 `ArrayRing.fst` is the ring as heap code: a Pulse vector, two boxed heads and a boxed flag. One abstraction,

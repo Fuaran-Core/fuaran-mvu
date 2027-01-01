@@ -49,6 +49,20 @@ included, has no one left who can approve: move the ask to a host gate, passed t
 
 **What a consumer does.** Nothing.
 
+### Every package — the step machine's and the gate's differentials refuse broken variants (Phase 955, `DECISIONS.md` D48) — no signature moves
+
+- **Tests and records only.** No source file of any package changed, and no claim changed its level.
+- **What the two `tested` rows now rest on.** `step-machine-agrees-with-runtime` and `gate-agrees-with-model` in
+  `proofs.json` each name a roster: fourteen runtimes and thirteen gates, each the shipped one with one proved rule
+  broken, and each refused by the differential on .NET and under Fable. One proved property has no variant,
+  `chain-fuel-monotone`, and the row says why.
+- **The step machine's differential runs a second script**, in which envelopes queue behind a drain, fill a bounded
+  queue and outlast a drain. Before it, the rules about order within a backlog, yielding and a full queue were
+  compared only where no backlog formed.
+
+**What a consumer does.** Nothing. A reader of `proofs.json` finds a new object, `roster`, in the `evidence` of those
+two rows.
+
 ### `Fuaran.MVU` — a session has an approval budget (Phase 960, `DECISIONS.md` D49) — additive
 
 - **New: `ApprovalLimit`** (`PerSession of asks`, `PerSpan of asks * span`) and **`ApprovalBudget`**, made from a
