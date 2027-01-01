@@ -1699,10 +1699,32 @@ host's configuration. **A new `Refusal` case for the approver's denial** would w
 denial the gate already types by its message, and every host's exhaustive match with it. **Reading the approver inside
 `decideFor`** would change what that function means — one principal's registry — for every caller that composes it.
 
-One question is left open, as the rule it implies is a choice and not a defect: an approver whose own
-registry only ASKS approval of a class (an agent under `ApprovalFor`) may approve another principal's step of that
-class, because the grant lifts its needs-approval as it lifts the author's. The context the approver's registry is
-decided under names the author as `Actor`, as every further ceiling's does (D27.10).
+**A principal who would need approval to take a step cannot be the one who approves it** (Phase 900). This record
+first left open whether an approver whose own registry only ASKS approval of a class, an agent under `ApprovalFor`,
+may approve another principal's step of that class. It could, because the grant lifts the approver's needs-approval
+as it lifts the author's: two agents supervised for one class could approve each other's steps of it, and of the
+approvers whose registries only ask, the author alone was refused. The rule closes that. When a grant is presented,
+the approver's OWN restrictions are read once more, with no grant in hand and the approver as the actor. If they ask
+approval for any invocation of the step, the approval is refused, the message prefixed `Gate.ApproverCeilingRefuses`.
+
+- **The approver's own** is everything `Gate.Restrictions` returns for it: `ApprovalFor`, and a `Gated` gate that
+  answers needs-approval. `Only` and `Refusing` never ask; they refuse already.
+- **An ask from a gate on `Gate.Host`, or from the domain's `Policy`, is not the approver's own.** The grant lifts
+  those as it did, so a host gate that asks approval of every principal still has approvers. That is the
+  configuration the first alternative above would have broken, and why this rule reads the restrictions alone and not
+  the approver's whole registry.
+- **Each restriction is read alone, not through the registry's join.** The join reports a denial over an ask, so a
+  `Gated` restriction that refuses an ungranted step and admits a granted one would hide an `ApprovalFor` beside it.
+- **The author's decision still comes first in the join**, and a denial of the approver's registry before its ask, so
+  each denial already given is reported as before. Further ceilings are decided as they were: the rule is about who
+  approves, not about whose authority the step runs under.
+
+There is no setting: a host that wants agents to approve each other's steps does not put them under `ApprovalFor` for
+the class. A host that puts `ApprovalFor` on every principal, its human approvers included, leaves no one able to
+approve, and asks through a host gate instead. No `Refusal` case is added, for the reason above. The model needs no
+change: the approver's own verdict is `Authority.decide_step`, which presents no grant, over the approver's
+restrictions with a host gate and a policy that permit, and the differential refuses an approval where that is
+`Parked`, for approvers drawn from every principal.
 
 ### D34.2 — A commitment is compared as bytes, in fixed time, on both hosts
 
@@ -2482,9 +2504,9 @@ ceiling it draws.
 The gate's model (D27.11) takes one policy verdict and a context with no actor. The differential's policy reads the
 request alone and its gates read no actor, so each new reading equals one the model already makes, the join is
 idempotent, and the differential agrees unchanged. A model with a policy per principal and an actor in the context
-would state as a theorem what the laws test here; it is not part of this change. D34.1's closing sentence, that every
-further ceiling's context names the author, describes the state before this decision. The question D34.1 leaves open is
-unchanged.
+would state as a theorem what the laws test here; it is not part of this change. Before this decision every further
+ceiling's context, the approver's included, named the author as `Actor`. The question D34.1 then left open was not
+touched here; Phase 900 settled it, in D34.1.
 
 ### D43.2 — A reply performer's synchronous throw spends its answer
 

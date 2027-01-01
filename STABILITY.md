@@ -11,6 +11,27 @@ contract ships on a version AHEAD of every version that has been tagged. The sta
 not move), and a change of a higher class than the draft already carries advances it. A draft is not
 releasable by default: the release is a separate, recorded act. 0.1.0 is the first release.
 
+## 0.7.0 — draft slot (untagged)
+
+**Class: breaking in behaviour.** 0.6.0 is released as `v0.6.0`. An approval that 0.6.0 commits may be refused, so the
+change opens the next slot. No public signature moves.
+
+### `Fuaran.MVU` — a supervised approver cannot approve the class it is supervised for (Phase 900, `DECISIONS.md` D34.1) — behavioural
+
+- **A grant is refused when its approver's own restrictions ask approval for any invocation of the step.** `Gate.decide`
+  and `Gate.decideUnder` read what `Gate.Restrictions` returns for the approver once more, with no grant in hand and
+  the approver as the actor: an `ApprovalFor` a class of the step, or a `Gated` gate that answers needs-approval,
+  refuses the approval. The denial's message is prefixed by the existing literal `Gate.ApproverCeilingRefuses`. In
+  0.6.0 the grant lifted that ask, so two agents supervised for one class could approve each other's steps of it.
+- **Unchanged:** an ask from a host gate or from the domain's `Policy` is lifted by the grant as before; an approver
+  with no restriction, or one supervised for a class the step does not use, approves as before; further ceilings are
+  decided as before; and the author's own denial is still the one reported first.
+
+**What a consumer does.** Check who approves. A host whose approvers act under `ApprovalFor` a class, or under a
+`Gated` gate that asks, has their approvals of that class refused, and the parked step is spent. Name an approver whose
+own restrictions do not ask for the class. A host that put `ApprovalFor` on every principal, its human approvers
+included, has no one left who can approve: move the ask to a host gate, passed to `Gate.create` in `hostGates`.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never

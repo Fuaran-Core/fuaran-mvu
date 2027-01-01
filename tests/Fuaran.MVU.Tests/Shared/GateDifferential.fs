@@ -128,6 +128,23 @@ module private Subject =
             else
                 Authority.Permit)
 
+    /// A gate of a principal's own that asks: kind 0 with an odd argument needs approval.
+    let asking: Restriction * Authority.restriction =
+        Gated {
+            Policy = "odd-k0"
+            Decide =
+                fun _ capability args ->
+                    if capability.Id = kindId 0 && argsValue args % 2 = 1 then
+                        PolicyDecision.NeedsApproval
+                    else
+                        PolicyDecision.Allow
+        },
+        Authority.Custom(fun _ i ->
+            if i.ikind = 0I && i.iargs % 2I = 1I then
+                Authority.Approve
+            else
+                Authority.Permit)
+
     /// A restriction drawn at random, on both sides.
     let restriction (rand: Rand) : Restriction * Authority.restriction =
         let subset (n: int) = [
@@ -136,7 +153,7 @@ module private Subject =
                     yield x
         ]
 
-        match rand.Next 4 with
+        match rand.Next 5 with
         | 0 ->
             let ks = subset 4
             Only(ks |> List.map kindId |> Set.ofList), Authority.Only(ks |> List.map bigint)
@@ -148,7 +165,8 @@ module private Subject =
         | 2 ->
             let cs = subset 2
             Refusing(cs |> List.map (fun c -> "c" + string c) |> Set.ofList), Authority.Refusing(cs |> List.map bigint)
-        | _ -> custom
+        | 3 -> custom
+        | _ -> asking
 
     /// The policy, from the request alone: refuse, require approval or allow by a sum.
     let policyCode (request: (int * int) list) : int =
@@ -222,11 +240,27 @@ let private grantM (g: Grant) (request: (int * int) list) (parked: int) : Author
     Authority.grant.ggeneration = bigint g.Generation
 }
 
+/// The approver's own verdict on the step it is asked to approve (Phase 900), from the model as it stands: the step
+/// as first decided, so with no grant, under the approver's restrictions alone — a host gate and a policy that
+/// permit. Parked is the approver needing approval itself, which refuses the approval.
+let private asksOfItself (restrictions: Authority.restriction list) (generation: int) (request: (int * int) list) =
+    Authority.decide_step
+        Bridge.coreJoin
+        Subject.kindsM
+        (fun _ _ -> Authority.Permit)
+        restrictions
+        Authority.Permit
+        (bigint Subject.now)
+        (bigint generation)
+        (request |> List.map Subject.invocationM) = Authority.Parked
+
 /// The pure decision: the shipped gate beside the model over generated proposals, with and without a grant for
-/// exactly the request (the runtime presents no other kind to the gate), and under a second ceiling.
-let private decisions (expect: string -> bool -> unit) (seed: int) =
+/// exactly the request (the runtime presents no other kind to the gate), and under a second ceiling. Answers, per
+/// approval compared, the approver and whether its own ask alone refused it.
+let private decisions (expect: string -> bool -> unit) (seed: int) : (Principal * bool) list =
     let rand = Rand seed
     let built = build rand
+    let approvals = ResizeArray<Principal * bool>()
 
     for i in 1..30 do
         let request = Subject.request rand
@@ -310,7 +344,8 @@ let private decisions (expect: string -> bool -> unit) (seed: int) =
             (shippedUnder = modelledUnder)
 
         // Phase 778: the approver's own registry is a ceiling of the approval, so a grant presented by any principal
-        // other than the author decides as the model's two ceilings, the author's and the approver's.
+        // other than the author decides as the model's two ceilings, the author's and the approver's. Phase 900: and
+        // it is refused where the approver's own restrictions would have parked the step.
         match grant with
         | Some g ->
             let byWhom = Subject.principals.[rand.Next 4]
@@ -323,7 +358,7 @@ let private decisions (expect: string -> bool -> unit) (seed: int) =
                     }
                     |> Bridge.outcomeOf
 
-                let modelledBy =
+                let underCeilings =
                     Authority.outcome_of (
                         Authority.two_ceilings
                             Bridge.coreJoin
@@ -336,6 +371,11 @@ let private decisions (expect: string -> bool -> unit) (seed: int) =
                             requestM
                     )
 
+                let asks = asksOfItself (built.RestrictionsM byWhom) built.Gate.Generation request
+
+                let modelledBy = if asks then Authority.Refused else underCeilings
+                approvals.Add(byWhom, asks && underCeilings = Authority.Committed)
+
                 expect
                     (sprintf
                         "seed %d step %d approved by %A for %A: shipped %A, model %A"
@@ -347,6 +387,8 @@ let private decisions (expect: string -> bool -> unit) (seed: int) =
                         modelledBy)
                     (shippedBy = modelledBy)
         | None -> ()
+
+    List.ofSeq approvals
 
 /// What the runtime did with one envelope, read from its log.
 let private outcomeOf
@@ -493,8 +535,21 @@ let cases: Case list = [
     case
         "Proofs.Oracle authority: the extracted gate model and Gate.decide answer alike over generated principals, registries, steps and grants"
         (fun expect ->
-            for seed in 1..40 do
-                decisions expect seed)
+            let approvals = [
+                for seed in 1..40 do
+                    yield! decisions expect seed
+            ]
+
+            // The comparison is not vacuous: every principal approved, and the approver's own ask alone refused some.
+            for principal in Subject.principals do
+                expect
+                    (sprintf "%A is drawn as an approver" principal)
+                    (approvals |> List.exists (fun (who, _) -> who = principal))
+
+            for principal in [ Subject.agent; Subject.foreign ] do
+                expect
+                    (sprintf "an approval by %A is refused by its own ask alone" principal)
+                    (approvals |> List.contains (principal, true)))
     case
         "Proofs.Oracle authority: the extracted model and Runtime agree on what a dispatch commits, parks or refuses, and on every grant presented"
         (fun expect ->
