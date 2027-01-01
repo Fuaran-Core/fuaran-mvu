@@ -114,7 +114,7 @@
       "fastestSeconds": 35,
       "fastestPhase": "fuaran-core#874",
       "phase": "fuaran-core#874",
-      "note": "Event sourcing: a decider's fold, the key index, the batch compare-and-append, a store's guarded append plain and keyed, the bounded retry with other writers between its acts, a run of interleaved writers, and a read model caught up over a growing feed. Concrete lists throughout, every theorem by induction at fuel 1 over list lemmas of its own; no hash assumption, because a holder's history is a prefix of the store's. Most of the time is the records' type parameters in the encoding, not any one query. Seeded from two cold runs with --quake 3, 35s and 38s. Three later runs (72s to 76s) fell on passes the leg labelled contended, three to four times over, and are not seeded."
+      "note": "Event sourcing: a decider's fold, the key index, the batch compare-and-append, a store's guarded append plain and keyed, the bounded retry with other writers between its acts, a run of interleaved writers, and a read model caught up over a growing feed. Concrete lists throughout, every theorem by induction at fuel 1 over list lemmas of its own; no hash assumption, because a holder's history is a prefix of the store's. Most of the time is the records' type parameters in the encoding, not any one query. Seeded from two cold runs with --quake 3, 35s and 38s. Three later runs (54s to 74s) fell on passes the leg labelled contended, three to four times over, and are not seeded."
     }
   ]
 }
