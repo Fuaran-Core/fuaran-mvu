@@ -162,8 +162,8 @@ resource whose handler throws: the message's own step is refused for the same re
   a turn. Those beyond it are refused unread, the ones in a row by one frame: the number of the last, and how many.
 - **New case: `Notice.Threw of exn`.** Under `Threads.Queued` a throw from the host's own code inside a delivery goes
   to `Notify`, and the next delivery runs. `Remote.create`'s own `Notify` drops every other notice and raises this one,
-  from the call that was running the queue.
-  A `Notice` can hold an exception now, so it no longer supports comparison; equality stands.
+  from the call that was running the queue. A `Notice` can hold an exception now, so it no longer
+  supports comparison; equality stands.
 - **`Threads.Checked` sees every way in.** An answer, a resource's event, a yielded drain's continuation and a call of
   the host's on the runtime are refused on a second thread as a client's call is. In 0.6.0 they were not checked.
 - **Behaviour under `Threads.Queued` when another thread is inside:** `Receive`, `Effect` and `Close` return at once and
@@ -181,7 +181,8 @@ resource whose handler throws: the message's own step is refused for the same re
 - A `Notify` of the host's own handles `Notice.Threw`; one with a wildcard compiles, and drops it. A `try` around
   `Receive` that caught a store's exception moves there.
 - A match over `Refusal`, `Notice` or `Threads` that names every case adds the new one. A client that reads `Refused`
-  handles `Overrun calls`: its last `calls` calls up to that number were not read, and may be sent again.
+  handles `Overrun calls`: its last `calls` calls up to that number were not read, and may be sent again (under new
+  numbers, once a later call has been accepted). An acknowledgement or a resync among them is lost with them.
 
 ```fsharp
 // 0.6.0
