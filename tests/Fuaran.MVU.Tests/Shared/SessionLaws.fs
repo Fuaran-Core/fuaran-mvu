@@ -1470,5 +1470,34 @@ let dotnetCases: Case list = [
 
         // Two bytes to a character, once in the builder and once in the text it answers, and room for both to grow.
         expect (sprintf "%d characters allocate %d bytes" length allocated) (allocated < 6L * length)
+
+    case "a key's two pads are made with the key: a commitment under it allocates none of them"
+    <| fun expect ->
+        // .NET only, as above. The same commitment is taken by hand, from the key's bytes and with `Hmac.sha256`, which
+        // makes the pads anew.
+        let bytes = Array.init 32 (fun i -> byte (i * 5 + 1))
+
+        match CommitmentKey.OfBytes bytes with
+        | Error e -> expect e false
+        | Ok key ->
+            let byHand () =
+                Hash.canonicalFields [ Commitment.tag; string 7L; "msg/a"; "v" ]
+                |> Hash.utf8Bytes
+                |> Hmac.sha256 bytes
+                |> Hmac.hex
+
+            let allocatedBy (take: unit -> string) =
+                take () |> ignore
+                let before = GC.GetAllocatedBytesForCurrentThread()
+
+                for _ in 1..100 do
+                    take () |> ignore
+
+                (GC.GetAllocatedBytesForCurrentThread() - before) / 100L
+
+            let underKey () = Commitment.take key 7L "msg/a" "v"
+            same expect "they are one commitment" (underKey ()) (byHand ())
+            let held, anew = allocatedBy underKey, allocatedBy byHand
+            expect (sprintf "%d bytes under the key, and %d by hand" held anew) (held + 192L <= anew)
 ]
 #endif

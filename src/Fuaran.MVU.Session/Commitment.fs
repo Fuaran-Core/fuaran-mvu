@@ -13,18 +13,27 @@ module Hmac =
 
     let private blockSize = 64
 
-    /// The 32-byte HMAC-SHA-256 of `message` under `key`.
-    let sha256 (key: byte[]) (message: byte[]) : byte[] =
-        let key = if key.Length > blockSize then Hash.sha256Bytes key else key
-
+    /// A key made ready for any number of messages: its block under each of the construction's two masks. Key material,
+    /// as the key is: whoever reads one has the key.
+    [<Sealed>]
+    type internal Pads(key: byte[]) =
         let padded = Array.zeroCreate<byte> blockSize
-        Array.blit key 0 padded 0 key.Length
-        let inner = Array.append (padded |> Array.map (fun b -> b ^^^ 0x36uy)) message
 
-        let outer =
-            Array.append (padded |> Array.map (fun b -> b ^^^ 0x5cuy)) (Hash.sha256Bytes inner)
+        do
+            let key = if key.Length > blockSize then Hash.sha256Bytes key else key
+            Array.blit key 0 padded 0 key.Length
 
-        Hash.sha256Bytes outer
+        let inner = padded |> Array.map (fun b -> b ^^^ 0x36uy)
+        let outer = padded |> Array.map (fun b -> b ^^^ 0x5cuy)
+
+        /// The 32-byte HMAC-SHA-256 of `message` under the key.
+        member _.Sign(message: byte[]) : byte[] =
+            Hash.sha256Bytes (Array.append outer (Hash.sha256Bytes (Array.append inner message)))
+
+        override _.ToString() = "Pads(key material)"
+
+    /// The 32-byte HMAC-SHA-256 of `message` under `key`.
+    let sha256 (key: byte[]) (message: byte[]) : byte[] = Pads(key).Sign message
 
     let private hexChars = "0123456789abcdef"
 
@@ -42,19 +51,20 @@ module Hmac =
 /// The key a session's commitments are taken under. The host holds it: it is never in the log, never in an entry,
 /// and this type prints nothing of it. At least 32 bytes, the output size of the hash it keys.
 [<Sealed>]
-type CommitmentKey private (bytes: byte[]) =
+type CommitmentKey private (pads: Hmac.Pads) =
 
     /// The shortest key accepted, in bytes.
     static member MinimumLength = 32
 
-    /// A key from the host's bytes, copied; refused when shorter than `MinimumLength`.
+    /// A key from the host's bytes, which are read here and not kept; refused when shorter than `MinimumLength`.
     static member OfBytes(bytes: byte[]) : Result<CommitmentKey, string> =
         if isNull bytes || bytes.Length < CommitmentKey.MinimumLength then
             Error(sprintf "a commitment key is at least %d bytes" CommitmentKey.MinimumLength)
         else
-            Ok(CommitmentKey(Array.copy bytes))
+            Ok(CommitmentKey(Hmac.Pads bytes))
 
-    member internal _.Bytes = bytes
+    /// The HMAC-SHA-256 of `message` under this key.
+    member internal _.Sign(message: byte[]) : byte[] = pads.Sign message
 
     override _.ToString() = "CommitmentKey(held by the host)"
 
@@ -71,7 +81,7 @@ module Commitment =
     let private mac (key: CommitmentKey) (sequence: int64) (path: string) (value: string) : byte[] =
         Hash.canonicalFields [ tag; string sequence; path; value ]
         |> Hash.utf8Bytes
-        |> Hmac.sha256 key.Bytes
+        |> key.Sign
 
     /// The commitment to `value` at field `path` of the step recorded at `sequence`, under `key`.
     let take (key: CommitmentKey) (sequence: int64) (path: string) (value: string) : string =
