@@ -170,6 +170,30 @@ resource whose handler throws: the message's own step is refused for the same re
 **What a consumer does.** Nothing, unless it stores events. README.md shows an aggregate, a read model, and what to do when
 an event changes.
 
+### `Fuaran.MVU.EventSourcing` — event sourcing on the loop (Phase 875, `DECISIONS.md` D55) — additive
+
+- **The aggregate as a component.** `AggregateComponent` (`create`, `init`, `update`, `resources`), with `AggregateMsg`,
+  `AggregateModel`, `AggregateOptions`, `CommandOutcome`, `Settled`, `InFlight`, `Stage`, and what it asks of a store:
+  `StreamEffect`, `AppendRequest`, `OpenStream`, `AppendAnswer`.
+- **The kinds and their performers.** `StreamKinds` (`es/append`, which `writes`; `es/read`, `es/open` and `es/feed`,
+  which `reads`) and `StreamPerformers` (`effect`, `openStream`, `interpreter`) over any `Fuaran.StreamStore` store.
+- **Reactions.** `Reaction` (`start`, `resource`, `take`, `again`, `key`, `started`), with `Reading`, `Taken`,
+  `Following`, `FeedSubscription`, `FeedMsg` and `Delivered`.
+- **For a session's log.** `AggregateMessage` (`fields`, `ofFields`) and `CommandCodec`. A saved log is read by the same version
+  of the component. The stream is what outlives a version.
+- **No package gains a dependency, and no type or member of any package changes.** This package was not released before, so
+  what the phase above lists is unmoved too.
+- **Claim level: two properties proved** of `proofs/DeciderComponent.fst`, `es-component-simulates-decider` and
+  `es-component-run-keeps-the-fold`, held to the component by a differential with six broken variants on .NET and under
+  Fable (`es-component-agrees-with-model`). **Tested:** `es-restore-converges`, `es-component-laws-on-both-hosts`,
+  `es-reaction-takes-each-record`, `es-runs-on-each-store`, `es-agents-command-waits`.
+- **Not claimed:** that a command is ever settled under contention; delivery to a reaction exactly once across a restore;
+  that the last record of a feed, turned away by a full queue, is noticed before another follows it.
+
+**What a consumer does.** Nothing, unless it runs an aggregate on the loop. Then it registers `StreamKinds.all`, declares
+`es/append` idempotent at a restore, and admits from outside text only `Ask`, `AskAs` and `Reopen`. README.md has the
+component, and `samples/SeatBooking/` an application.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never

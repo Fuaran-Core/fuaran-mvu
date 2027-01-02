@@ -10,7 +10,9 @@ Core's join as a parameter under Core's own definition as the premise). A sevent
 fixed-capacity ring as array code, written in Pulse and proved against `FixedRing.fst`; its extraction is the ring
 the kernel ships (see [the ring the kernel ships](#the-ring-the-kernel-ships)). The eighth, `Decider.fst`, is event
 sourcing: an aggregate's fold, a command handled over a store with and without keys, the bounded retry with other writers
-between its acts, a run of interleaved writers, and a read model caught up as its feed grows. What each proves, what is only tested, what
+between its acts, a run of interleaved writers, and a read model caught up as its feed grows. The ninth,
+`DeciderComponent.fst`, is that on the loop: the aggregate's component run through the step machine over the event-sourcing
+model's store, one command at a time and then any run with other writers, openings and restarts. What each proves, what is only tested, what
 is assumed and what is policy is the claims ladder, [`../proofs.json`](../proofs.json), one row per claim, held to
 this tree by the `Proofs.Ladder` test family.
 
@@ -27,11 +29,11 @@ system) under the gitignored `.fstar/v2026.10.11/`, then:
    --report_assumes error`, and measures each against its declared budget (the six list models of the kernel, the
    step machine and the gate together take about twenty seconds on the development machine; the step machine is the largest
    of them at five, the gate's model at about one; the array ring was seeded at twelve on a contended machine, and the
-   event-sourcing model, the largest here, at thirty-eight). `-Runs 3` (`run.ps1
+   event-sourcing model at thirty-eight; the component's model, the largest here, at eighty-two on a busy one). `-Runs 3` (`run.ps1
    -ProofRuns 3`) repeats it; `-Strict` makes an incomplete budget declaration red.
 2. **Extracts** every model in ONE Custard run (`--codegen FSharp --custard_split`), and holds
    `oracle/` byte for byte to what the prover writes: `Drain.fs`, `FixedRing.fs`, `KeyedDiff.fs`,
-   `StepChain.fs`, `StepMachine.fs`, `Authority.fs`, `ArrayRing.fs`, `Decider.fs`, the support library `FStarCustard.fs` and
+   `StepChain.fs`, `StepMachine.fs`, `Authority.fs`, `ArrayRing.fs`, `Decider.fs`, `DeciderComponent.fs`, the support library `FStarCustard.fs` and
    `Custard.fsproj`, and nothing else. `oracle/` is never edited
    and never formatted; a model edit without `-Extract` is a red leg. The oracle project is built as
    generated and checked for independence: it reaches FSharp.Core, Prims and its own modules, and no
@@ -45,8 +47,8 @@ system) under the gitignored `.fstar/v2026.10.11/`, then:
 4. **The host step**: `dotnet run --project tests/Fuaran.MVU.Tests -- --filter Proofs.Oracle` (the
    differentials: the extracted kernel models beside the shipped kernel over generated sequences, the
    extracted step machine beside the shipped `Runtime` over generated envelope scripts, the extracted gate beside the
-   shipped `Gate`, the extracted event-sourcing model beside the shipped package over the memory store, and the
-   fingerprint) and `--filter Proofs.Ladder` (the ladder held to the tree, and the kernel's copy of
+   shipped `Gate`, the extracted event-sourcing model beside the shipped package over the memory store, the extracted component model beside the shipped component on the shipped
+   `Runtime`, and the fingerprint) and `--filter Proofs.Ladder` (the ladder held to the tree, and the kernel's copy of
    `ArrayRing.fs` held to the extraction byte for byte).
 
 The differential also runs under Fable, with the kernel's laws, from `../tests/Fuaran.MVU.Tests/Node/`
@@ -56,9 +58,10 @@ above may not.
 ## The rosters of broken variants
 
 A theorem is about the code that ships only as far as a differential ties the two, so each differential has to be one
-that could fail. Three of them hold a roster for that: `StepDifferential.roster` (fourteen broken runtimes),
-`GateDifferential.roster` (thirteen broken gates, eight asked alone and five under the runtime) and
-`DeciderDifferential.roster` (nine broken aggregates and read models), in `../tests/Fuaran.MVU.Tests/Shared/`. Each variant is the shipped code with one proved rule broken, and its case passes
+that could fail. Four of them hold a roster for that: `StepDifferential.roster` (fourteen broken runtimes),
+`GateDifferential.roster` (thirteen broken gates, eight asked alone and five under the runtime),
+`DeciderDifferential.roster` (nine broken aggregates and read models) and `ComponentDifferential.roster` (six broken
+components and performers), in `../tests/Fuaran.MVU.Tests/Shared/`. Each variant is the shipped code with one proved rule broken, and its case passes
 when the differential refuses it. Four things hold of every variant:
 
 - **It is broken from outside.** A step machine variant changes the component, the interpreter or the host the shipped
@@ -69,8 +72,8 @@ when the differential refuses it. Four things hold of every variant:
 - **The shipped code is green at the same seed**, by the same comparison.
 - **It runs on both hosts**, in the same lists as the differentials themselves.
 
-The ladder names every variant: the rows `step-machine-agrees-with-runtime`, `gate-agrees-with-model` and
-`es-agrees-with-model` list each case under the proved row whose rule it breaks, with the count, and name each proved property that has no variant,
+The ladder names every variant: the rows `step-machine-agrees-with-runtime`, `gate-agrees-with-model`,
+`es-agrees-with-model` and `es-component-agrees-with-model` list each case under the proved row whose rule it breaks, with the count, and name each proved property that has no variant,
 with the reason. There is one, `chain-fuel-monotone`. `Proofs.Ladder` holds the lists to the tree both ways, so a new
 proved row of these models is red until it has a variant or a reason. A model edit that adds a theorem adds one of the
 two in the same change.
@@ -111,7 +114,8 @@ Two choices in the model are there for the hosts, and each was measured or refus
 
 ## What is in each model
 
-Every list model opens nothing but a sibling model (`StepMachine` opens `StepChain`; `Authority` and `Decider` open nothing): its list
+Every list model opens nothing but a sibling model (`StepMachine` opens `StepChain`; `DeciderComponent` opens `Decider`, `StepChain` and `StepMachine`; `Authority` and
+`Decider` open nothing): its list
 helpers are its own, so the extraction references `Prims` and the sibling and nothing else, and the Fable stand-in
 needs the `Prims` block alone. The step machine's model takes `update`, `resources` and `decide` as
 parameters, so the differential drives the extraction with the same functions it drives the runtime with. The gate's model takes
@@ -126,6 +130,10 @@ The event-sourcing model takes `decide`, `evolve` and the chain's hash as functi
 the differential hands it Core's own and compares records whole; what other writers do between a retry's acts is a function
 too, under the hypothesis that it only appends. What it does NOT model — a record's text, a store that fails, a row that
 does not decode, a stream compacted under its reader — is its header's last section and the `es-laws-on-both-hosts` row.
+The component's model takes the decider, the event's text and the gate as functions, and its acts are a list: what is said, which
+effect is performed and how the store answers, which answer is delivered, what another writer does, and a restart. It does
+NOT model who sent a message, the texts, the feed or the resource plan; its header says so, and the rows
+`es-component-laws-on-both-hosts` and `es-reaction-takes-each-record` test them.
 What the step machine's model does NOT cover — the boot, the identity skip, `Resources` throwing, a throw while a
 step is described (`description-throw-refuses-step`), a held start, the `DrainEnded` hook, envelopes accepted
 synchronously inside a step, approval and rejection of

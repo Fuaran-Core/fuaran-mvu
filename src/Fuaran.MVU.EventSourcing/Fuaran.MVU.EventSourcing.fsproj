@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Fuaran.MVU.EventSourcing: event sourcing on the Fuaran.MVU family, its pure half, Phase 874 (DECISIONS.md D53).
+    Fuaran.MVU.EventSourcing: event sourcing on the Fuaran.MVU family. Its pure half, Phase 874 (DECISIONS.md D53):
     Decider.fs (an aggregate's logic as three values, and the upcast before Evolve), Fact.fs (the stored envelope: an
     event, its command's key and its place; the codec and the binding for a stream of facts), Aggregate.fs (rehydrate,
     which is replay and decides nothing; handle, the one transaction), Stored.fs (the same over a Fuaran.StreamStore
     store: one verified read, one guarded append, a bounded retry), ReadModel.fs (a named fold over the store's feed
-    from a checkpoint), Scenario.fs (given, when, then; the corpus and determinism laws). References Fuaran.MVU by
+    from a checkpoint), Scenario.fs (given, when, then; the corpus and determinism laws). On the loop, Phase 875 (D55):
+    AggregateComponent.fs (an aggregate as a component), Performers.fs (its kinds and the store behind them), Reaction.fs
+    (a component that follows the store's feed), MessageText.fs (its messages as a session log keeps them). References Fuaran.MVU by
     project, FSharp.Core and the published Fuaran.Core.OpStream, Fuaran.StreamStore and Fuaran.StreamStore.Bound
     packages; defines no store and no port. Nothing in Fuaran.MVU references this package.
 -->
@@ -14,7 +16,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>true</IsPackable>
     <PackageId>Fuaran.MVU.EventSourcing</PackageId>
-    <Description>Fuaran.MVU.EventSourcing: event sourcing for the Fuaran.MVU family, as pure functions. An aggregate is a decider (an initial state, a decision that reads the runtime's stamp, and a total evolve); a handled command is one guarded append of the events it decided, every one or none, and a retried one stores them once; an aggregate is rehydrated by a fold that runs no decision; a read model is a fold over the store's feed that stops and resumes at any record. Its laws are proved in F* and held to this code by a differential test on .NET and under Fable. Depends on Fuaran.MVU, FSharp.Core and the published Fuaran.Core.OpStream, Fuaran.StreamStore and Fuaran.StreamStore.Bound packages.</Description>
+    <Description>Fuaran.MVU.EventSourcing: event sourcing for the Fuaran.MVU family, as pure functions and on the loop. An aggregate is a decider (an initial state, a decision that reads the runtime's stamp, and a total evolve); a handled command is one guarded append of the events it decided, every one or none, and a retried one stores them once; an aggregate is rehydrated by a fold that runs no decision; a read model is a fold over the store's feed that stops and resumes at any record; an aggregate runs as a component, whose append is an effect the gate decides and whose state is the stream's; and a reaction follows the feed. Its laws are proved in F* and held to this code by a differential test on .NET and under Fable. Depends on Fuaran.MVU, FSharp.Core and the published Fuaran.Core.OpStream, Fuaran.StreamStore and Fuaran.StreamStore.Bound packages.</Description>
     <PackageTags>fsharp;fable;mvu;event-sourcing;decider;aggregate;read-model;verified</PackageTags>
   </PropertyGroup>
   <ItemGroup>

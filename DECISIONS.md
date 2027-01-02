@@ -3082,3 +3082,108 @@ What lost:
 The change is additive and rides the 0.7.0 draft. The laws and the differential were seen red first on .NET and under Fable:
 against a rehydrate that asks the rules, a batch written in part, a retried key stored twice, a stale head accepted, a
 catch-up that skips a record and one that repeats it, and an event whose text is not kept.
+
+## D55 — Event sourcing on the loop: an aggregate is a component, and its state is the stream's (2027-01-02)
+
+Phase 874 made event sourcing pure functions over a store (D53). An application on this runtime then had to write the same
+component around them: ask for the append as an effect, keep the command while it is away, read on when the stream moved,
+know a landed command from a lost one after a restart, and follow a feed. Phase 875 writes it once. Each piece is small, and
+each has an order that is easy to get wrong in a way no error shows.
+
+### D55.1 — A command is a message, and the model moves when the store answers
+
+`update` decides, and hands over one effect: the append of every event decided, at the place it was decided at, under the
+command's key. The aggregate in the model does not move until the store says the records are stored. A model that moved at
+once would show a seat as sold that the store then refuses, and would decide the next command on it.
+
+**One command is in flight.** A second is answered `Busy`, and is not queued. A queue inside the model would decide the second
+command in the step of the first one's answer, whose author is the host: see D55.5. An application that wants a queue keeps
+it in its own model, where who asked is known.
+
+### D55.2 — Two kinds of effect and two of resource; the append is a write and nothing more
+
+`es/append` is of class `writes`, `es/read` of class `reads`. The gate reads the class. So an agent's command is parked, denied or let
+through by the host's own rule, and this package has no code for it: a test over the sample shows a command parked with its
+records in the proposal and nothing stored until a person approves.
+
+`es/open` reads the whole stream, and is a resource and not an effect, for one reason: a restore does not run `Init`, and it does
+start the resources the model lists. A stream opened by an effect of `Init` would not be read by a restored component.
+`es/feed` is the reaction's.
+
+The host declares `es/append` idempotent. This package cannot: the declaration is the session package's (D28), which it does not
+reference. The append is idempotent because it carries its key.
+
+### D55.3 — A stale answer, a lost answer and a landed one are told apart by reading
+
+On stale, already stored and unknown alike, the component reads what the stream gained. Then the key is in the index, and the
+command landed; or it is not, and it is decided again on what is there. There is no case in which it sends the same records
+again and hopes.
+
+A refusal, or a decision of no events, is not final on the state the component happens to hold: an append has the head to guard
+it and a refusal has nothing. So before such an answer is given the stream is read. The sample found this: the command that frees a
+lapsed seat was dismissed by a component that had not yet read of the reservation. What lost: answering at once and calling the answer "as of what I had read", which is
+true and useless.
+
+### D55.4 — The state is the stream's, and a session's replay does not give one
+
+A session log replays the component's messages, so it gives a restored component the aggregate it had. Other writers may have
+appended since. Each start therefore says `Opening` before the host can hand the component anything else, which drops the
+aggregate, and then reads the stream. Two sources for one state would have to be reconciled. One of them is not a source.
+
+A command in flight when the process ended is settled by the same read. If the kind was declared idempotent the append is sent
+again under its first key. If not, the component is told `Interrupted` and waits for the stream. Both end with the
+events stored once, landed or not, with or without a store that takes keys, and with another writer between.
+
+### D55.5 — An answer's step offers only what the sender's step was admitted with
+
+The store's answers are authored by the host, as every first party's are. So when a stale command is decided again, the gate
+sees the host asking, and allows it. If the second decision could differ from the first, an agent whose command was
+approved for one thing, or was refused and never asked approval at all, would have another thing stored in the host's name.
+
+So the component keeps the text of the events its sender's step offered. An answer's step offers again only events with that
+same text. Anything else settles the command as `Moved`, and whoever asked asks again, under their own name. A
+command that decided nothing in its sender's step has offered nothing, so an answer's step stores nothing for it.
+
+What lost: carrying the author in the message, which would let a message claim one; and letting a second decision stand
+because the command is the same, which is the gap itself. This is tested on both hosts
+(`es-component-laws-on-both-hosts`) and not proved: the model has no principals.
+
+### D55.6 — A reaction counts positions, and its commands are keyed on them
+
+A reaction's messages are the feed's records, and a bounded queue may turn one away. Each delivery therefore says which
+position was delivered before it. A gap is seen when the next record arrives, and the subscription starts again from the last one
+taken. A record that cannot be decoded is told and not passed over, and the reader stays before it, as D53's read models do.
+
+Delivery is at least once. A restored reaction is handed what it took before, and takes none of it again because its model has the
+position. What makes its command's effect single is the key, made of the reaction's name and the record's position. A
+checkpoint written beside each effect was the alternative: it needs a transaction over two stores to mean more than this does.
+
+One gap is left and stated: a record turned away with none after it is not noticed until one comes.
+
+### D55.7 — The model joins two that exist, and restates neither
+
+`proofs/DeciderComponent.fst` is `update`, clause for clause, run through `StepMachine`'s own dispatch over `Decider`'s own
+store. What it proves of a command is that the store and the aggregate end as `Decider.handle_stored` leaves them, so D53's
+theorems hold of the component without being proved again; and of every run, that the aggregate held is the fold of a
+prefix of the stream. In the run, answers come in any order or never, other writers append between any two acts, a restart
+resends or does not, and the gate is any function.
+
+What an opening reads is read after it began, and an effect is answered once at most: the runtime's tokens give both, and the
+model takes them as the shape of a run. A copy of the model that lets an opening read before it began is refused by the
+prover: the requirement is real, and is why `Opening` is sent before the read.
+
+### D55.8 — The sample is an application, and is not packed
+
+`samples/SeatBooking/` is the worked example, and the evidence that the parts go together. Its events are declared in the
+`Fuaran.Core` interface-definition language and generated, so the text it stores is not written by hand. Its scenarios are
+one list, run over the memory store on .NET and under Fable and over SQLite on .NET. A process that ends is a second runtime over
+the same store and the first one's saved log.
+
+It is built by the solution, is marked as not packable, and no package references it. SQLite, the generator and the
+test kit are the sample's and the tests' alone. The package's own dependencies are the four D53 chose.
+
+Known limits, and no claim is made about them. A gate that denies the host's own answer leaves the command in flight until the
+next start. Nothing bounds the time a contended command takes, except `Retries`. A stream is read whole at each start.
+
+The change is additive to D53's package, whose existing surface did not have to move, and rides the 0.7.0 draft. Its laws were
+seen red first on .NET and under Fable, against ten broken components, performers and reactions.
