@@ -124,12 +124,12 @@
         "StepChain",
         "StepMachine"
       ],
-      "budgetSeconds": 170,
-      "measuredSeconds": 82,
+      "budgetSeconds": 210,
+      "measuredSeconds": 104,
       "fastestSeconds": 82,
       "fastestPhase": "fuaran-core#875",
       "phase": "fuaran-core#875",
-      "note": "An aggregate as a component of the loop: the component's update clause for clause, run through StepMachine's dispatch over Decider's store, with other writers, answers in any order or none, openings, restarts and any gate. The decider, the store and the loop are the two models' own, and the writer lemmas of Decider are reused for a performed append. One invariant over the component and what is between it and the store, kept by each message in a lemma of its own; fuel 1, and 2 or 3 where a one-item list or a whole dispatch is unrolled. Seeded from one cold run with --quake 3, 82s, on a pass where other models ran over their budgets too."
+      "note": "An aggregate as a component of the loop: the component's update clause for clause, run through StepMachine's dispatch over Decider's store, with other writers, answers in any order or none, openings, restarts and any gate. The decider, the store and the loop are the two models' own, and the writer lemmas of Decider are reused for a performed append. One invariant over the component and what is between it and the store, kept by each message in a lemma of its own; fuel 1, and 2 or 3 where a one-item list or a whole dispatch is unrolled. Seeded from two cold runs with --quake 3, 82s and 104s, both on passes where other models ran over their budgets too."
     }
   ]
 }

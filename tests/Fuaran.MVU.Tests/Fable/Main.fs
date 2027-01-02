@@ -198,12 +198,14 @@ expect
 
 /// The component, outright: a command is asked, performed and answered, and the component moves at the answer and not before;
 /// and a parked one asks the store for nothing.
-let private asking = [
-    DeciderComponent.Opens
-    DeciderComponent.IsOpened(Decider.Just 0I)
-    DeciderComponent.Says(1I, 1I)
-    DeciderComponent.Performs(0I, DeciderComponent.Clearly)
-]
+let private opening = [ DeciderComponent.Opens; DeciderComponent.IsOpened(Decider.Just 0I) ]
+
+let private asking =
+    opening
+    @ [
+        DeciderComponent.Says(1I, 1I)
+        DeciderComponent.Performs(0I, DeciderComponent.Clearly)
+    ]
 
 let private after acts =
     DeciderComponent.all_happen OracleFingerprint.componentSetup OracleFingerprint.componentWorld acts
@@ -226,7 +228,7 @@ expect
 
 expect
     "DeciderComponent: a parked command asks the store for nothing"
-    ((after (List.truncate 2 asking @ [ DeciderComponent.Says(11I, 1I) ])).items.IsEmpty)
+    ((after (opening @ [ DeciderComponent.Says(11I, 1I) ])).items.IsEmpty)
 
 let private actual = OracleFingerprint.fingerprint ()
 

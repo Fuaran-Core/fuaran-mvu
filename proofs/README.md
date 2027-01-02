@@ -29,7 +29,7 @@ system) under the gitignored `.fstar/v2026.10.11/`, then:
    --report_assumes error`, and measures each against its declared budget (the six list models of the kernel, the
    step machine and the gate together take about twenty seconds on the development machine; the step machine is the largest
    of them at five, the gate's model at about one; the array ring was seeded at twelve on a contended machine, and the
-   event-sourcing model at thirty-eight; the component's model, the largest here, at eighty-two on a busy one). `-Runs 3` (`run.ps1
+   event-sourcing model at thirty-eight; the component's model, the largest here, at a hundred and four on a busy one). `-Runs 3` (`run.ps1
    -ProofRuns 3`) repeats it; `-Strict` makes an incomplete budget declaration red.
 2. **Extracts** every model in ONE Custard run (`--codegen FSharp --custard_split`), and holds
    `oracle/` byte for byte to what the prover writes: `Drain.fs`, `FixedRing.fs`, `KeyedDiff.fs`,
