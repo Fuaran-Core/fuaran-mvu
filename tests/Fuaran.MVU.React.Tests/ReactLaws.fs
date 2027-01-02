@@ -271,6 +271,72 @@ type Reshaped = {
     Added: string
 }
 
+/// The types a model is built from, before an edit.
+module Before =
+    type Kept = { Same: int }
+    type R = { A: int }
+    type K = One of int
+
+    type D1 = { Left: R; Right: R }
+    type D2 = { Left: D1; Right: D1 }
+    type D3 = { Left: D2; Right: D2 }
+    type D4 = { Left: D3; Right: D3 }
+    type D5 = { Left: D4; Right: D4 }
+    type D6 = { Left: D5; Right: D5 }
+    type D7 = { Left: D6; Right: D6 }
+    type D8 = { Left: D7; Right: D7 }
+    type D9 = { Left: D8; Right: D8 }
+
+    /// A type that refers to itself, in front of one that was edited.
+    type Tree =
+        | Leaf of R
+        | Node of Tree * Tree list
+
+    /// Two types that refer to each other, in front of one that was edited.
+    type Ping = { Pong: Pong option }
+
+    and Pong = { Ping: Ping array; Held: R }
+
+    /// A type whose every level is a new instantiation of it.
+    type Nest<'a> =
+        | Flat of 'a
+        | Deeper of Nest<'a * 'a>
+
+    type Box<'a> = { Boxed: 'a }
+
+/// The same types after it: a field added to the record, a case's field to the union, a case's field to the nest.
+module After =
+    type Kept = { Same: int }
+    type R = { A: int; B: string }
+    type K = One of int * string
+
+    type D1 = { Left: R; Right: R }
+    type D2 = { Left: D1; Right: D1 }
+    type D3 = { Left: D2; Right: D2 }
+    type D4 = { Left: D3; Right: D3 }
+    type D5 = { Left: D4; Right: D4 }
+    type D6 = { Left: D5; Right: D5 }
+    type D7 = { Left: D6; Right: D6 }
+    type D8 = { Left: D7; Right: D7 }
+    type D9 = { Left: D8; Right: D8 }
+
+    /// A type that refers to itself, in front of one that was edited.
+    type Tree =
+        | Leaf of R
+        | Node of Tree * Tree list
+
+    /// Two types that refer to each other, in front of one that was edited.
+    type Ping = { Pong: Pong option }
+
+    and Pong = { Ping: Ping array; Held: R }
+
+    /// A type whose every level is a new instantiation of it.
+    type Nest<'a> =
+        | Flat of 'a * int
+        | Deeper of Nest<'a * 'a>
+
+    type Box<'a> = { Boxed: 'a }
+
 type Eff =
     | Spawn of int
     | After of Msg
@@ -576,6 +642,72 @@ let cases: Case list = [
         else
             expect "a build without hot reload reads no shape" (shape = "")
             expect "and carries nothing" (not m2.Resumed && countOf m2 = 0 && not first.Unmounted))
+
+    // The shape is read only in a build that carries hot reload; the case above holds the other to answering nothing.
+    case
+        "a model's shape sees an edit inside an array, a tuple, a generic argument and a type that refers to itself"
+        (fun expect ->
+            let before (t: Type) =
+                (HotReload.shapeOf t).Replace("Before", "After")
+
+            let after = HotReload.shapeOf
+
+            if HotReload.enabled then
+                for what, was, is in
+                    [
+                        "an option", typeof<Before.R option>, typeof<After.R option>
+                        "a list", typeof<Before.R list>, typeof<After.R list>
+                        "an array", typeof<Before.R[]>, typeof<After.R[]>
+                        "a tuple", typeof<string * Before.R>, typeof<string * After.R>
+                        "a struct tuple", typeof<struct (string * Before.R)>, typeof<struct (string * After.R)>
+                        "a map's value", typeof<Map<string, Before.R>>, typeof<Map<string, After.R>>
+                        "a map's key", typeof<Map<Before.K, int>>, typeof<Map<After.K, int>>
+                        "a set", typeof<Set<Before.K>>, typeof<Set<After.K>>
+                        "a union's case", typeof<Before.K option>, typeof<After.K option>
+                        "a function", typeof<int -> Before.R>, typeof<int -> After.R>
+                        "an anonymous record", typeof<{| R: Before.R |} list>, typeof<{| R: After.R |} list>
+                        "a generic record", typeof<Before.Box<Before.R>>, typeof<After.Box<After.R>>
+                        "an array in a list in a tuple in an option",
+                        typeof<(int * Before.R[] list) option>,
+                        typeof<(int * After.R[] list) option>
+                        "six options",
+                        typeof<Before.R option option option option option option>,
+                        typeof<After.R option option option option option option>
+                        "nine records", typeof<Before.D9>, typeof<After.D9>
+                        "a type that refers to itself", typeof<Before.Tree>, typeof<After.Tree>
+                        "two types that refer to each other", typeof<Before.Ping>, typeof<After.Ping>
+                        "a type that grows as it refers to itself", typeof<Before.Nest<int>>, typeof<After.Nest<int>>
+                    ] do
+                    expect (sprintf "%s: the edit is seen, in %s" what (after is)) (before was <> after is)
+
+                // The other half: what did not change keeps its shape, or nothing would ever be carried.
+                for what, was, is in
+                    [
+                        "an option", typeof<Before.Kept option>, typeof<After.Kept option>
+                        "an array", typeof<Before.Kept[]>, typeof<After.Kept[]>
+                        "a tuple", typeof<string * Before.Kept>, typeof<string * After.Kept>
+                        "a map", typeof<Map<string, Before.Kept>>, typeof<Map<string, After.Kept>>
+                        "a generic record", typeof<Before.Box<Before.Kept>>, typeof<After.Box<After.Kept>>
+                    ] do
+                    expect (sprintf "%s of what was not edited keeps its shape" what) (before was = after is)
+
+                expect
+                    "two anonymous records in one container are told apart"
+                    (after typeof<{| A: int |} list * {| B: int |} list>
+                     <> after typeof<{| A: int |} list * {| C: int |} list>)
+
+                expect
+                    "an array of arrays is not an array"
+                    (after typeof<After.Kept[][]> <> after typeof<After.Kept[]>)
+
+                // D9 reaches R by 512 ways; the shape reads it once.
+                expect
+                    "a type is read once, however many ways reach it"
+                    ((after typeof<After.D9>).Split([| "B:" |], StringSplitOptions.None).Length = 2)
+
+                expect
+                    "a type that grows as it refers to itself has a short shape"
+                    ((after typeof<After.Nest<int>>).Length < 4_000))
 
     case "a view that is a React element runs through the bridge" (fun expect ->
         let s = StandIn()

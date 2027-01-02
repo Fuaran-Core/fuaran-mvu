@@ -384,6 +384,45 @@ let private counting (budget: ApprovalBudget) (store: Store) : Store =
                     note record
     }
 
+/// The canonical text of an entry's items.
+let private textOf (items: string list) : string =
+    "{\"f\":[" + (items |> List.map Jsonl.quote |> String.concat ",") + "]}"
+
+/// A committed step's canonical text, from the items of its source, its message and its boot.
+let private stepText (source: string list) (message: string list) (boot: string list) : string =
+    [ "step"; "1000"; "1"; String.replicate 16 "0"; "user"; "alice"; ""; "" ]
+    @ source
+    @ [ "" ]
+    @ message
+    @ boot
+    @ [ "committed"; "none" ]
+    |> textOf
+
+/// Apply one resumed boot that settles `settled` to a fold that holds `parked` parked.
+let private settling (parked: (int64 * int) list) (settled: Settled list) =
+    let witness = Log.witness journal () failing options noReveal
+
+    let boot =
+        Entry.Step {
+            Stamp = {
+                At = 2_000L
+                Sequence = 1_000_000L
+                Seed = 1UL
+            }
+            Author = Host
+            Source = EntrySource.Boot
+            Cause = None
+            Message = []
+            Boot = Some(EntryBoot.Resumed settled)
+            Outcome = EntryOutcome.Committed
+            Grant = None
+        }
+
+    witness.Apply boot {
+        Log.initial journal () with
+            Parked = Map.ofList parked
+    }
+
 let cases: Case list = [
     case
         "t1: a replay under an interpreter that fails if asked to perform, and no clock, reproduces the model, its ids and its times"
@@ -989,6 +1028,97 @@ let cases: Case list = [
             | Ok folded ->
                 expect "and it replays, the denial with it, to the restored model" (folded.Model = restored.Model)
             | Error(i, f) -> expect (sprintf "the whole log stopped at %d: %A" i f) false
+
+    case "a list's count below zero, or above what the entry has left, is refused at once, and the refusal names it"
+    <| fun expect ->
+        let none = [ "0" ]
+        let answered = [ "resumed"; "1"; "cancelled"; "1"; "some" ]
+
+        for n in [ -1; -100; Int32.MinValue; 1_000; Int32.MaxValue ] do
+            let count = string n
+
+            for where, text in
+                [
+                    "the message's fields", stepText [ "external" ] [ count ] [ "none" ]
+                    "a resource key's segments", stepText [ "resource"; count ] none [ "none" ]
+                    "a boot's settlements", stepText [ "boot" ] none [ "resumed"; count ]
+                    "a settlement's answer", stepText [ "boot" ] none (answered @ [ count ])
+                ] do
+                match EntryCodec.decode text with
+                | Ok _ -> expect (sprintf "%s: a count of %s is refused" where count) false
+                | Error e ->
+                    expect (sprintf "%s: the refusal names the count %s, and is %A" where count e) (contains count e)
+
+        expect
+            "the same text with a true count is read"
+            (match EntryCodec.decode (stepText [ "external" ] [ "1"; "p"; "="; "v" ] [ "none" ]) with
+             | Ok(Entry.Step e) -> e.Message = [ "p", Recorded.Clear "v" ]
+             | _ -> false)
+
+    case "an entry of 20,000 fields, key segments or settlements decodes in bounded stack space"
+    <| fun expect ->
+        let many = 20_000
+        let count = string many
+
+        let fields = [
+            for i in 1..many do
+                "p" + string i
+                "="
+                "v"
+        ]
+
+        for what, text in
+            [
+                "fields", stepText [ "external" ] (count :: fields) [ "none" ]
+                "key segments",
+                stepText
+                    ("resource" :: count :: List.collect (fun _ -> [ "="; "k" ]) [ 1..many ]
+                     @ [ "0" ]) [ "0" ] [ "none" ]
+                "settlements",
+                stepText
+                    [ "boot" ]
+                    [ "0" ]
+                    ("resumed"
+                     :: count
+                     :: List.collect (fun i -> [ "cancelled"; string i; "none" ]) [ 1..many ])
+                "an answer's fields",
+                stepText [ "boot" ] [ "0" ] ([ "resumed"; "1"; "cancelled"; "1"; "some"; count ] @ fields)
+            ] do
+            expect
+                (sprintf "%d %s read back to the same text" many what)
+                ((EntryCodec.decode text |> Result.map EntryCodec.encode) = Ok text)
+
+    case
+        "a resumed boot that cancels a step the log does not hold as parked is refused, and so is its second cancelling"
+    <| fun expect ->
+        let cancelled sequence = Settled.Cancelled(sequence, None)
+
+        let refused label sequence result =
+            match result with
+            | Error(ReplayFault.NotParked s) -> expect (sprintf "%s: the refusal names %d" label s) (s = sequence)
+            | Error other -> expect (sprintf "%s: refused as not parked, and not as %A" label other) false
+            | Ok _ -> expect (sprintf "%s: refused" label) false
+
+        refused "nothing parked" 7L (settling [] [ cancelled 7L ])
+        refused "another parked" 7L (settling [ 1L, 1 ] [ cancelled 7L ])
+        refused "cancelled twice" 1L (settling [ 1L, 1; 2L, 2 ] [ cancelled 1L; cancelled 1L ])
+
+        refused
+            "and before its answer is read"
+            7L
+            (settling [] [ Settled.Cancelled(7L, Some [ "case", Recorded.Clear "no such message" ]) ])
+
+        match settling [ 1L, 1; 2L, 2 ] [ cancelled 1L ] with
+        | Ok folded -> expect "a parked step is cancelled, and it alone" (folded.Parked = Map.ofList [ 2L, 2 ])
+        | Error f -> expect (sprintf "a parked step is cancelled, and not refused as %A" f) false
+
+    case "a resumed boot that settles 20,000 steps replays in bounded stack space"
+    <| fun expect ->
+        let parked = [ for i in 1..20_000 -> int64 i, i ]
+
+        match settling parked (parked |> List.map (fun (s, _) -> Settled.Cancelled(s, None))) with
+        | Ok folded -> expect "every one is settled" folded.Parked.IsEmpty
+        | Error f -> expect (sprintf "refused as %A" f) false
 ]
 
 #if !FABLE_COMPILER
@@ -1020,6 +1150,44 @@ let dotnetCases: Case list = [
             rand.NextBytes m
             use platform = new System.Security.Cryptography.HMACSHA256(k)
             expect (sprintf "length %d" n) (Hmac.sha256 k m = platform.ComputeHash m)
+
+    // .NET only: a thread's culture is .NET's, and Fable's integers have one spelling.
+    case "an entry's integers are written and read the same whatever the thread's culture"
+    <| fun expect ->
+        let entry =
+            Entry.Step {
+                Stamp = { At = -5L; Sequence = 3L; Seed = 9UL }
+                Author = Host
+                Source = EntrySource.Resource([ Recorded.Clear "ticker" ], -2)
+                Cause = Some -7L
+                Message = [ "n", Recorded.Clear "1" ]
+                Boot = None
+                Outcome = EntryOutcome.Parked -4
+                Grant = None
+            }
+
+        let text = EntryCodec.encode entry
+        let before = Globalization.CultureInfo.CurrentCulture
+
+        try
+            // The minus sign of most cultures that have one of their own, which .NET reads a hyphen for; the marked
+            // hyphens of the Arabic and the Hebrew cultures, and a sign of nobody's, for which it does not.
+            for sign in [ "\u2212"; "\u061c-"; "\u200e-"; "~" ] do
+                let culture =
+                    Globalization.CultureInfo.InvariantCulture.Clone() :?> Globalization.CultureInfo
+
+                culture.NumberFormat.NegativeSign <- sign
+                Globalization.CultureInfo.CurrentCulture <- culture
+                expect (sprintf "%A is in force" sign) ((-5L).ToString() = sign + "5")
+                expect (sprintf "under %A the text is the one written before" sign) (EntryCodec.encode entry = text)
+                let read = EntryCodec.decode text
+                expect (sprintf "under %A it reads back, and not as %A" sign read) (read = Ok entry)
+
+                expect
+                    (sprintf "%A is no sign of a canonical integer" sign)
+                    (Result.isError (EntryCodec.decode (text.Replace("\"-5\"", "\"" + sign + "5\""))))
+        finally
+            Globalization.CultureInfo.CurrentCulture <- before
 
     case "t3: the line store persists to a file on .NET and reads back verified"
     <| fun expect ->

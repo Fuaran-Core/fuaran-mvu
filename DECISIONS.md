@@ -3402,3 +3402,93 @@ session takes. So "a restored session has no values" is shown by a second sessio
 none of its values. That shows they are not in the log and not shared between sessions; it does not show a restore.
 
 Under Fable nothing is claimed (D36.9). The sources use what the rest of the package uses, and no leg compiles them.
+
+## D57 — A session log is read strictly, and a model's shape is read through its containers (2027-01-02)
+
+Phase 858. The entry codec trusted a count it read and the thread's culture; a replay let a restore cancel a step that
+was never waiting; and a hot reload compared two models' types by name where an array, a tuple or a map held them.
+
+### D57.1 — A list's count is checked before the list is read
+
+`EntryCodec.decode` refuses a count below zero, and one above the number of strings left, before it reads an item, and
+the message names the count. Every item takes at least one string, so the second check refuses nothing that could have
+been read, and a count of two thousand million costs nothing. The items are then read in a loop.
+
+Before, a count of -1 never met the zero that ended the recursion, and read past its list until something did not
+parse. A long list took a stack frame or more for each item: on .NET in Release the calls were turned into jumps, and
+in Debug and under Node 20,000 items overflowed. So the law for it says nothing when it is run on .NET in Release
+alone. What lost: **a limit on a list's length**. The log is the host's own, and its entries are as long as its
+messages.
+
+`Log.witness` settles a boot's list with the same recursion, and had the same overflow one step later, so an entry that
+decoded could still not be replayed. It is a loop too.
+
+### D57.2 — Integers are read under the invariant culture
+
+F#'s `string` writes an integer the same under every culture. `TryParse` without a culture reads it under the thread's.
+.NET forgives a culture whose minus sign is another dash (U+2212, the Nordic ones), and does not forgive one with a
+direction mark before its hyphen, which the Arabic and the Hebrew cultures have. An entry with a negative integer
+was then refused. The sequences and times of an ordinary log are not negative, so it took a clock before 1970 or a
+damaged entry to see it. Fable has no cultures, and refuses to compile the call with one, so there it is made without.
+
+### D57.3 — A step cancelled by a restore must have been waiting
+
+A resumed boot settles three things. Sending an effect again and interrupting one both asked whether the effect was
+outstanding, and answered `ReplayFault.NotOutstanding` when it was not. Cancelling a parked step asked nothing. It now
+asks, before it reads the component's answer, as the other two do, and answers `ReplayFault.NotParked` with the step's
+sequence. Each settlement is checked against what the ones before it left, so a second cancelling of one step is
+refused.
+
+**It is a new case, and so a breaking one.** What lost: **`NotOutstanding` with the step's sequence and some position**.
+It is additive, and it says a thing that is not so: no effect is meant, and a host that reads the two numbers would look
+for one. The 0.7.0 draft is breaking already.
+
+`Log.restore` cancels what the fold holds as parked, once each, so no log this package wrote is refused.
+
+### D57.4 — The `DEBUG` guard on hot reload stays
+
+The phase was written to remove the guard, on the ground that a package compiled from source by a consumer's Fable
+never sees `DEBUG`. It does: `fable watch`, the development server, defines it for the packages it compiles as for the
+application. A project that takes the published 0.6.0 and runs under `dotnet fable watch` has hot reload on. Where it
+is off, nothing is registered and nothing is carried, so there is no model to mismatch. And D29.7 decided that a
+production bundle carries none of this code, which the gate checks. What lost: **`shapeOf` outside the guard and the
+rest within it**. It would put reflection over every model's type in a production bundle, to answer a question that
+only the guarded code asks.
+
+### D57.5 — What a shape reads, and what it does not see
+
+A shape is the type's name, then an array's element type, a generic type's arguments, a record's fields and a union's
+cases with theirs, each type in turn. A tuple, a list, an option, a set, a map and a function are generic types, so one
+rule reads all of them, on both hosts.
+
+**A type is read where it is first met, and named wherever it is met again.** That ends a type that refers to itself and
+two that refer to each other, and it keeps the cost to one reading of each type, however many ways lead to it. The
+depth limit of six is gone: it hid whatever was edited below it. What lost: **a set of the types on the way down only**,
+as before. It ends the same recursions, and without the depth limit it reads a type once for each way to it.
+
+**The set holds a name built here, and not `FullName`.** Under Fable an anonymous record's `FullName` is empty, so two of
+them would be one type, and the second would never be read. Its name here is its fields.
+
+**One limit remains.** `Nest<'a> = Flat of 'a | Deeper of Nest<'a * 'a>` is a new type at every level, and no set ends it.
+So below four instantiations of one generic type, a fifth is named and its arguments are read, and its definition is
+not read again. By then the definition has been read with four arguments.
+
+What a shape does not see, so that an edit to it carries the old model:
+
+- **What is inside a type that is neither a record nor a union:** a class's or an interface's members, and an enum's
+  names and values.
+- **On .NET, a record or a union whose representation is private**, which reflection answers as a class. Under Fable it
+  is read.
+- **What the compiled program does not hold:** a unit of measure, and under Fable the difference between a tuple and a
+  struct tuple.
+- **A change of meaning** in a field that keeps its name and its type.
+- **Below the limit,** whether a field of a generic type is its first argument or its second, where all four
+  instantiations read were given the same type for both.
+
+### D57.6 — What is claimed
+
+The laws are in `SessionLaws.fs` and `ReactLaws.fs`, and each was seen red on the unchanged code: the codec's and the
+replay's on .NET and under Node, the two long lists as an overflow in Debug and under Node, the culture's on .NET, and
+the shape's on both hosts. They are tests, and nothing is proved. A shape is compared across two modules that hold the
+same types before and after an edit, with the module's name taken out, because one program cannot hold two builds of one
+type.

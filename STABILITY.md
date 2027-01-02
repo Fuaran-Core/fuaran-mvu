@@ -268,6 +268,39 @@ record adds the field:
 
 To use it, call `ReceiveTraced` with the request's value, bounded in length where the request is read.
 
+### `Fuaran.MVU.Session` — a log is read and replayed more strictly (Phase 858, `DECISIONS.md` D57) — breaking
+
+- **New case: `ReplayFault.NotParked of sequence: int64`**, declared last. A resumed boot that cancels a step the log
+  does not hold as parked stops the replay there, as one that settles an effect that is not outstanding already did. A
+  step cancelled twice in one boot is refused at the second. In 0.6.0 both were accepted in silence. This is what
+  makes the change breaking: a match over `ReplayFault` that names every case does not compile under
+  warnings-as-errors without the new one. No log this package writes is refused by it.
+- **`EntryCodec.decode` refuses a list's count at once** when it is below zero or above the number of items left, and
+  the message names the count. In 0.6.0 such a count ended in a message about a later item.
+- **A long entry is read and replayed in bounded stack space.** In 0.6.0 an entry of 20,000 fields, or a boot of 20,000
+  settlements, overflowed the stack under Node and in a Debug build on .NET.
+- **`EntryCodec.decode` reads its integers under the invariant culture.** In 0.6.0 an entry with a negative integer was
+  refused on .NET under a culture whose minus sign carries a direction mark, as the Arabic and the Hebrew ones do.
+- **Unchanged:** every other signature, the canonical form, and what `encode` writes.
+- **Claim level: tested** (`session-log-read-strictly` in `proofs.json`), on .NET and under Fable; the culture on .NET.
+
+**What a consumer does.** A match over `ReplayFault` that names every case adds the new one:
+
+```fsharp
+| ReplayFault.NotParked sequence -> sprintf "a restore cancelled step %d, which was not waiting" sequence
+```
+
+### `Fuaran.MVU.React` — hot reload sees an edit inside a container (Phase 858, `DECISIONS.md` D57) — behavioural
+
+- **`HotReload.shapeOf` reads an array's elements, a generic type's arguments and a type at any depth.** In 0.6.0 it
+  stopped at the name of an array, a tuple and a map, under Fable at an option's and a list's too, and at the seventh
+  level. A model edited there kept its shape, and the old model was carried into the new `update`.
+- **A reload that carried a model across such an edit now starts fresh.** Nothing else a consumer sees changes, and
+  there is nothing to do.
+- **Unchanged:** the signature, and that hot reload is compiled only under `DEBUG` (D29.7), which `fable watch` defines.
+  Elsewhere `shapeOf` still answers the empty string. The text of a shape is not a format: it is compared, never kept.
+- **Claim level: tested**, on .NET and under Fable in Debug (`ReactLaws.fs`).
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never

@@ -1212,6 +1212,23 @@
       }
     },
     {
+      "id": "session-log-read-strictly",
+      "level": "tested",
+      "statement": "An entry of the session log is refused at once, with a message that names the count, when a list in it (the message's fields, a resource key's segments, a boot's settlements, a settlement's answer) gives a count below zero or above what the entry has left. An entry of 20,000 of each, and the replay of a boot that settles 20,000 steps, take bounded stack space. A resumed boot that cancels a step the log does not hold as parked stops the replay at ReplayFault.NotParked with the step's sequence, before its answer is read, and so does a second cancelling of one step. Pass on .NET and under Fable, from one list run on both hosts. On .NET, an entry's integers are written and read the same under a culture with a minus sign of its own.",
+      "boundary": "Tests over chosen inputs. The two long lists say nothing when run on .NET in Release, where the recursion they guard against was compiled to a loop: they were seen to overflow in Debug and under Node, which the gate runs. Fable has no cultures.",
+      "phase": "fuaran-core#858",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "a list's count below zero, or above what the entry has left, is refused at once, and the refusal names it",
+          "an entry of 20,000 fields, key segments or settlements decodes in bounded stack space",
+          "a resumed boot that cancels a step the log does not hold as parked is refused, and so is its second cancelling",
+          "a resumed boot that settles 20,000 steps replays in bounded stack space",
+          "an entry's integers are written and read the same whatever the thread's culture"
+        ]
+      }
+    },
+    {
       "id": "description-throw-refuses-step",
       "level": "tested",
       "statement": "A throw from the interpreter while it describes a step, from its Effect or from its Resource for a start, refuses that step whole: the model is unmoved, nothing of the step is performed or started, and the refusal (Refusal.DescriptionThrew) is held, recorded, reported and told to the interpreter once. An envelope queued behind it runs in the same drain, which renders once. A dispatch, the boot and an approval take the same path, the approval with its grant on the record and spent; a preview answers a denial and records nothing. A resource that throws in its start, after the step committed, is held and reported as lost, and refuses nothing.",

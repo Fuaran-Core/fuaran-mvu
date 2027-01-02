@@ -273,17 +273,37 @@ module EntryCodec =
             else
                 Error "the entry ended early"
 
-        member _.AtEnd = at = items.Length
+        /// How many items are left to read.
+        member _.Left = items.Length - at
 
-    let private int64Of (s: string) : Result<int64, string> =
-        match System.Int64.TryParse s with
-        | true, v when string v = s -> Ok v
+    // Read under the invariant culture, as `string` writes: a thread's culture may have a minus sign of its own. Fable
+    // has one spelling, and refuses to be handed a culture.
+#if FABLE_COMPILER
+    let private tryInt64 (s: string) = System.Int64.TryParse s
+    let private tryInt (s: string) = System.Int32.TryParse s
+#else
+    let private tryInt64 (s: string) =
+        System.Int64.TryParse(
+            s,
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+
+    let private tryInt (s: string) =
+        System.Int32.TryParse(
+            s,
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+#endif
+
+    let private canonical (read: string -> bool * 'n) (text: 'n -> string) (s: string) : Result<'n, string> =
+        match read s with
+        | true, v when text v = s -> Ok v
         | _ -> Error("not a canonical integer: " + s)
 
-    let private intOf (s: string) : Result<int, string> =
-        match System.Int32.TryParse s with
-        | true, v when string v = s -> Ok v
-        | _ -> Error("not a canonical integer: " + s)
+    let private int64Of = canonical tryInt64 string
+    let private intOf = canonical tryInt string
 
     type private ResultBuilder() =
         member _.Bind(r: Result<'a, string>, f: 'a -> Result<'b, string>) : Result<'b, string> = Result.bind f r
@@ -292,11 +312,31 @@ module EntryCodec =
 
     let private result = ResultBuilder()
 
-    let rec private many (n: int) (read: unit -> Result<'a, string>) (acc: 'a list) : Result<'a list, string> =
-        if n = 0 then
-            Ok(List.rev acc)
+    /// The `n` items of a list, read in a loop: `n` is the text's to say, so the stack may not grow with it.
+    /// Every item takes at least one string, so a count of more than are left is refused before any is read.
+    let private many (c: Cursor) (n: int) (read: unit -> Result<'a, string>) : Result<'a list, string> =
+        if n < 0 then
+            Error("not a count of a list's items: " + string n)
+        elif n > c.Left then
+            Error(
+                "the entry ended early: a list of "
+                + string n
+                + ", and "
+                + string c.Left
+                + " left"
+            )
         else
-            read () |> Result.bind (fun x -> many (n - 1) read (x :: acc))
+            let items = ResizeArray<'a>()
+            let mutable fault = None
+
+            while fault.IsNone && items.Count < n do
+                match read () with
+                | Ok item -> items.Add item
+                | Error e -> fault <- Some e
+
+            match fault with
+            | None -> Ok(List.ofSeq items)
+            | Some e -> Error e
 
     let private decodeFrom (c: Cursor) : Result<Entry, string> =
         let next () = c.Next()
@@ -339,14 +379,11 @@ module EntryCodec =
             let! n = count ()
 
             return!
-                many
-                    n
-                    (fun () -> result {
-                        let! path = next ()
-                        let! r = recorded ()
-                        return path, r
-                    })
-                    []
+                many c n (fun () -> result {
+                    let! path = next ()
+                    let! r = recorded ()
+                    return path, r
+                })
         }
 
         let answer () = result {
@@ -391,7 +428,7 @@ module EntryCodec =
                 return EntrySource.Answer(k, e)
             | "resource" ->
                 let! n = count ()
-                let! key = many n recorded []
+                let! key = many c n recorded
                 let! instance = count ()
                 return EntrySource.Resource(key, instance)
             | "runtime" -> return EntrySource.Runtime
@@ -407,7 +444,7 @@ module EntryCodec =
             | "init" -> return Some EntryBoot.Init
             | "resumed" ->
                 let! n = count ()
-                let! settled = many n settlement []
+                let! settled = many c n settlement
                 return Some(EntryBoot.Resumed settled)
             | t -> return! Error("not a boot: " + t)
         }
@@ -508,6 +545,6 @@ module EntryCodec =
             let cursor = Cursor(Array.ofList items)
 
             match decodeFrom cursor with
-            | Ok entry when cursor.AtEnd -> Ok entry
+            | Ok entry when cursor.Left = 0 -> Ok entry
             | Ok _ -> Error "the entry has items left over"
             | Error e -> Error e

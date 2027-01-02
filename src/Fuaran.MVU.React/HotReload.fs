@@ -49,36 +49,89 @@ module HotReload =
         Dictionary<string, unit -> Carried>()
 #endif
 
-    /// The shape of a model's type: its name, and for a record its fields, for a union its cases with their fields,
-    /// each field's type in turn (to a fixed depth, a recursive type cut at its name). Two builds whose model types
-    /// have one shape can carry a model from one to the other.
+    // How many instantiations of one generic type are read on the way down to another of it. Every level of
+    // `Nest<'a> = Deeper of Nest<'a * 'a>` is a new one, so only a limit ends it; by the second instantiation its
+    // definition has been read with two arguments, and a further one differs in its arguments, which are still read.
+    let private instantiations = 4
+
+    /// The shape of a model's type: its name, then its element type if it is an array, its arguments if it is generic
+    /// (a tuple, a list, an option and a map are), its fields if it is a record and its cases with their fields if it
+    /// is a union, each type in turn. A type is read where it is first met and named wherever it is met again, which
+    /// ends a type that refers to itself and reads each type once. Two builds whose model types have one shape can
+    /// carry a model from one to the other. What a shape does not see is in DECISIONS.md D57.5.
     let shapeOf (t: Type) : string =
-        let rec shape (depth: int) (seen: string list) (t: Type) : string =
+        let after (c: string) (s: string) = s.Substring(s.LastIndexOf c)
+
+        // The name without its arguments, which both hosts write after a bracket, each in its own way.
+        let baseOf (t: Type) =
             let name = t.FullName
 
-            if depth > 6 || List.contains name seen then
-                name
-            elif FSharpType.IsRecord t then
-                let fields =
-                    FSharpType.GetRecordFields t
-                    |> Array.map (fun f -> f.Name + ":" + shape (depth + 1) (name :: seen) f.PropertyType)
+            match name.IndexOf "[" with
+            | -1 -> name
+            | i -> name.Substring(0, i)
 
-                name + "{" + String.Join(";", fields) + "}"
-            elif FSharpType.IsUnion t then
-                let cases =
-                    FSharpType.GetUnionCases t
-                    |> Array.map (fun c ->
-                        let fields =
-                            c.GetFields()
-                            |> Array.map (fun f -> f.Name + ":" + shape (depth + 1) (name :: seen) f.PropertyType)
+        let fieldsOf (each: Type -> string) (fields: Reflection.PropertyInfo[]) =
+            fields
+            |> Array.map (fun f -> f.Name + ":" + each f.PropertyType)
+            |> String.concat ";"
 
-                        c.Name + "(" + String.Join(";", fields) + ")")
-
-                name + "<" + String.Join("|", cases) + ">"
+        let argumentsOf (each: Type -> string) (t: Type) =
+            if t.IsGenericType then
+                "[" + (t.GetGenericArguments() |> Array.map each |> String.concat ",") + "]"
             else
-                name
+                ""
 
-        shape 0 [] t
+        // What tells a type from every other. An anonymous record has no name under Fable, so its fields are its name.
+        let rec nameOf (t: Type) : string =
+            if t.IsArray then
+                nameOf (t.GetElementType()) + after "[" t.Name
+            elif t.FullName = "" then
+                "{" + fieldsOf nameOf (FSharpType.GetRecordFields t) + "}"
+            else
+                baseOf t + argumentsOf nameOf t
+
+        let met = HashSet<string>()
+
+        let rec shape (above: string list) (t: Type) : string =
+            let name = nameOf t
+
+            if met.Contains name then
+                name
+            elif t.IsArray then
+                met.Add name |> ignore
+                shape above (t.GetElementType()) + after "[" t.Name
+            else
+                let definition = baseOf t
+
+                let above, readable =
+                    if t.IsGenericType then
+                        let read = above |> List.filter ((=) definition) |> List.length
+                        definition :: above, read < instantiations
+                    else
+                        above, true
+
+                // One that is not read here is still to be read if it is met higher up.
+                if readable then
+                    met.Add name |> ignore
+
+                let arguments = argumentsOf (shape above) t
+
+                let body =
+                    if not readable then
+                        ""
+                    elif FSharpType.IsRecord t then
+                        "{" + fieldsOf (shape above) (FSharpType.GetRecordFields t) + "}"
+                    elif FSharpType.IsUnion t then
+                        FSharpType.GetUnionCases t
+                        |> Array.map (fun c -> c.Name + "(" + fieldsOf (shape above) (c.GetFields()) + ")")
+                        |> String.concat "|"
+                        |> sprintf "<%s>"
+                    else
+                        ""
+
+                definition + arguments + body
+
+        shape [] t
 
     /// Take the instance registered under `key`: unmount it and answer what it carried, or `None` if nothing is
     /// registered.

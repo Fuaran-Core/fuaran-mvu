@@ -268,6 +268,8 @@ type ReplayFault =
     | UpdateThrew of sequence: int64 * message: string
     /// A resumed boot settles an effect the log does not hold as outstanding.
     | NotOutstanding of cause: int64 * effect: int
+    /// A resumed boot cancels a step the log does not hold as parked: one it never parked, or one already resolved.
+    | NotParked of sequence: int64
 
 /// What a restore does with what was in flight (DECISIONS.md D28.5).
 type RestoreOptions<'msg, 'effect> = {
@@ -383,6 +385,7 @@ module Log =
                                 Chain.continueFrom comp.Update e.Stamp unbounded 0 state.Model (snd (comp.Init flags))
                             )
                         | Some(EntryBoot.Resumed settled) ->
+                            // In tail position throughout: a boot may settle more than a stack holds.
                             let rec settle (i: int) (st: Folded<'model, 'effect>) acc items =
                                 match items with
                                 | [] -> Ok(st, List.rev acc)
@@ -404,27 +407,28 @@ module Log =
                                         if not (Map.containsKey (cause, effect) st.Outstanding) then
                                             Error(ReplayFault.NotOutstanding(cause, effect))
                                         else
-                                            answer a
-                                            |> Result.bind (fun steps ->
-                                                settle
-                                                    (i + 1)
-                                                    {
-                                                        st with
-                                                            Outstanding = Map.remove (cause, effect) st.Outstanding
-                                                    }
-                                                    (List.rev steps @ acc)
-                                                    rest)
+                                            match answer a with
+                                            | Error fault -> Error fault
+                                            | Ok steps ->
+                                                let st = {
+                                                    st with
+                                                        Outstanding = Map.remove (cause, effect) st.Outstanding
+                                                }
+
+                                                settle (i + 1) st (steps @ acc) rest
                                     | Settled.Cancelled(parked, a) ->
-                                        answer a
-                                        |> Result.bind (fun steps ->
-                                            settle
-                                                (i + 1)
-                                                {
+                                        if not (Map.containsKey parked st.Parked) then
+                                            Error(ReplayFault.NotParked parked)
+                                        else
+                                            match answer a with
+                                            | Error fault -> Error fault
+                                            | Ok steps ->
+                                                let st = {
                                                     st with
                                                         Parked = Map.remove parked st.Parked
                                                 }
-                                                (List.rev steps @ acc)
-                                                rest)
+
+                                                settle (i + 1) st (steps @ acc) rest
 
                             let resent =
                                 settled
