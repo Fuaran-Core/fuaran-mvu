@@ -180,3 +180,21 @@ module Interpreter =
     /// A kind by its id.
     let tryKind (id: string) (interpreter: Interpreter<'msg, 'effect, 'resource>) : EffectKind option =
         interpreter.Kinds |> List.tryFind (fun k -> k.Id = id)
+
+    /// A list of kinds by id, read once into an index: what `tryKind` answers, the first of two kinds with one id
+    /// included, for a caller that asks at every step.
+    let internal indexKinds (kinds: EffectKind list) : string -> EffectKind option =
+        let byId = Collections.Generic.Dictionary<string, EffectKind option>()
+
+        for kind in kinds do
+            // A dictionary takes no null for a key.
+            if not (isNull kind.Id || byId.ContainsKey kind.Id) then
+                byId.Add(kind.Id, Some kind)
+
+        fun id ->
+            if isNull id then
+                kinds |> List.tryFind (fun k -> isNull k.Id)
+            else
+                match byId.TryGetValue id with
+                | true, kind -> kind
+                | _ -> None

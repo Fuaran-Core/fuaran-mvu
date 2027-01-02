@@ -222,6 +222,8 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         if host.Fuel.Drain < 1 then
             invalidArg "host" (sprintf "Fuel.Drain is at least 1; it is %d" host.Fuel.Drain)
 
+    // Asked at every effect, start and answer.
+    let kindOf = Interpreter.indexKinds interpreter.Kinds
     let initModel, initSteps = boot
     let resent = Array.ofList bootPlacements
     let mutable model = initModel
@@ -312,7 +314,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
 
     /// The author of a kind's answers (rule 2).
     let authorOf (kind: string) =
-        match Interpreter.tryKind kind interpreter with
+        match kindOf kind with
         | Some k ->
             match k.Answers with
             | FirstParty -> Host
@@ -323,7 +325,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     /// Whether the kind `kind` declares `reply` among its `Replies`; the refusal when it does not. A kind the
     /// interpreter does not register declares nothing.
     let undeclared (kind: string) (reply: string) : NotAccepted option =
-        match Interpreter.tryKind kind interpreter with
+        match kindOf kind with
         | Some k when List.contains reply k.Replies -> None
         | _ -> Some(ReplyUndeclared(kind, reply))
 
@@ -574,8 +576,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 Grant = None
             }
 
-            let unregistered (invocation: Invocation) =
-                (Interpreter.tryKind invocation.Kind interpreter).IsNone
+            let unregistered (invocation: Invocation) = (kindOf invocation.Kind).IsNone
 
             match Proposal.invocations proposal |> List.tryFind unregistered with
             | Some invocation -> Error(Unregistered invocation.Kind)

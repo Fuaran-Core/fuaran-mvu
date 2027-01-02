@@ -1284,6 +1284,27 @@ let cases: Case list = [
                 printed
                 "CommitmentKey(held by the host) CommitmentKey(held by the host)"
 
+    case
+        "a replay reads a kind registered twice as the first registered, so an effect of it is owed an answer or is not"
+    <| fun expect ->
+        let runtime, session, _ = start options (Store.inMemory ())
+        runtime.Dispatch(Add "x", User "alice") |> ignore
+
+        let owed (registered: EffectKind list) =
+            let interpreter = { failing with Kinds = registered }
+
+            match Log.replay journal () interpreter options noReveal (records session) with
+            | Ok folded -> folded.Outstanding |> Map.toList |> List.map snd
+            | Error(_, fault) -> failwithf "%A" fault
+
+        let id = (List.head runtime.Model.Notes) |> fun (id, _, _) -> id
+        let save, ping, note = Save(id, "x"), Ping 0, Note "x"
+        let twice = [ kind "save" Shape.Signal; kind "ping" Shape.Call; kind "note" Shape.Call ]
+        same expect "as registered" (owed kinds) [ save; ping ]
+        same expect "registered again behind" (owed (kinds @ twice)) [ save; ping ]
+        same expect "and before" (owed (twice @ kinds)) [ ping; note ]
+        same expect "and not at all" (owed []) []
+
     case "a session of 3,000 steps under commitments ends at the head it always did, and replays"
     <| fun expect ->
         let vault = Dictionary<string, string>()

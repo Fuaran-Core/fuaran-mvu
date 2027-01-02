@@ -127,12 +127,12 @@ module Gate =
             else
                 PolicyDecision.Allow
 
+    let private registeredClasses (kind: EffectKind option) : Set<string> =
+        kind |> Option.map (fun k -> k.Classes) |> Option.defaultValue Set.empty
+
     /// The classes a kind was registered with; none for a kind the gate does not hold.
     let classesOf (kinds: EffectKind list) (kind: string) : Set<string> =
-        kinds
-        |> List.tryFind (fun k -> k.Id = kind)
-        |> Option.map (fun k -> k.Classes)
-        |> Option.defaultValue Set.empty
+        kinds |> List.tryFind (fun k -> k.Id = kind) |> registeredClasses
 
     /// Whether a kind is registered with one of `classes`, `registered` answering the classes of a kind.
     let private carries (registered: string -> Set<string>) (classes: Set<string>) (kind: string) : bool =
@@ -250,12 +250,11 @@ module Gate =
         RegistryOf: Principal -> CapabilityRegistry<DecisionContext>
     }
 
-    /// A gate's reading, whose `RegistryOf` answers what `registryOf` does (DECISIONS.md D58). The host is asked for the
+    /// A gate's reading, `registered` answering what `classesOf` does over its kinds, whose `RegistryOf` answers what `registryOf` does (DECISIONS.md D58). The host is asked for the
     /// principal's restrictions every time, so one it changes decides the next step. Only the registry built from the
     /// list it answers is kept, and it is answered again for that same list, by reference: a registry is a function of
     /// the gate and the list, and of no principal. At most `KeptRegistries` are kept, the newest.
-    let private readingOf (gate: Gate<'effect, 'resource>) : Reading =
-        let registered = classesOf gate.Kinds
+    let private readingUnder (registered: string -> Set<string>) (gate: Gate<'effect, 'resource>) : Reading =
         // Replaced whole, never written in place: two threads deciding at once cost a registry built twice, no more.
         let kept = ref List.empty<Restriction list * CapabilityRegistry<DecisionContext>>
 
@@ -315,6 +314,10 @@ module Gate =
                     Proposal.invocations proposal
                     |> List.map (fun invocation -> invocation.Kind, bindings invocation)
         }
+
+    /// The reading of one decision: it asks for the classes of few kinds, and an index of them all would cost more.
+    let private readingOf (gate: Gate<'effect, 'resource>) : Reading =
+        readingUnder (classesOf gate.Kinds) gate
 
     let private contextOf (gate: Gate<'effect, 'resource>) (proposal: Proposal<'effect, 'resource>) : DecisionContext = {
         Actor = proposal.Author
@@ -536,10 +539,14 @@ module Gate =
         fun proposal -> decideWith (readingOf gate) gate ceilings proposal
 
     /// The runtime's `Decide` through Core: `decideFor` through the author's registry, and with a grant presented
-    /// the approver's too. The function it answers keeps the registries it builds (DECISIONS.md D58), so a host applies
+    /// the approver's too. The function it answers keeps the registries it builds (DECISIONS.md D58) and an index of the kinds, so a host applies
     /// it to its gate once and decides every step through what it was given.
     let decide (gate: Gate<'effect, 'resource>) : Decide<'effect, 'resource> =
-        let reading = readingOf gate
+        // Made at the first question: a gate with no restriction by class never asks it.
+        let kinds = lazy (Interpreter.indexKinds gate.Kinds)
+
+        let reading = readingUnder (fun kind -> registeredClasses (kinds.Value kind)) gate
+
         fun proposal -> decideWith reading gate [] proposal
 
     /// The mount check (DECISIONS.md D27.7): the host covers every kind the component can ask for — every kind

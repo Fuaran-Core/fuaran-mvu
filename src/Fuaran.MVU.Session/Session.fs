@@ -299,13 +299,18 @@ module Log =
         }
 
     /// Whether an effect is of a call-shaped kind: one answer is owed. Reads the interpreter's description of the
-    /// effect (its invocation's kind) and never asks it to perform.
-    let private owesAnswer (interpreter: Interpreter<'msg, 'effect, 'resource>) (effect: 'effect) : bool =
-        let kind = (interpreter.Effect effect).Invocation.Kind
+    /// effect (its invocation's kind) and never asks it to perform. Applied to the interpreter once per replay, which
+    /// reads the kinds then and not at each effect; the first of two kinds with one id is the kind.
+    let private owesAnswer (interpreter: Interpreter<'msg, 'effect, 'resource>) : 'effect -> bool =
+        let calls =
+            Collections.Generic.HashSet<string>(
+                interpreter.Kinds
+                |> List.distinctBy (fun kind -> kind.Id)
+                |> List.filter (fun kind -> kind.Shape = Call)
+                |> List.map (fun kind -> kind.Id)
+            )
 
-        match Interpreter.tryKind kind interpreter with
-        | Some k -> k.Shape = Call
-        | None -> false
+        fun effect -> calls.Contains (interpreter.Effect effect).Invocation.Kind
 
     /// The component as a stream witness (DECISIONS.md D28.4): the op is a recorded step, the state is the model
     /// (with what restore needs), and apply is `update` under the step's recorded stamp, for a step the runtime
@@ -319,6 +324,8 @@ module Log =
         (options: SessionOptions<'msg>)
         (reveal: WithheldField -> string option)
         : StreamWitness<Entry, Folded<'model, 'effect>, ReplayFault> =
+
+        let owed = owesAnswer interpreter
 
         let read (sequence: int64) (pathOf: string -> string) (fields: (string * Recorded) list) =
             let rec go acc fs =
@@ -458,7 +465,7 @@ module Log =
                                 |> List.skip resent
                                 |> List.fold
                                     (fun acc (position, effect) ->
-                                        if owesAnswer interpreter effect then
+                                        if owed effect then
                                             Map.add (sequence, position) effect acc
                                         else
                                             acc)
