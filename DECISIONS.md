@@ -3138,3 +3138,89 @@ What lost, for the whole:
 
 `Threads`, `Refusal` and `Notice` are closed unions, and `Run` answers another type, so the change is breaking. It rides
 the 0.7.0 draft, which is breaking already.
+
+## D56 — A step's `traceparent` is found through the cause the runtime already records (2027-01-01)
+
+A server wants to say which request caused a step, and a performer wants to send that request's `traceparent` on the
+call it makes. Phase 988 gives the remote session both, and changes no type of the runtime.
+
+**What was true.** Every accepted envelope holds the number of the step that caused it, a performer is handed the number
+of the step that emitted its effect (D35), and the host is handed a record of every step. So a step's request is the one
+at the root of its chain of causes, and no value has to travel with the step. A record is what a replay reads and what
+the theorems are about, and a value that changes no decision does not belong in it.
+
+Three things the phase assumed were not so:
+
+- **A resource's event has no cause.** The runtime accepts it with none.
+- **A step is not always recorded in the delivery that caused it.** A yield leaves accepted messages for a later
+  delivery, an effect answers when it answers, and a parked step is decided when somebody approves it.
+- **A refused step is reported before it is recorded**, so a host that logs refusals would have asked too early.
+
+### D56.1 — The value goes with the message, and never with the moment
+
+The session hands each message its own delivery's value as it dispatches it, and keeps the value under the number the
+message takes. When the step is decided, a message from outside is given its own, and any other step its cause's. There
+is no "value of the delivery being run" anywhere. So a message a yield left behind is not given the value of the
+delivery that ran it; a delivery made inside another has nothing to put back, whether it returns or throws; and a
+resource's event, or a host's call, cannot pick up the value of a client's call it happened to arrive in.
+
+What lost: **a variable holding the current delivery's value**, set as a delivery begins and restored as it ends. It is
+shorter, and wrong in each of those cases. Three laws fail on it.
+
+**Every message from outside passes one function**, the host's `SessionRuntime.Dispatch` included, because a message that
+is refused leaves its value under a number that the next message takes. That one replaces it, or clears it.
+
+### D56.2 — What has no value
+
+**A step started by a resource's event has none**, and nor has what it causes. This was ruled on 2027-01-01. What lost:
+**the value of the call that started the resource**. A subscription opened by a page's first request emits for as long as
+the page is open, and every step of it would name that request.
+
+**A step the host dispatches has none**, inside a client's call too. The host's call is not the client's, the two are
+different sources (D54.1), and the host knows which it meant. A host that has a value for its own dispatch cannot give
+it: nobody has asked for that, and a member can be added.
+
+**A step the host approves keeps the value it had.** It is the client's step, and is recorded again under the same
+number.
+
+### D56.3 — The table, and its bound
+
+`Remote.Traces` is how many steps' values are held, 64 by default, and the oldest goes first. A step that has no value
+takes no place, so a resource that emits all day pushes nothing out, and a host that uses none of this holds nothing.
+When a step has gone from the table, what it causes afterwards has no value. What lost: **keeping the value with each
+effect in flight**, which would outlast the table. What is held would then be bounded by the effects in flight, which
+nothing bounds, and the setting would not say what it says.
+
+The values of accepted messages are held apart until their steps are decided, so that a small bound does not drop the
+value of a step that has not run. They are bounded by the runtime's queue. A step whose host code throws is never
+decided, so the oldest beyond that bound is dropped.
+
+**The bound is a field of `Remote`**, where every other bound of the session is, so the change is breaking: a record
+gained a field. The phase was written as additive. What lost: **an overload of `Session.Open` that takes it**, which is
+additive, and leaves one of the session's bounds in a different place from the rest for good. The 0.7.0 draft is
+breaking already.
+
+The value is a string nobody here reads. Its length is the host's to bound, where it reads the request.
+
+### D56.4 — Asking
+
+`Session.TraceparentOf` takes a step's number, which a host and a performer both have. It is known before the host's
+`Report` of a refusal or its `Record` is called, and before the step's effects are performed. The first `Decide` of a
+step runs before that, and is answered `None`. The table is one immutable map, replaced whole, so a reader on another
+thread never sees one half changed; otherwise it is answered as D54.6 says of the session's other members.
+
+**`ReceiveTraced` is a member of its own.** An overload of `Receive` would have made `session.Receive`, passed as a
+function, ambiguous in places that compile today. `Call` would have been the wrong place: it is what the client wrote,
+and the value is the request's.
+
+### D56.5 — What is claimed, and what is not
+
+The laws are in `RemoteTests.fs`, on .NET, and each that does not need two threads runs under all three choices of
+`Threads`. Each was seen red with both members doing nothing, and again with one rule broken at a time. They are tests,
+and nothing is proved. The same run with a value and without one writes the same bytes to a session log.
+
+A remote session cannot be restored: `Session.Run` always boots, and `Runtime.Resume` answers a runtime, which no
+session takes. So "a restored session has no values" is shown by a second session that continues the first's log and has
+none of its values. That shows they are not in the log and not shared between sessions; it does not show a restore.
+
+Under Fable nothing is claimed (D36.9). The sources use what the rest of the package uses, and no leg compiles them.

@@ -437,6 +437,45 @@ What it must not do:
 A host that already gives each session one thread at a time, a mailbox say, sets `Threads = Threads.Serialised` and pays
 for no queue. `Threads.Checked` is that premise checked: a second thread is refused with an exception.
 
+#### Which request caused a step
+
+A server that traces its requests has a `traceparent` for the one that carried a client's call. Hand it over with the
+call, and the session says which request caused a step, to the host and to its performers
+([DECISIONS.md](DECISIONS.md) D56):
+
+```fsharp
+session.ReceiveTraced(call, traceparent)            // a `string option`: what the request carried, if anything
+
+let host =
+    { host with
+        Record = fun record ->
+            store.Write(record, session.TraceparentOf(StepOf.sequence record.Of)) }
+
+// in the performer of a call to another service
+Perform = fun placement -> Reply(fun deliver -> api.Send(request, session.TraceparentOf placement.Sequence, deliver "sent"))
+```
+
+Every step the call causes reports its value: the steps of its messages, those of their effects' answers, and so on,
+whichever delivery they are run in and however late. The `Record` and `Report` hooks and a performer can ask from inside
+the step, and a host from any thread afterwards. The decision (`Decide`) cannot: a step has no value until it is decided.
+
+These steps have none, and `TraceparentOf` answers `None`:
+
+- **A step started by a resource's event**, and everything it goes on to cause. The runtime records no cause for an
+  event. One that arrives while a client's call is being run is not given that call's value.
+- **A step the host dispatches** (`SessionRuntime.Dispatch`), from inside a client's call too, and the boot. A step the
+  host approves keeps the value of the call that made it.
+- **A step past the bound.** `Remote.Traces` is how many steps' values are held, 64 as `Remote.create` makes it. Only a
+  step that has a value takes a place. Beyond the bound the oldest goes, and so does the value of what that step causes
+  afterwards: an answer that comes later, or a parked step approved later, has none. Raise it where effects are slow and
+  steps are many; zero holds none.
+- **A step of another session.** The values are in this session's memory and nowhere else. The session log does not hold
+  them, so a session started over an existing log begins with none, and a step replayed from a log has none.
+
+The value is text the session holds and does not read. Nothing checks that it is a `traceparent`, **nothing bounds its
+length**, and it is in no stamp, grant, record, frame or notice. A host that takes it from a request bounds it there: a
+session holds up to `Traces` of them, and one for each message and call that waits.
+
 ### Composing children whose types the host does not know
 
 Where a host composes a dynamic set of children whose model, message, effect and resource types it does not name
@@ -567,7 +606,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 | `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
-| `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the queue its deliveries take turns in, the threads check). `Fuaran.MVU` and FSharp.Core |
+| `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the queue its deliveries take turns in, the threads check, the `traceparent`s of its steps). `Fuaran.MVU` and FSharp.Core |
 | `src/Fuaran.MVU.Testing/` | The harness over a scripted interpreter (`Harness.fs`), the laws (`Law.fs`) and the audit of a host's performers against their kinds' classes (`Audit.fs`). No test framework |
 | `tests/Fuaran.MVU.Tests/` | The Expecto host: the kernel's laws, the prototype's checks (`Shared/PortLaws.fs`), the runtime's rules (`Shared/RuntimeLaws.fs`), the gate's laws (`Shared/GateLaws.fs`), the session log's laws (`Shared/SessionLaws.fs`), the performer audit's laws (`Shared/AuditLaws.fs`), the remote session's laws (`RemoteTests.fs`, .NET only), the three differentials against the extracted models (`Shared/`, host-neutral), the claims ladder held to the tree |
 | `tests/Fuaran.MVU.React.Tests/` | The React adapter's laws against a stand-in for React and the DOM, on .NET and under Node; and the negative build a governed admission of an element view must fail |

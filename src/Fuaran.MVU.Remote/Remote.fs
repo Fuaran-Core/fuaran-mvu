@@ -65,6 +65,9 @@ type Remote<'event, 'msg, 'view, 'body> = {
     History: int
     /// How many client effects may await an acknowledgement at once (at least one); beyond it the oldest is retired.
     Pending: int
+    /// How many steps' `traceparent`s are held for `Session.TraceparentOf`: those of the most recent steps that have
+    /// one. Beyond it the oldest is let go, and a step caused by a step let go has none. Zero holds none.
+    Traces: int
     /// How one thread at a time is kept inside.
     Threads: Threads
 }
@@ -72,8 +75,9 @@ type Remote<'event, 'msg, 'view, 'body> = {
 module Remote =
 
     /// A host's remote from its resolver, its two frame bodies and where frames go: 64 queued messages, 64 frames held,
-    /// 64 effects awaiting acknowledgement, and deliveries queued, so that the host serialises nothing. Every notice is
-    /// dropped but `Notice.Threw`, whose exception is raised again, from the call that was running the queue.
+    /// 64 effects awaiting acknowledgement, 64 steps' `traceparent`s, and deliveries queued, so that the host serialises
+    /// nothing. Every notice is dropped but `Notice.Threw`, whose exception is raised again, from the call that was
+    /// running the queue.
     let create
         (resolve: 'view -> 'event -> Result<'msg list, string>)
         (baseline: 'view -> 'body)
@@ -92,6 +96,7 @@ module Remote =
             Capacity = 64
             History = 64
             Pending = 64
+            Traces = 64
             Threads = Threads.Queued
         }
 
@@ -407,7 +412,12 @@ type RuntimeState<'model, 'msg, 'effect, 'resource> = {
 /// or with what it threw. `Session.Close` ends the runtime.
 [<Sealed>]
 type SessionRuntime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equality and 'resource: equality>
-    internal (runtime: Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view>, deliver: (unit -> unit) -> unit) =
+    internal
+    (
+        runtime: Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view>,
+        dispatch: 'msg -> Principal -> Result<int64, NotAccepted>,
+        deliver: (unit -> unit) -> unit
+    ) =
 
     let ask (call: unit -> 'answer) (answer: Result<'answer, exn> -> unit) =
         deliver (fun () ->
@@ -421,7 +431,7 @@ type SessionRuntime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect
     /// Dispatch a message the host authors, or authors for another (`Runtime.Dispatch`): its sequence number, or why it
     /// was not accepted.
     member _.Dispatch(msg: 'msg, author: Principal, answer: Result<Result<int64, NotAccepted>, exn> -> unit) : unit =
-        ask (fun () -> runtime.Dispatch(msg, author)) answer
+        ask (fun () -> dispatch msg author) answer
 
     /// Present a grant for a parked step (`Runtime.Approve`): whether it named a step still parked.
     member _.Approve(grant: Grant, answer: Result<bool, exn> -> unit) : unit =
@@ -499,8 +509,24 @@ type Session<'event, 'msg, 'view, 'body>
     let mutable lastEffect = 0L
     let mutable pending: Map<int64, 'body> = Map.empty
     let mutable closed = false
-    let mutable dispatch: ('msg -> Result<int64, NotAccepted>) option = None
+
+    let mutable dispatch: (string option -> 'msg -> Result<int64, NotAccepted>) option =
+        None
+
     let mutable terminate: unit -> unit = ignore
+
+    // The `traceparent` of each step that has one (DECISIONS.md D56). `accepted` holds a message's own until its step is
+    // decided. `traces` holds the decided steps', and `traced` their numbers, oldest first: none at a bound of zero. A
+    // map is a value, so a reader on another thread sees a whole one.
+    let mutable accepted: Map<int64, string> = Map.empty
+    let mutable traces: Map<int64, string> = Map.empty
+
+    let traced: FixedRing<int64> option =
+        if remote.Traces > 0 then
+            Some(FixedRing remote.Traces)
+        else
+            None
+
     // Who the client effects and the host's own calls are from.
     let effects = Source()
     let hosts = Source()
@@ -527,6 +553,64 @@ type Session<'event, 'msg, 'view, 'body>
                     f
                 | None -> ()
           ]
+
+    /// Keep `entry` in a ring that lets its oldest go when it is full: what it let go.
+    let keepNewest (ring: FixedRing<'entry>) (entry: 'entry) : 'entry option =
+        if ring.Push entry then
+            None
+        else
+            let oldest = ring.Pop()
+            ring.Push entry |> ignore
+            oldest
+
+    /// Dispatch a message from outside with its own `traceparent`, or with none. Its step takes the runtime's next
+    /// number, and is noted under it before the dispatch, which may run the step. Every message from outside comes this
+    /// way, so what a refused one left under the number is replaced by the next.
+    let dispatchWith
+        (runtime: Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view>)
+        (traceparent: string option)
+        (msg: 'msg)
+        (author: Principal)
+        =
+        let next = runtime.Sequence + 1L
+
+        accepted <-
+            match traceparent with
+            | Some value when traced.IsSome ->
+                let held = Map.add next value accepted
+
+                // At most the queue's messages, the step that is running and this one are still to be decided. Any more
+                // are the oldest, each of a step that threw before it was.
+                if held.Count > ring.Capacity + 2 then
+                    Map.remove (fst (Map.minKeyValue held)) held
+                else
+                    held
+            | _ -> Map.remove next accepted
+
+        runtime.Dispatch(msg, author)
+
+    /// Note the `traceparent` of a step the runtime has decided: its own, for a message from outside, and its cause's
+    /// for any other. A step decided again, once parked, keeps what it has.
+    let trace (step: StepOf<'msg>) =
+        match step, traced with
+        | Step envelope, Some ring ->
+            let value =
+                match envelope.Source with
+                | External -> Map.tryFind envelope.Sequence accepted
+                | _ -> envelope.Cause |> Option.bind (fun cause -> Map.tryFind cause traces)
+
+            accepted <- Map.remove envelope.Sequence accepted
+
+            match value with
+            | Some value when not (Map.containsKey envelope.Sequence traces) ->
+                let held =
+                    match keepNewest ring envelope.Sequence with
+                    | Some oldest -> Map.remove oldest traces
+                    | None -> traces
+
+                traces <- Map.add envelope.Sequence value held
+            | _ -> ()
+        | _ -> ()
 
     let refuse (sequence: int64) (refusal: Refusal) =
         remote.Send(Frame.Refused(sequence, refusal))
@@ -615,11 +699,7 @@ type Session<'event, 'msg, 'view, 'body>
 
         lastView <- Some view
 
-        match history with
-        | Some ring when not (ring.Push(frame, sent)) ->
-            ring.Pop() |> ignore
-            ring.Push(frame, sent) |> ignore
-        | _ -> ()
+        history |> Option.iter (fun ring -> keepNewest ring (frame, sent) |> ignore)
 
         remote.Send sent
 
@@ -666,7 +746,7 @@ type Session<'event, 'msg, 'view, 'body>
                 remote.Notify(Notice.Acknowledged(id, body))
             | None -> ()
 
-    let receive (call: Call<'event>) =
+    let receive (traceparent: string option) (call: Call<'event>) =
         if closed then
             refuse call.Sequence Refusal.Closed
         elif call.Sequence <= lastAccepted then
@@ -679,11 +759,18 @@ type Session<'event, 'msg, 'view, 'body>
                 match lastView, dispatch with
                 | Some view, Some dispatch ->
                     match remote.Resolve view event with
-                    | Ok messages -> dispatchAll call.Sequence dispatch messages
+                    | Ok messages -> dispatchAll call.Sequence (dispatch traceparent) messages
                     | Error reason -> refuse call.Sequence (Refusal.Rejected reason)
                 | _ -> refuse call.Sequence Refusal.NoView
             | Request.Acknowledge ids -> acknowledge ids
             | Request.Resync -> resync call.Applied
+
+    /// A client's call, under the guard.
+    let deliverCall (traceparent: string option) (call: Call<'event>) =
+        match guard with
+        | Guard.Free -> receive traceparent call
+        | Guard.Watched entry -> checkedCall entry (fun () -> receive traceparent call)
+        | Guard.Turns inbox -> inbox.PostCall(call.Sequence, (fun () -> receive traceparent call))
 
     let nextEffect () : int64 =
         lastEffect <- lastEffect + 1L
@@ -791,14 +878,27 @@ type Session<'event, 'msg, 'view, 'body>
                         fun view ->
                             render view
                             host.Render view
+                    // Noted before the host is told of the step, so what it is told with can ask. A refused step is
+                    // reported before it is recorded.
+                    Report =
+                        fun report ->
+                            match report with
+                            | StepRefused(step, _) -> trace step
+                            | _ -> ()
+
+                            host.Report report
+                    Record =
+                        fun record ->
+                            trace record.Of
+                            host.Record record
                     Schedule = schedule
             }
 
             let runtime = Runtime(comp, interpreter, bound, flags)
-            dispatch <- Some(fun msg -> runtime.Dispatch(msg, principal))
+            dispatch <- Some(fun traceparent msg -> dispatchWith runtime traceparent msg principal)
             terminate <- runtime.Terminate
             runtime.Start()
-            SessionRuntime(runtime, deliver hosts)
+            SessionRuntime(runtime, dispatchWith runtime None, deliver hosts)
 
         match guard with
         | Guard.Free -> run ()
@@ -806,11 +906,22 @@ type Session<'event, 'msg, 'view, 'body>
         | Guard.Turns inbox -> inbox.Now run
 
     /// The channel's call: one call from the client. A refused call is answered with a `Frame.Refused`.
-    member _.Receive(call: Call<'event>) : unit =
-        match guard with
-        | Guard.Free -> receive call
-        | Guard.Watched entry -> checkedCall entry (fun () -> receive call)
-        | Guard.Turns inbox -> inbox.PostCall(call.Sequence, (fun () -> receive call))
+    member _.Receive(call: Call<'event>) : unit = deliverCall None call
+
+    /// `Receive`, with the `traceparent` of the request the call came in, if it had one: every step the call causes
+    /// reports it (`TraceparentOf`). The session holds the text, and neither reads it nor bounds its length. It is in
+    /// no stamp, grant, record, frame or notice, and nothing is decided on it.
+    member _.ReceiveTraced(call: Call<'event>, traceparent: string option) : unit = deliverCall traceparent call
+
+    /// The `traceparent` of the call that caused the step of this sequence number: the step its message made, a step
+    /// made by the answer of an effect of such a step, and so on. A host asks with the number of the record or of the
+    /// refusal it is handed, and a performer with its placement's (`Placement.Sequence`), both from inside the step or
+    /// later, and from any thread as `Frame` is read. None for a step with no such call at its root (the boot, a
+    /// resource's event, the host's own dispatch), for one not decided yet, and for one that `Remote.Traces` has let
+    /// go, with every step it goes on to cause.
+    member _.TraceparentOf(sequence: int64) : string option =
+        fresh ()
+        Map.tryFind sequence traces
 
     /// Send a client effect: a frame the client performs once and acknowledges. Its id, which the acknowledgement
     /// names. A resync never sends it again; one never acknowledged is retired as `Notice.Unacknowledged`. Under

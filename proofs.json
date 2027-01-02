@@ -1445,6 +1445,42 @@
           "queue: the host's approvals, rejections and questions take their turn, and a throw answers the asker"
         ]
       }
+    },
+    {
+      "id": "remote-traceparent-by-cause",
+      "level": "tested",
+      "statement": "A step that a client's call caused reports the traceparent the call was delivered with: the steps of its messages, a refused one included, and those of their effects' answers, whenever the answers come and whichever delivery runs the step, a yielded one included. The performer of such a step's effect, and the host's Report and Record of it, are answered the same value from inside the step. A delivery made inside another keeps its own, and the outer one's stands after it, a throw included. A parked step keeps its value when it is approved. A step of a call with no value, the boot, a resource's event and a call of the host's have none, inside a client's delivery too. Pass on .NET, under each of the session's three threading choices, and with deliveries from many threads at once under the default, 20 times.",
+      "boundary": "Tests over chosen inputs and interleavings, on .NET only; Fable not claimed (DECISIONS.md D36.9). Within the bound of remote-traceparent-held-and-nowhere-else. The value is the host's: that it is a traceparent, or that of the right request, is not checked (DECISIONS.md D56).",
+      "phase": "fuaran-core#988",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "trace: a delivery's value is its step's, the performer's and the answer's, and the host's sinks can ask for it",
+          "trace: two deliveries' values stay apart while their effects' answers interleave",
+          "trace: on many threads every step has its own delivery's value",
+          "trace: a step a yield left for another delivery's turn keeps its own value",
+          "trace: a delivery made inside another has its own value, and the outer one's stands after it, a throw included",
+          "trace: a call of the host's and a resource's event have none, inside a client's delivery too",
+          "trace: a parked step keeps its first value when it is approved, while the value is held"
+        ]
+      }
+    },
+    {
+      "id": "remote-traceparent-held-and-nowhere-else",
+      "level": "tested",
+      "statement": "The session holds the values of the most recent Remote.Traces steps that have one: the oldest goes first, a step without one and a step decided twice take no further place, zero holds none, and what a step let go causes has none. A step that threw before it was decided leaves no value behind beyond the queue's bound. A reader on any thread is answered with the step's own value or, once it may have been let go, with none. The same run with a value and without one writes the same bytes to a session log and sends the same frames, notices and reports. A second session over the same log has none of the first's values. Pass on .NET, the law over threads 20 times.",
+      "boundary": "Tests over chosen bounds and one script, on .NET only; Fable not claimed (DECISIONS.md D36.9). Nothing bounds the length of a value. A remote session cannot be restored, so the last law shows a second session that continues a log, and not a restore (DECISIONS.md D56.5).",
+      "phase": "fuaran-core#988",
+      "evidence": {
+        "family": "Suite:RemoteLaws.cases",
+        "cases": [
+          "trace: the values held are bounded, the oldest goes first, and what a step let go causes has none",
+          "trace: a value is not kept for a step that threw before it was decided",
+          "trace: a reader on any thread is answered with the step's own value or, once it is let go, none",
+          "trace: the value is in no record, frame, notice or report: with it and without it they are the same bytes",
+          "trace: a second session over the same log has none of the first's"
+        ]
+      }
     }
   ]
 }

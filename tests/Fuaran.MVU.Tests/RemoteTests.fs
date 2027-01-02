@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Diametrical Ltd
 
-/// The remote session's laws (DECISIONS.md D36, D54): one case per requirement of the package, run under each way the
-/// session keeps one thread at a time inside it, then the laws of the queue that is the default. Each is over the
-/// shipped session and runtime. .NET only: the threads are .NET's.
+/// The remote session's laws (DECISIONS.md D36, D54, D56): one case per requirement of the package, run under each way
+/// the session keeps one thread at a time inside it, then the laws of the queue that is the default, then those of a
+/// step's `traceparent`. Each is over the shipped session and runtime. .NET only: the threads are .NET's.
 module Fuaran.MVU.Tests.RemoteTests
 
 open System
@@ -517,6 +517,9 @@ let private started (run: unit -> unit) : Worker =
 let private ends (worker: Worker) =
     worker.Thread.Join patience && worker.Thrown.Value.IsNone
 
+/// The resource that emits inside its own start.
+let private eager = "eager"
+
 /// How an effect answers, given the crew's way to note its mark.
 type private Performer = Mark -> (unit -> unit) -> unit
 
@@ -536,9 +539,10 @@ let private pooled (run: unit -> unit) =
 
 let private onThePool: Performer = fun _ answer -> pooled answer
 
-let private crewWith
+/// A crew whose performer is handed its effect's placement too.
+let private crewPlaced
     (threads: Threads)
-    (performer: Performer)
+    (performer: Placement -> Performer)
     (remoteOf: Remote<Work, Work, Diary, string> -> Remote<Work, Work, Diary, string>)
     (hostOf: Host<Diary, Work, Job, string, Diary> -> Host<Diary, Work, Job, string, Diary>)
     : Crew =
@@ -607,11 +611,11 @@ let private crewWith
             (fun job -> {
                 Invocation = invocation
                 Perform =
-                    fun _ ->
+                    fun placement ->
                         Reply(fun deliver ->
                             occupancy.Within "performer" (fun () ->
                                 match job with
-                                | Answer mark -> performer mark (fun () -> deliver "noted" (Note mark))
+                                | Answer mark -> performer placement mark (fun () -> deliver "noted" (Note mark))
                                 | Again -> deliver "noted" Forever))
             })
             (fun _ name -> {
@@ -619,6 +623,9 @@ let private crewWith
                 Start =
                     fun deliver ->
                         emitters.[name] <- fun mark -> deliver "noted" (Note mark)
+
+                        if name = eager then
+                            emitters.[name] (name, 0)
 
                         { new IDisposable with
                             member _.Dispose() = ()
@@ -676,6 +683,8 @@ let private crewWith
         Noted = fun () -> List.rev (Volatile.Read(&noted.contents))
         Terminated = terminated
     }
+
+let private crewWith threads (performer: Performer) = crewPlaced threads (fun _ -> performer)
 
 let private crew (threads: Threads) = crewWith threads atOnce id id
 
@@ -1355,8 +1364,549 @@ let private threading: Case list = [
             (typedefof<SessionRuntime<_, _, _, _, _, _>>.GetConstructors().Length = 0))
 ]
 
+// ---- A step's `traceparent` (DECISIONS.md D56) ----
+
+let private everyChoice = [ Threads.Serialised; Threads.Checked; queue ]
+
+/// Every step in the runtime's log, by what it was told to do, with the value the session gives for it.
+let private traces (crew: Crew) : (Work * string option) list =
+    // Waited for: a thread of the pool's may still be leaving when its last step has been noted.
+    let state: Result<_, exn> option ref = ref None
+    crew.Runtime.State(fun answer -> Volatile.Write(&state.contents, Some answer))
+    until (fun () -> (Volatile.Read(&state.contents)).IsSome) |> ignore
+
+    let log =
+        match state.Value with
+        | Some(Ok state) -> state.Log
+        | other -> failwithf "the runtime's state was not answered: %A" other
+
+    log
+    |> List.choose (fun record ->
+        match record.Of with
+        | Step envelope -> Some(envelope.Msg, crew.Session.TraceparentOf envelope.Sequence)
+        | BootStep _ -> None)
+
+let private traceOf (crew: Crew) (work: Work) : string option =
+    match traces crew |> List.filter (fun (w, _) -> w = work) |> List.distinct with
+    | [ _, trace ] -> trace
+    | steps -> failwithf "%A was recorded as %A" work steps
+
+let private tracedCall (crew: Crew) (sequence: int64) (trace: string) (work: Work) =
+    crew.Session.ReceiveTraced(call sequence work, Some trace)
+
+/// A host that refuses an effect of a mark from `denied`, parks a step that asks for one from `parked`, and allows the
+/// rest.
+let private judging (host: Host<Diary, Work, Job, string, Diary>) = {
+    host with
+        Decide =
+            fun proposal ->
+                match proposal.Effects, proposal.Grant with
+                | [ _, Answer("denied", _) ], _ -> Deny "no"
+                | [ _, Answer("parked", _) ], None -> NeedsApproval
+                | _ -> Allow
+}
+
+/// A host that records every step in a session log whose text is `log`, continuing what it holds.
+let private recordingOver (log: Text.StringBuilder) (host: Host<Diary, Work, Job, string, Diary>) =
+    let options =
+        Fuaran.MVU.Session.SessionOptions.create
+            "crew"
+            "1.0"
+            {
+                Fields = fun work -> [ "work", sprintf "%A" work ]
+                Read = fun _ -> Error "never read back"
+            }
+            SessionLaws.key
+
+    let store =
+        Fuaran.MVU.Session.Store.lines options.HashFn (log.Append >> ignore) log.ToString
+
+    match Fuaran.MVU.Session.Session.Open(options, store) with
+    | Ok session -> { host with Record = session.Record }
+    | Error why -> failwith why
+
+/// Approve the one parked step.
+let private approveOnly (crew: Crew) : bool =
+    match (answered crew.Runtime.State).Parked with
+    | [ parked ] ->
+        let grant = Grant.mint parked.Id parked.Proposal (User "approver") 1L 0
+        answered (fun answer -> crew.Runtime.Approve(grant, answer))
+    | parked -> failwithf "%d steps are parked" parked.Length
+
+let private tracing: Case list = [
+    case
+        "trace: a delivery's value is its step's, the performer's and the answer's, and the host's sinks can ask for it"
+    <| fun expect ->
+        for threads in everyChoice do
+            let session: Session<Work, Work, Diary, string> option ref = ref None
+            let heard = ConcurrentQueue<string * int64 * string option>()
+
+            let ask (who: string) (sequence: int64) =
+                match session.Value with
+                | Some session -> heard.Enqueue(who, sequence, session.TraceparentOf sequence)
+                | None -> ()
+
+            let crew =
+                crewPlaced
+                    threads
+                    (fun placement _ answer ->
+                        ask "performer" placement.Sequence
+                        answer ())
+                    id
+                    (fun host -> {
+                        judging host with
+                            Record = fun record -> ask "record" (StepOf.sequence record.Of)
+                            Report =
+                                fun report ->
+                                    match report with
+                                    | StepRefused(step, _) -> ask "report" (StepOf.sequence step)
+                                    | _ -> ()
+                    })
+
+            session.Value <- Some crew.Session
+            tracedCall crew 1L "a" (Ask("answer", 1))
+            tracedCall crew 2L "b" (Ask("denied", 1))
+            crew.Session.Receive(call 3L (Note("client", 1)))
+
+            expect
+                $"{threads}: {traces crew}"
+                (traces crew = [
+                    Ask("answer", 1), Some "a"
+                    Note("answer", 1), Some "a"
+                    Ask("denied", 1), Some "b"
+                    Note("client", 1), None
+                ])
+
+            expect
+                $"{threads}: asked from inside the step: {List.ofSeq heard}"
+                (List.ofSeq heard = [
+                    "record", 1L, Some "a"
+                    "performer", 1L, Some "a"
+                    "record", 2L, Some "a"
+                    "report", 3L, Some "b"
+                    "record", 3L, Some "b"
+                    "record", 4L, None
+                ])
+
+            expect $"{threads}: the boot has none" (crew.Session.TraceparentOf 0L = None)
+            expect $"{threads}: a step there never was has none" (crew.Session.TraceparentOf 99L = None)
+
+    case "trace: two deliveries' values stay apart while their effects' answers interleave" (fun expect ->
+        for threads in everyChoice do
+            let kept = ResizeArray<unit -> unit>()
+            let crew = crewWith threads (fun _ answer -> kept.Add answer) id id
+            tracedCall crew 1L "a" (Ask("first", 1))
+            tracedCall crew 2L "b" (Ask("second", 1))
+            crew.Session.Receive(call 3L (Ask("third", 1)))
+            // The last asked is answered first, and the first inside a delivery with a value of its own.
+            kept.[2] ()
+            kept.[1] ()
+            crew.OnHold.Value <- kept.[0]
+            tracedCall crew 4L "c" Hold
+
+            expect
+                $"{threads}: {traces crew}"
+                (traces crew = [
+                    Ask("first", 1), Some "a"
+                    Ask("second", 1), Some "b"
+                    Ask("third", 1), None
+                    Note("third", 1), None
+                    Note("second", 1), Some "b"
+                    Hold, Some "c"
+                    Note("first", 1), Some "a"
+                ]))
+
+    case "trace: on many threads every step has its own delivery's value" (fun expect ->
+        expect
+        |> rounds (fun expect ->
+            let each = 30
+            let clients = [ "c1"; "c2"; "c3" ]
+
+            let crew =
+                crewWith queue onThePool (fun remote -> { remote with Traces = 1024 }) (fun host -> {
+                    host with
+                        Fuel = { host.Fuel with Drain = 2 }
+                        Schedule = pooled
+                })
+
+            crew.Session.Receive(call 1L (Listen "r"))
+
+            let delivering =
+                [
+                    fun () ->
+                        for n in 1..each do
+                            for client in clients do
+                                crew.Session.ReceiveTraced(
+                                    call
+                                        (int64 (3 * n) + int64 (List.findIndex ((=) client) clients))
+                                        (Ask(client, n)),
+                                    Some(sprintf "%s %d" client n)
+                                )
+                    fun () ->
+                        for n in 1..each do
+                            crew.Emitters.["r"]("r", n)
+                    fun () ->
+                        for n in 1..each do
+                            crew.Runtime.Dispatch(Note("host", n), Host, ignore)
+                ]
+                |> List.map started
+
+            expect "every delivering thread ended" (delivering |> List.forall ends)
+            let expected = each * (clients.Length + 2)
+            expect "every step ran" (until (fun () -> crew.Noted().Length = expected))
+
+            let steps = traces crew
+            expect $"every step is read: {steps.Length}" (steps.Length = 1 + expected + each * clients.Length)
+
+            let wrong =
+                steps
+                |> List.filter (fun (work, trace) ->
+                    match work with
+                    | Ask(client, n)
+                    | Note(client, n) when List.contains client clients -> trace <> Some(sprintf "%s %d" client n)
+                    | _ -> trace.IsSome)
+
+            expect $"{wrong.Length} steps have another's value: {List.truncate 3 wrong}" wrong.IsEmpty
+            noOverlap expect crew))
+
+    case "trace: a step a yield left for another delivery's turn keeps its own value" (fun expect ->
+        for threads in everyChoice do
+            let continuations = System.Collections.Generic.Queue<unit -> unit>()
+
+            let crew =
+                crewWith threads atOnce id (fun host -> {
+                    host with
+                        Fuel = { host.Fuel with Drain = 1 }
+                        Schedule = continuations.Enqueue
+                })
+
+            // Accepted while the first delivery's step runs, and left in the queue when its one step is spent.
+            crew.OnHold.Value <-
+                fun () ->
+                    tracedCall crew 2L "b" (Note("b", 1))
+                    crew.Session.Receive(call 3L (Note("plain", 1)))
+
+            tracedCall crew 1L "a" Hold
+            expect $"{threads}: nothing has been noted" (crew.Noted() = [])
+            tracedCall crew 4L "c" (Note("c", 1))
+            expect $"{threads}: the third delivery ran the second's step: {crew.Noted()}" (crew.Noted() = [ "b", 1 ])
+
+            while continuations.Count > 0 do
+                continuations.Dequeue () ()
+
+            expect
+                $"{threads}: {traces crew}"
+                (traces crew = [
+                    Hold, Some "a"
+                    Note("b", 1), Some "b"
+                    Note("plain", 1), None
+                    Note("c", 1), Some "c"
+                ]))
+
+    case
+        "trace: a delivery made inside another has its own value, and the outer one's stands after it, a throw included"
+    <| fun expect ->
+        for threads in everyChoice do
+            let r =
+                rigWith (fun remote -> {
+                    remote with
+                        Threads = threads
+                        Resolve =
+                            fun view event ->
+                                if event.Button = "throw" then
+                                    failwith "no such event"
+                                else
+                                    resolve view event
+                })
+
+            let nested = System.Collections.Generic.Queue<unit -> unit>()
+
+            r.OnSend <-
+                fun frame ->
+                    match frame with
+                    | Frame.Patch _ when nested.Count > 0 -> nested.Dequeue () ()
+                    | _ -> ()
+
+            nested.Enqueue(fun () -> r.Session.ReceiveTraced(press 2L 1L add, Some "inner"))
+            r.Session.ReceiveTraced(press 1L 1L { add with Times = 2 }, Some "outer")
+
+            let upTo (last: int64) = [ for n in 1L .. last -> r.Session.TraceparentOf n ]
+
+            expect $"{threads}: {upTo 3L}" (upTo 3L = [ Some "outer"; Some "inner"; Some "outer" ])
+
+            nested.Enqueue(fun () ->
+                try
+                    r.Session.ReceiveTraced(press 4L 1L { add with Button = "throw" }, Some "thrown")
+                with _ ->
+                    ())
+
+            r.Session.ReceiveTraced(press 3L 1L { add with Times = 2 }, Some "after")
+            expect $"{threads}: after a throw: {upTo 5L}" (upTo 5L |> List.skip 3 = [ Some "after"; Some "after" ])
+            r.Session.Receive(press 5L 1L add)
+            expect $"{threads}: and nothing is left behind it" (r.Session.TraceparentOf 6L = None)
+
+    case "trace: a call of the host's and a resource's event have none, inside a client's delivery too" (fun expect ->
+        for threads in everyChoice do
+            let crew = crewWith threads atOnce (fun remote -> { remote with Capacity = 2 }) id
+            tracedCall crew 1L "a" (Listen "r")
+            tracedCall crew 2L "b" (Listen eager)
+
+            crew.OnHold.Value <-
+                fun () ->
+                    crew.Runtime.Dispatch(Note("host", 1), Host, ignore)
+                    crew.Emitters.["r"]("r", 1)
+                    // The ring is full: these calls are refused, and the next steps take the numbers they would have had.
+                    tracedCall crew 4L "refused" (Note("refused", 1))
+
+            tracedCall crew 3L "c" Hold
+            crew.Emitters.["r"]("r", 2)
+
+            crew.OnHold.Value <-
+                fun () ->
+                    crew.Emitters.["r"]("r", 3)
+                    crew.Emitters.["r"]("r", 4)
+                    tracedCall crew 6L "refused" (Note("refused", 2))
+
+            tracedCall crew 5L "d" Hold
+            crew.Runtime.Dispatch(Note("host", 2), Host, ignore)
+
+            expect
+                $"{threads}: two calls were refused: {refusals crew.Sent}"
+                (refusals crew.Sent = [ 4L, Refusal.QueueFull 0; 6L, Refusal.QueueFull 0 ])
+
+            expect
+                $"{threads}: {traces crew}"
+                (traces crew = [
+                    Listen "r", Some "a"
+                    Listen eager, Some "b"
+                    Note(eager, 0), None
+                    Hold, Some "c"
+                    Note("host", 1), None
+                    Note("r", 1), None
+                    Note("r", 2), None
+                    Hold, Some "d"
+                    Note("r", 3), None
+                    Note("r", 4), None
+                    Note("host", 2), None
+                ]))
+
+    case "trace: a parked step keeps its first value when it is approved, while the value is held" (fun expect ->
+        for threads in everyChoice do
+            let crew = crewWith threads atOnce id judging
+            tracedCall crew 1L "a" (Ask("parked", 1))
+            // Approved inside another delivery.
+            crew.OnHold.Value <- fun () -> expect $"{threads}: approved" (approveOnly crew)
+            tracedCall crew 2L "b" Hold
+
+            expect
+                $"{threads}: {traces crew}"
+                (traces crew = [
+                    Ask("parked", 1), Some "a"
+                    Ask("parked", 1), Some "a"
+                    Hold, Some "b"
+                    Note("parked", 1), Some "a"
+                ]))
+
+    case "trace: the values held are bounded, the oldest goes first, and what a step let go causes has none"
+    <| fun expect ->
+        for threads in everyChoice do
+            let kept = ResizeArray<unit -> unit>()
+
+            let crew =
+                crewWith threads (fun _ answer -> kept.Add answer) (fun remote -> { remote with Traces = 2 }) judging
+
+            tracedCall crew 1L "a" (Ask("late", 1))
+            tracedCall crew 2L "p" (Ask("parked", 1))
+            tracedCall crew 3L "b" (Note("b", 1))
+
+            // A step that has no value takes no place.
+            for n in 1..10 do
+                crew.Session.Receive(call (int64 (10 + n)) (Note("plain", n)))
+
+            expect $"{threads}: the first is gone" (traceOf crew (Ask("late", 1)) = None)
+            expect $"{threads}: the second is held" (traceOf crew (Ask("parked", 1)) = Some "p")
+            expect $"{threads}: the third is held" (traceOf crew (Note("b", 1)) = Some "b")
+            kept.[0] ()
+            expect $"{threads}: the answer to the first has none" (traceOf crew (Note("late", 1)) = None)
+            tracedCall crew 30L "c" (Note("c", 1))
+            expect $"{threads}: the parked step's is gone" (traceOf crew (Ask("parked", 1)) = None)
+            expect $"{threads}: approved" (approveOnly crew)
+            kept.[1] ()
+            expect $"{threads}: approved late, it has none" (traceOf crew (Ask("parked", 1)) = None)
+            expect $"{threads}: nor has its answer" (traceOf crew (Note("parked", 1)) = None)
+
+            expect
+                $"{threads}: the newest two stand"
+                (traceOf crew (Note("b", 1)) = Some "b" && traceOf crew (Note("c", 1)) = Some "c")
+
+            // The answer's step is refused: it is reported and recorded, and takes one place.
+            let refused =
+                crewWith threads atOnce (fun remote -> { remote with Traces = 2 }) (fun host -> {
+                    host with
+                        Decide =
+                            fun proposal ->
+                                if proposal.Author = Host && not proposal.Effects.IsEmpty then
+                                    Deny "once"
+                                else
+                                    Allow
+                })
+
+            tracedCall refused 1L "a" Forever
+
+            expect
+                $"{threads}: a refused step takes one place: {traces refused}"
+                (traces refused = [ Forever, Some "a"; Forever, Some "a" ])
+
+            let none = crewWith threads atOnce (fun remote -> { remote with Traces = 0 }) id
+            tracedCall none 1L "a" (Ask("answer", 1))
+
+            expect
+                $"{threads}: zero holds none: {traces none}"
+                (traces none = [ Ask("answer", 1), None; Note("answer", 1), None ])
+
+    case "trace: a value is not kept for a step that threw before it was decided" (fun expect ->
+        for threads in everyChoice do
+            let crew =
+                crewWith threads atOnce (fun remote -> { remote with Capacity = 2 }) (fun host -> {
+                    host with
+                        Decide =
+                            fun proposal ->
+                                // The boot is the host's own step.
+                                if proposal.Author = Host then
+                                    Allow
+                                else
+                                    failwith "the decision threw"
+                })
+
+            // On a thread of its own, so no frame of this one holds a value.
+            let values = Array.zeroCreate<WeakReference> 100
+
+            let delivering =
+                started (fun () ->
+                    for n in 1..100 do
+                        let value = String('v', n)
+                        values.[n - 1] <- WeakReference value
+
+                        try
+                            tracedCall crew (int64 n) value (Note("client", n))
+                        with _ ->
+                            ())
+
+            expect $"{threads}: ended" (ends delivering)
+            GC.Collect()
+            GC.WaitForPendingFinalizers()
+            GC.Collect()
+            let held = values |> Array.filter _.IsAlive |> Array.length
+            expect $"{threads}: {held} of 100 values are held" (held > 0 && held <= 4)
+            GC.KeepAlive crew)
+
+    case
+        "trace: a reader on any thread is answered with the step's own value or, once it is let go, none"
+        (fun expect ->
+            expect
+            |> rounds (fun expect ->
+                let held = 8
+                let steps = 400
+                let crew = crewWith queue atOnce (fun remote -> { remote with Traces = held }) id
+                let last = ref 0
+                let wrong = ConcurrentQueue<string>()
+
+                let readers = [
+                    for _ in 1..3 ->
+                        started (fun () ->
+                            while Volatile.Read(&last.contents) < steps do
+                                let step = Volatile.Read(&last.contents)
+                                let answer = crew.Session.TraceparentOf(int64 step)
+                                let now = Volatile.Read(&last.contents)
+
+                                // The step being taken as it is read may have let one more go.
+                                if
+                                    step > 0
+                                    && answer <> Some(string step)
+                                    && (answer.IsSome || now + 1 < step + held)
+                                then
+                                    wrong.Enqueue(sprintf "step %d answered %A at step %d" step answer now))
+                ]
+
+                for step in 1..steps do
+                    tracedCall crew (int64 step) (string step) (Note("client", step))
+                    Volatile.Write(&last.contents, step)
+
+                expect "the readers ended" (readers |> List.forall ends)
+                expect $"{wrong.Count} wrong answers, the first: {Seq.tryHead wrong}" wrong.IsEmpty))
+
+    case "trace: the value is in no record, frame, notice or report: with it and without it they are the same bytes"
+    <| fun expect ->
+        let written (threads: Threads) (trace: string option) =
+            let log = Text.StringBuilder()
+            let recording = recordingOver log
+            let crew = crewWith threads atOnce id (judging >> recording)
+
+            let receive sequence work =
+                crew.Session.ReceiveTraced(call sequence work, trace)
+
+            receive 1L (Listen "r")
+            receive 2L (Ask("answer", 1))
+            receive 3L (Ask("denied", 1))
+            receive 4L (Ask("parked", 1))
+            receive 4L (Note("repeated", 1))
+            crew.Emitters.["r"]("r", 1)
+            expect "approved" (approveOnly crew)
+            crew.Session.Effect "focus" |> ignore
+
+            crew.Session.ReceiveTraced(
+                {
+                    Sequence = 5L
+                    Applied = 0L
+                    Request = Request.Acknowledge [ 1L ]
+                },
+                trace
+            )
+
+            let told =
+                sprintf "%A %A %A" (List.ofSeq crew.Sent) (List.ofSeq crew.Notices) (List.ofSeq crew.Reports)
+
+            log.ToString(), told, traceOf crew (Note("answer", 1))
+
+        let value = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+        for threads in everyChoice do
+            let log, told, trace = written threads (Some value)
+            let plainLog, plainTold, plainTrace = written threads None
+
+            expect
+                $"{threads}: the one run had the value and the other had not"
+                (trace = Some value && plainTrace = None)
+
+            expect $"{threads}: the log has a line for every step: {log}" (log.Split('\n').Length = 10)
+
+            expect
+                $"{threads}: the log's bytes are the same"
+                (Text.Encoding.UTF8.GetBytes log = Text.Encoding.UTF8.GetBytes plainLog)
+
+            expect $"{threads}: what the client and the host were told is the same: {told}" (told = plainTold)
+
+    case "trace: a second session over the same log has none of the first's" (fun expect ->
+        for threads in everyChoice do
+            let log = Text.StringBuilder()
+            let first = crewWith threads atOnce id (recordingOver log)
+            tracedCall first 1L "a" (Ask("answer", 1))
+            expect $"{threads}: the first has them" (List.map snd (traces first) = [ Some "a"; Some "a" ])
+
+            let second = crewWith threads atOnce id (recordingOver log)
+            expect $"{threads}: the log it continues holds the first's steps" (log.ToString().Split('\n').Length = 5)
+
+            for sequence in 0L .. 4L do
+                expect $"{threads}: step {sequence} has none" (second.Session.TraceparentOf sequence = None)
+
+            tracedCall second 1L "b" (Note("client", 1))
+            expect $"{threads}: its own step has its own" (second.Session.TraceparentOf 1L = Some "b")
+            expect $"{threads}: and the first's stands" (first.Session.TraceparentOf 1L = Some "a"))
+]
+
 let cases: Case list =
     requirements
     @ requirementsUnder Threads.Serialised
     @ requirementsUnder Threads.Checked
     @ threading
+    @ tracing
