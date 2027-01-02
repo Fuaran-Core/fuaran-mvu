@@ -47,10 +47,13 @@ module Component =
         (liftResource: 'cresource -> 'resource)
         (resources: Map<ResourceKey, 'cresource>)
         : Map<ResourceKey, 'resource> =
-        resources
-        |> Map.toSeq
-        |> Seq.map (fun (k, r) -> ResourceKey.prefix key k, liftResource r)
-        |> Map.ofSeq
+        if Map.isEmpty resources then
+            Map.empty
+        else
+            resources
+            |> Map.toSeq
+            |> Seq.map (fun (k, r) -> ResourceKey.prefix key k, liftResource r)
+            |> Map.ofSeq
 
     /// Lift a child with a seed split of your own and a step mapping that may turn a child effect into any
     /// parent step: `bind` an up-call into a parent `Then`, and every other effect into a parent `Do`.

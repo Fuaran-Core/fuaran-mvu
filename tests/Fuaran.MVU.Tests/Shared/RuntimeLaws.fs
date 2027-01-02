@@ -1751,6 +1751,29 @@ let private lifts: Case list = [
                     ]))
 ]
 
+/// What a lifted child with no resources costs its parent at a diff, counted.
+let private liftedResources: Case list =
+#if FABLE_COMPILER
+    []
+#else
+    [
+        // .NET only: what is counted is the bytes the lift allocates, which Node does not report.
+        case "a lifted child with no resources is asked for them, and nothing is built from none" (fun expect ->
+            let child: Component<unit, int, int, NoEffect, int, unit> =
+                Component.plain (fun () -> 0, []) (fun _ model -> model, []) (fun _ -> Map.empty) ignore
+
+            let lifted = Component.lift "child" id id id child
+            lifted.Resources 0 |> ignore
+            let before = GC.GetAllocatedBytesForCurrentThread()
+
+            for model in 1..1000 do
+                lifted.Resources model |> ignore
+
+            let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+            expect (sprintf "a thousand diffs allocate %d bytes" allocated) (allocated < 1000L))
+    ]
+#endif
+
 /// The order a chain runs in, held to the rule as it is written: a queue, and nothing else.
 let private chains: Case list =
     /// The rule with a list for its queue: take the first message, and put what it emits behind the rest.
@@ -1872,6 +1895,7 @@ let cases: Case list =
     @ repeatedKinds
     @ views
     @ lifts
+    @ liftedResources
     @ chains
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
