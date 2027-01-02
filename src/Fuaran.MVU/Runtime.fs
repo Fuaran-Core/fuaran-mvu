@@ -241,6 +241,9 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     let mutable lastDiffed: 'model option = None
     // Whether a commit moved the model since the drain began: what the boot drain's second render reads (D43.3).
     let mutable modelMoved = false
+    // The view of the model installed, once it has been computed. Forgotten when a commit moves the model (as `modelMoved`
+    // reads it) and at the end.
+    let mutable drawn: 'view option = None
     let mutable running: Map<ResourceKey, 'resource * Instance> = Map.empty
     let mutable held: Map<ResourceKey, 'resource> = Map.empty
     let mutable parked: ParkedStep<'model, 'msg, 'effect, 'resource> list = []
@@ -377,9 +380,20 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
     let accept (token: Token) (msg: 'msg) (author: Principal) (source: Source) (cause: int64 option) =
         acceptChecked token msg author source cause None
 
+    /// Hand the host the view of the model installed: computed once for each model, `View` being a pure function of it, and
+    /// handed over at every drain. A `View` that throws leaves nothing kept, so the next render asks it again.
     let render () =
         renders <- renders + 1
-        host.Render(comp.View model)
+
+        let view =
+            match drawn with
+            | Some view -> view
+            | None ->
+                let view = comp.View model
+                drawn <- Some view
+                view
+
+        host.Render view
 
     /// A refusal as the record of its step words it, and as a preview's denial does.
     let reasonOf (refusal: Refusal<'effect>) : string =
@@ -533,6 +547,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
         // ran none (a boot whose `Init` sends nothing) leaves the model as it was, value type or not.
         if chain.Messages > 0 && not (ResourceDiff.sameInstance model chain.Model) then
             modelMoved <- true
+            drawn <- None
 
         model <- chain.Model
         recordWith grant step Committed
@@ -656,6 +671,7 @@ type Runtime<'flags, 'model, 'msg, 'effect, 'resource, 'view when 'effect: equal
                 record (Step p.Envelope) (Refused(reasonOf Cancelled))
 
             parked <- []
+            drawn <- None
             host.OnTerminated model
 
     /// A drain (rules 12 to 14): `first` runs under the latch, then queued envelopes are processed until the

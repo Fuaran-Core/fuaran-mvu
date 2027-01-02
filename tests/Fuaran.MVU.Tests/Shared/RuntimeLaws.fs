@@ -1447,6 +1447,259 @@ let private repeatedKinds: Case list = [
                 ((Interpreter.tryKind "twice" interpreter |> Option.map (fun k -> k.Answers)) = Some(Untrusted author)))
 ]
 
+/// What the host is shown, and how often it is computed: `View` is a pure function of the model, so it is asked once for
+/// each model installed, and the host is still handed a view at every drain.
+type private Shown = { Of: int list }
+
+let private views: Case list =
+    /// A runtime whose views are counted, over a host that keeps each view it is handed.
+    let counted
+        (comp: Component<unit, Model, Msg, Eff, Res, int list>)
+        (tweak: Host<Model, Msg, Eff, Res, Shown> -> Host<Model, Msg, Eff, Res, Shown>)
+        (make:
+            Component<unit, Model, Msg, Eff, Res, Shown>
+                -> Host<Model, Msg, Eff, Res, Shown>
+                -> Runtime<_, _, _, _, _, _>)
+        =
+        let computed = ref 0
+        let handed = ResizeArray<Shown>()
+
+        let watched: Component<unit, Model, Msg, Eff, Res, Shown> = {
+            Init = comp.Init
+            Update = comp.Update
+            Resources = comp.Resources
+            View =
+                fun model ->
+                    computed.Value <- computed.Value + 1
+                    { Of = model.Seen }
+        }
+
+        let host = tweak (Host.create Decide.allowAll (fun () -> 1L) 1UL handed.Add)
+        let runtime = make watched host
+        runtime.Start()
+        runtime, computed, handed
+
+    let fresh (interpreter: Interpreter<Msg, Eff, Res>) comp host = Runtime(comp, interpreter, host, ())
+
+    /// `M n` with `n` negative leaves the model the instance it was; every other message moves it.
+    let moving: Component<unit, Model, Msg, Eff, Res, int list> = {
+        echo with
+            Update =
+                fun stamp msg model ->
+                    match msg with
+                    | M n when n < 0 -> model, []
+                    | M 13 -> failwith "update threw"
+                    | _ -> echo.Update stamp msg model
+    }
+
+    [
+        case
+            "the view is computed once for each model installed, and the host is handed one at every drain"
+            (fun expect ->
+                let decide (proposal: Proposal<Eff, Res>) =
+                    match proposal.Effects with
+                    | (_, E 7) :: _ -> Deny "no sevens"
+                    | (_, E 8) :: _ when proposal.Grant.IsNone -> NeedsApproval
+                    | _ -> Allow
+
+                let runtime, computed, handed =
+                    counted moving (fun h -> { h with Decide = decide }) (fresh (Probe()).Interpreter)
+
+                // The count of views computed, the renders the runtime counts and the views the host was handed.
+                let after what (wanted: int) (renders: int) =
+                    same expect (what + ": views computed") computed.Value wanted
+                    same expect (what + ": renders") (runtime.Renders, handed.Count) (renders, renders)
+
+                    same
+                        expect
+                        (what + ": the host holds the model's view")
+                        handed.[handed.Count - 1].Of
+                        runtime.Model.Seen
+
+                after "at boot" 1 1
+                runtime.Dispatch(M -1, user) |> ignore
+                after "a message that left the model as it was" 1 2
+
+                expect
+                    "the host is handed the view it was handed before, and not an equal one"
+                    (obj.ReferenceEquals(handed.[0], handed.[1]))
+
+                runtime.Dispatch(M 1, user) |> ignore
+                after "a message that moved it" 2 3
+                runtime.Dispatch(M 13, user) |> ignore
+                after "a throwing update" 2 4
+                runtime.Dispatch(M 8, user) |> ignore
+                after "a step that parks" 2 5
+                runtime.Reject runtime.Parked.Head.Id |> ignore
+                after "a rejection" 2 6
+                runtime.Dispatch(M 8, user) |> ignore
+                after "a step that parks again" 2 7
+
+                runtime.Approve(Grant.mint runtime.Parked.Head.Id runtime.Parked.Head.Proposal (User "v") 9L 1)
+                |> ignore
+
+                after "an approval that commits" 3 8
+                // The refusal's own message moves the model: one drain, one view.
+                runtime.Dispatch(M 7, user) |> ignore
+                after "a step denied, and the message that says so" 4 9)
+        case
+            "a drain that yields is handed a view at each part, and a view is computed only for a model that moved"
+            (fun expect ->
+                let pending = ResizeArray<unit -> unit>()
+                let mutable self = fun (_: int) -> ()
+
+                let bursting =
+                    Probe(
+                        answer =
+                            fun _ ->
+                                Signal(fun () ->
+                                    for n in [ -1; -2; -3; -4; 2 ] do
+                                        self n)
+                    )
+
+                let runtime, computed, handed =
+                    counted
+                        {
+                            moving with
+                                Update =
+                                    fun stamp msg model ->
+                                        match msg with
+                                        | M 1 -> model, [ Do(E 1) ]
+                                        | M 2 -> fst (moving.Update stamp msg model), []
+                                        | _ -> moving.Update stamp msg model
+                        }
+                        (fun h -> {
+                            h with
+                                Schedule = pending.Add
+                                Fuel = { h.Fuel with Drain = 2 }
+                        })
+                        (fresh bursting.Interpreter)
+
+                self <- fun n -> runtime.Dispatch(M n, user) |> ignore
+                runtime.Dispatch(M 1, user) |> ignore
+
+                while pending.Count > 0 do
+                    let next = pending.[0]
+                    pending.RemoveAt 0
+                    next ()
+
+                same expect "six messages, two to a part" (runtime.Yields, runtime.Renders, handed.Count) (2, 4, 4)
+                same expect "the boot's view and the moved model's" computed.Value 2
+                same expect "the model" runtime.Model.Seen [ 2 ])
+        case "a model that is a value has its view computed again whenever an update ran" (fun expect ->
+            // Identity is no question to ask of a value on both hosts, so an equal one counts as moved; a step that ran no
+            // update to its end leaves what was installed.
+            let computed = ResizeArray<int>()
+
+            let comp: Component<unit, int, Msg, Eff, Res, int> =
+                Component.plain
+                    (fun () -> 7, [])
+                    (fun msg model -> if msg = M 13 then failwith "update threw" else model, [])
+                    (fun _ -> Map.empty)
+                    (fun model ->
+                        computed.Add model
+                        model)
+
+            let handed = ResizeArray<int>()
+
+            let runtime =
+                Runtime(comp, (Probe()).Interpreter, Host.create Decide.allowAll (fun () -> 1L) 1UL handed.Add, ())
+
+            runtime.Start()
+            runtime.Dispatch(M 1, user) |> ignore
+            same expect "an equal value, computed again" (computed.Count, handed.Count) (2, 2)
+            runtime.Dispatch(M 13, user) |> ignore
+            same expect "a refused step computes none" (computed.Count, handed.Count) (2, 3))
+        case
+            "a view that throws is not kept: it is computed again, and the view before it is never shown for it"
+            (fun expect ->
+                let mutable broken = false
+                let mutable computed = 0
+                let handed = ResizeArray<int list>()
+
+                let comp = {
+                    moving with
+                        View =
+                            fun model ->
+                                computed <- computed + 1
+
+                                if broken then
+                                    failwith "the view threw"
+
+                                model.Seen
+                }
+
+                let runtime =
+                    Runtime(comp, (Probe()).Interpreter, Host.create Decide.allowAll (fun () -> 1L) 1UL handed.Add, ())
+
+                runtime.Start()
+                broken <- true
+
+                let throws (msg: Msg) =
+                    try
+                        runtime.Dispatch(msg, user) |> ignore
+                        false
+                    with _ ->
+                        true
+
+                expect "the throw reaches the producer" (throws (M 1))
+                expect "and again at a drain that left the model as it was" (throws (M -1))
+                same expect "nothing was shown for it" (List.ofSeq handed) [ [] ]
+                same expect "each attempt was a render, and asked the view" (runtime.Renders, computed) (3, 3)
+                broken <- false
+                runtime.Dispatch(M -1, user) |> ignore
+                same expect "the model's view, once it can be computed" (List.ofSeq handed) [ []; [ 1 ] ]
+                runtime.Dispatch(M -1, user) |> ignore
+                same expect "which is then kept" (computed, handed.Count) (4, 3))
+        case "a resumed runtime computes the view of the model it was given" (fun expect ->
+            let model = { empty with Seen = [ 5 ] }
+
+            let runtime, computed, handed =
+                counted moving id (fun comp host ->
+                    Runtime.Resume(comp, (Probe()).Interpreter, host, model, [ ResumedStep.Fresh(Then(M -1)) ], 9L))
+
+            same expect "its first paint" (computed.Value, handed.[0].Of) (1, [ 5 ])
+            runtime.Dispatch(M -1, user) |> ignore
+            same expect "then once, until the model moves" (computed.Value, handed.Count) (1, runtime.Renders)
+            runtime.Dispatch(M 6, user) |> ignore
+            same expect "and again when it does" (computed.Value, handed.[handed.Count - 1].Of) (2, [ 5; 6 ]))
+#if !FABLE_COMPILER
+        // .NET only: whether an object is still held is a question for its garbage collector.
+        case "a terminated runtime holds no view" (fun expect ->
+            let run () =
+                let mutable last = WeakReference null
+
+                let host =
+                    Host.create Decide.allowAll (fun () -> 1L) 1UL (fun (view: Shown) -> last <- WeakReference view)
+
+                let comp: Component<unit, Model, Msg, Eff, Res, Shown> = {
+                    Init = echo.Init
+                    Update = echo.Update
+                    Resources = echo.Resources
+                    View = fun model -> { Of = model.Seen }
+                }
+
+                let runtime = Runtime(comp, (Probe()).Interpreter, host, ())
+                runtime.Start()
+                runtime.Dispatch(M 1, user) |> ignore
+                runtime, last
+
+            let collect () =
+                for _ in 1..3 do
+                    GC.Collect()
+                    GC.WaitForPendingFinalizers()
+
+            let runtime, last = run ()
+            collect ()
+            let whileLive = last.IsAlive
+            runtime.Terminate()
+            collect ()
+            expect "the last view is held while the runtime may show it again" whileLive
+            expect "and by nothing once it has terminated" (not last.IsAlive)
+            same expect "the model is kept" runtime.Model.Seen [ 1 ])
+#endif
+    ]
+
 /// A lifted child's seed is in every id it minted, and a log is replayed from it: it is the one its key always gave.
 let private lifts: Case list = [
     case
@@ -1509,6 +1762,7 @@ let cases: Case list =
     @ valueModels
     @ placements
     @ repeatedKinds
+    @ views
     @ lifts
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
