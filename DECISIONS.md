@@ -3492,3 +3492,93 @@ replay's on .NET and under Node, the two long lists as an overflow in Debug and 
 the shape's on both hosts. They are tests, and nothing is proved. A shape is compared across two modules that hold the
 same types before and after an edit, with the module's name taken out, because one program cannot hold two builds of one
 type.
+
+## D58 — A decision keeps the registry it built from a list of restrictions, for that list and no other (2027-01-02)
+
+Phase 859. A step cost the same work whether it asked for anything or not, and some of that work was the same work at
+every step. This entry records what is kept between steps, why none of it can go stale, and what was looked at and left
+alone.
+
+### D58.1 — The registry is kept for the list it was built from
+
+A gate asks the host for a principal's restrictions at every step (`Gate.Restrictions`), and builds the principal's
+registry from the host's and that list. The build walks every kind when a restriction is `Only`. Keeping the registry
+is the obvious saving, and a kept permission is the obvious danger: the host's function may answer differently at the
+next step, and a restriction it adds must decide that step.
+
+**The rule.** The function `Gate.decide` answers still asks the host at every step that invokes something. It uses a
+registry it holds only when the list it was handed is the very list that registry was built from: the same object,
+compared by reference and not by content. Otherwise it builds one.
+
+**Why that is safe.** A registry is a function of two things: the gate, which is a record of immutable fields and one
+for the life of the decision function; and the list, which is an immutable list of immutable restrictions. The same
+list therefore gives the same registry, and a changed answer is a different list. It is not a function of the
+principal, so the principal is not part of the key, and two principals handed one list share one registry. A `Gated`
+restriction holds a function of the host's own, which may read anything: the registry holds that function and calls it
+at every step, so nothing it answers is kept. An empty list is the host's registry itself.
+
+**At most eight are kept, the newest.** A host may have any number of principals. One that makes a new list at each
+call gets no saving and holds eight lists it has done with.
+
+**What a host does to have the saving:** answer one list for as long as it means one thing, from a value and not from a
+list expression inside the function. And apply `Gate.decide` once to its gate: what is kept belongs to the function it
+answers.
+
+What lost:
+
+- **A cache keyed by the principal.** It is stale at the first change. A law changes the host's answer between two
+  steps, and was seen red against it.
+- **Comparing lists by content.** A `Gated` restriction holds a function, and functions have no equality.
+- **A field on `Gate` to hold what is kept.** `Gate` is a public record, and a new field breaks every construction of
+  it.
+- **Keeping registries across the calls of `Gate.decideUnder`.** Given its gate, its ceilings and a step it answers at
+  once, and it has nowhere to keep anything without a new public function. Within one decision it builds a registry for
+  each list once, where a ceiling took two and an approver two.
+
+### D58.2 — A step that invokes nothing builds no registry, and the host is not asked for one
+
+Core reads a registry once for each invocation, so with none there is nothing to read. The step is given an empty
+registry, which refuses whatever is asked of it. Everything else is decided as it was: the policy for the author and
+for each ceiling, the grant's expiry and generation, the staging and the approval, and the approver's own policy.
+
+**One consequence.** `Gate.Restrictions` is not called for such a step. A host whose function also counts, or throws
+for a principal it does not know, no longer does so for a step that invokes nothing. Who may take such a step is the
+policy's to say, and the policy is asked.
+
+### D58.3 — The view is kept for the model it was computed from
+
+`View` is a pure function of the model, so the runtime computes it once for each model installed, and hands the host
+the same view at every drain until a commit moves the model. Moved is what D43.3 says: an `update` ran, and what it
+left is not the instance installed. A model that is a value has no identity to compare on both hosts, so it counts as
+moved whenever an `update` ran, and its view is computed again. A view that throws leaves nothing kept. A terminated
+runtime keeps none. `Host.Render` is still called once for each drain, which is what `machine-one-render-per-drain` is
+about.
+
+**One consequence.** A `View` that reads something besides the model, or a model changed in place, shows the old view
+until the model moves. A component was never allowed either (its members are pure functions), and this is the first
+place it shows.
+
+### D58.4 — The rest is work done once
+
+None of these keeps anything that could change. A runtime, a decision function and a replay index the kinds they were
+given, and the first of two with one id is the kind. A chain's follow-ups wait in two lists, so each is moved once. A
+lifted child's key is hashed at the lift. A child that wants no resource has none prefixed. An entry is written into
+one text. A commitment key holds its two padded blocks in place of its bytes. They are key material as the bytes were.
+
+### D58.5 — Four claims not acted on
+
+- **`ModelStore.useSelector` subscribes again at each render.** It does not: `Subscribe` is one function for the
+  store's life. Nothing was changed, and a law now counts the subscriptions.
+- **An empty prefix needs no work in `prefixResources`.** It does: an empty prefix is a segment of the key, and leaving
+  it out would change every key under it.
+- **The interpreter walks a step's effects twice, and the gate decides in batches over a host's kinds.** There is no
+  such code.
+- **A long chain is quadratic.** It was linear. A wide one was not (D58.4).
+
+### D58.6 — What is claimed
+
+The laws are in `GateLaws.fs`, `RuntimeLaws.fs`, `SessionLaws.fs` and `ReactLaws.fs`. They count: calls of
+`Restrictions` and of `View`, subscriptions, and on .NET the bytes allocated. None reads a clock. Each that counts a
+saving was seen red on the unchanged code. Each that holds a behaviour as it was is green there, and was seen red
+against a wrong version. They are tests, and nothing is proved: no model changed, and the differentials agree as they
+did. Finding a kind by its index and hashing a key once leave nothing to count, so the laws hold only what they answer.

@@ -1900,6 +1900,88 @@
           "Phase 875: an agent's reservation waits for a person, and stores nothing until one approves [sqlite]"
         ]
       }
+    },
+    {
+      "id": "gate-registry-by-list",
+      "level": "tested",
+      "statement": "The function Gate.decide answers decides each step under the restrictions the host answers at that step: when the host's answer changes between two steps, the second is decided under the new one, and it is so again when the first answer comes back, when an equal list is made anew, past the number of registries kept, under a ceiling and through a runtime. Two principals handed one list, and one principal handed two in turn, are each decided by the list handed. A list answered again is not built into a registry again. A step with no invocation asks the host for no restriction, and its policy, its grant's expiry and generation, its self-approval, its ceilings and its approver's policy are decided all the same. Of two kinds with one id, the gate reads the classes of the first.",
+      "boundary": "Tests over chosen inputs, on .NET and under Fable from one list, but for the count of bytes allocated, which is .NET's. That a list is not built again is read from those bytes, and a list made anew at each step is built at each step. Gate.decideUnder keeps nothing between steps. A list a host changes in place by reflection is not considered.",
+      "phase": "fuaran-core#859",
+      "evidence": {
+        "family": "Suite:GateLaws.cases",
+        "cases": [
+          "a step with no invocation asks the host for no restriction, and every other part of its decision stands",
+          "a restriction the host changes between two steps decides the second",
+          "two principals given one list, and one given two, are each decided by the list given",
+          "of two kinds with one id, a gate reads the classes of the first",
+          "a list of restrictions answered again is not turned into a registry again"
+        ]
+      }
+    },
+    {
+      "id": "view-once-per-model",
+      "level": "tested",
+      "statement": "A runtime computes the view of a model once for as long as that model is installed, and hands the host a view at every drain, which it counts in Renders as it did: a message that leaves the model the same instance, a refusal, a parked step, its rejection and a yield compute none. A model that is a value has its view computed again whenever an update ran. A view that throws is not kept and is computed again at the next render, and no earlier view is shown for its model. A resumed runtime computes the view of the model it was given. A terminated runtime holds no view.",
+      "boundary": "Tests over chosen inputs, on .NET and under Fable from one list, but for the last, which asks .NET's garbage collector. View is assumed to be a pure function of the model: one that reads anything else is shown as it was computed.",
+      "phase": "fuaran-core#859",
+      "evidence": {
+        "family": "Suite:RuntimeLaws.cases",
+        "cases": [
+          "the view is computed once for each model installed, and the host is handed one at every drain",
+          "a drain that yields is handed a view at each part, and a view is computed only for a model that moved",
+          "a model that is a value has its view computed again whenever an update ran",
+          "a view that throws is not kept: it is computed again, and the view before it is never shown for it",
+          "a resumed runtime computes the view of the model it was given",
+          "a terminated runtime holds no view"
+        ]
+      }
+    },
+    {
+      "id": "chain-queue-order-and-cost",
+      "level": "tested",
+      "statement": "A chain runs its follow-ups in the order of the rule written with one list for its queue, with the same seeds, the same effects and the same refusal at its fuel, over generated programs. A chain of 20,000 messages sent one at a time and one of 8,001 sent by 4,000 run to their end in bounded stack space. On .NET, a chain twice as wide allocates about twice as much.",
+      "boundary": "Tests, on .NET and under Fable from one list, but for the bytes, which are .NET's. The order and the fuel are also held by the step machine's differential (step-machine-agrees-with-runtime).",
+      "phase": "fuaran-core#859",
+      "evidence": {
+        "family": "Suite:RuntimeLaws.cases",
+        "cases": [
+          "a chain runs each message after every one sent before it, under the seed of its place",
+          "a chain of thousands runs to its end, long or wide, in bounded stack space",
+          "a chain twice as wide copies twice as much, and not four times"
+        ]
+      }
+    },
+    {
+      "id": "lifted-child-reads-its-key-once",
+      "level": "tested",
+      "statement": "A child lifted under a key reads the seed Stamp.forChild gives for that key at every message, with its parent's time and sequence, and the first id under each of four keys is the one stored. Its resources are keyed below its key, an empty key included. On .NET, a lifted child that wants no resource allocates nothing when it is asked.",
+      "boundary": "Tests over four keys, on .NET and under Fable from one list, but for the bytes. That the key is hashed once is read in the source and is not counted.",
+      "phase": "fuaran-core#859",
+      "evidence": {
+        "family": "Suite:RuntimeLaws.cases",
+        "cases": [
+          "a lifted child reads the seed Stamp.forChild gives for its key, and its parent's time and sequence",
+          "a lifted child with no resources is asked for them, and nothing is built from none"
+        ]
+      }
+    },
+    {
+      "id": "session-bytes-stored",
+      "level": "tested",
+      "statement": "The text of an entry of every form, with every character Core escapes, is the text stored in the law, and reads back. A commitment under keys of 32, 63, 64, 65 and 200 bytes is the one stored, taken once or again, and the key prints nothing of itself. A session of 3,000 steps under commitments ends at the stored head and replays to its model. A replay reads a kind registered twice as the first registered. On .NET, an entry is written in a few times its own length, and a commitment under a key allocates less than one taken by hand, by at least the two pads.",
+      "boundary": "Tests over chosen entries, keys and one session, on .NET and under Fable from one list, but for the bytes. The stored texts were written by this package before it wrote an entry into one text and before a key held its pads; the construction itself is held to RFC 4231 by session-laws-on-both-hosts.",
+      "phase": "fuaran-core#859",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "an entry of every form is written as it always was, byte for byte",
+          "a commitment is the one it always was, whatever the length of its key, and a key serves any number of them",
+          "a replay reads a kind registered twice as the first registered, so an effect of it is owed an answer or is not",
+          "a session of 3,000 steps under commitments ends at the head it always did, and replays",
+          "an entry is written into one text: writing it allocates a few times its length, and no text for each string",
+          "a key's two pads are made with the key: a commitment under it allocates none of them"
+        ]
+      }
     }
   ]
 }

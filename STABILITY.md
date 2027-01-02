@@ -301,6 +301,44 @@ To use it, call `ReceiveTraced` with the request's value, bounded in length wher
   Elsewhere `shapeOf` still answers the empty string. The text of a shape is not a format: it is compared, never kept.
 - **Claim level: tested**, on .NET and under Fable in Debug (`ReactLaws.fs`).
 
+### `Fuaran.MVU` and `Fuaran.MVU.Session` — work done at every step is done once (Phase 859, `DECISIONS.md` D58) — no signature moves
+
+- **A step that invokes nothing builds no registry**, and the host's `Restrictions` is not called for it. The policy,
+  the grant, each ceiling and the approver are decided as before.
+- **The function `Gate.decide` answers keeps the registries it builds**, at most eight, each for the list of
+  restrictions it was built from, compared by reference. `Restrictions` is still called at every step that invokes
+  something, so a restriction the host changes decides the next step. A host has the saving when it answers the same
+  list, and not a new one with the same content, for as long as it means the same thing. `Gate.decideUnder` keeps
+  nothing between steps.
+- **A kind is found by its id in constant time** in a runtime, in the function `Gate.decide` answers and in a replay.
+  Of two kinds with one id the first is still the kind.
+- **`View` is computed once for each model installed.** A drain that leaves the model as it was hands the host the view
+  it was handed before. `Host.Render` is still called once per drain and `Renders` counts as it did. A model that is a
+  value, a number or a string, has its view computed again whenever an `update` ran.
+- **A chain whose messages emit many follow-ups is linear** in their number, and was quadratic. The order, the fuel,
+  the seeds and the effects are the same.
+- **`Component.lift` hashes its key once**, a child that wants no resource has none prefixed, `EntryCodec.encode`
+  writes into one text, and a `CommitmentKey` makes its two pads once. Every seed, resource key, entry and commitment
+  is the one it was.
+- **Unchanged:** every public signature, the canonical form, and what a log holds.
+- **Claim level: tested** (`gate-registry-by-list`, `view-once-per-model`, `chain-queue-order-and-cost`,
+  `lifted-child-reads-its-key-once` and `session-bytes-stored` in `proofs.json`), on .NET and under Fable; what is
+  counted in bytes, on .NET.
+
+**What a consumer does.** Nothing, unless one of two functions of its own is not pure. A `View` that reads something
+besides the model shows the view it showed before until the model moves. A `Restrictions` that counts its calls, or
+throws for a principal it does not know, is not called for a step that invokes nothing: such a step is the policy's to
+refuse. To have the registry kept, answer a list held outside the function:
+
+```fsharp
+let agentRules = [ ApprovalFor(Set.singleton "writes") ]
+
+let restrictions principal =
+    match principal with
+    | Agent _ -> agentRules
+    | _ -> []
+```
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
