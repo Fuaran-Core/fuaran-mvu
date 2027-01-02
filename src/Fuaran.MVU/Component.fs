@@ -87,7 +87,15 @@ module Component =
         (liftResource: 'cresource -> 'resource)
         (child: Component<'cflags, 'cmodel, 'cmsg, 'ceffect, 'cresource, 'cview>)
         : Lifted<'cflags, 'cmodel, 'cmsg, 'msg, 'effect, 'resource> =
-        liftWith (fun stamp k -> Stamp.forChild k stamp) key liftMsg (fun e -> Do(liftEffect e)) liftResource child
+        // `Stamp.forChild key`, the key read once here and not at every message.
+        let keyHash = Seed.hashKey key
+
+        let split (stamp: Stamp) (_: string) = {
+            stamp with
+                Seed = Seed.forChildHash stamp.Seed keyHash
+        }
+
+        liftWith split key liftMsg (fun e -> Do(liftEffect e)) liftResource child
 
 /// The identity of a legacy effect: its site label. A non-generic base, so equality is one type test with
 /// no type arguments, which both hosts honour (Fable ignores type arguments in a type test).

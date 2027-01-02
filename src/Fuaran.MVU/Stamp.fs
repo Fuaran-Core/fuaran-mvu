@@ -36,7 +36,7 @@ module Seed =
         z ^^^ (z >>> 31)
 
     /// A 64-bit hash of a key's characters (FNV-1a over UTF-16 code units), for a child's key.
-    let private hashKey (key: string) : uint64 =
+    let internal hashKey (key: string) : uint64 =
         let mutable h = 0xCBF29CE484222325UL
 
         for c in key do
@@ -48,8 +48,11 @@ module Seed =
     let ofSequence (root: uint64) (sequence: int64) : uint64 =
         mix (root ^^^ (uint64 sequence * 0xD6E8FEB86659FD93UL))
 
+    /// `forChild` from the key's hash, for a caller that splits by one key at every step.
+    let internal forChildHash (seed: uint64) (keyHash: uint64) : uint64 = mix (seed ^^^ keyHash)
+
     /// The seed a lifted child reads: the parent's, split by the child's key.
-    let forChild (seed: uint64) (key: string) : uint64 = mix (seed ^^^ hashKey key)
+    let forChild (seed: uint64) (key: string) : uint64 = forChildHash seed (hashKey key)
 
     /// The seed a follow-up reads: the emitting message's, combined with the follow-up's position in that
     /// message's steps (zero-based).
