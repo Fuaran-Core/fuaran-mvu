@@ -18,6 +18,7 @@
     <Compile Include="../../../proofs/oracle/StepMachine.fs" />
     <Compile Include="../../../proofs/oracle/Authority.fs" />
     <Compile Include="../../../proofs/oracle/Decider.fs" />
+    <Compile Include="../../../proofs/oracle/DeciderComponent.fs" />
     <Compile Include="OracleFingerprint.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>

@@ -11,7 +11,7 @@ module OracleFingerprint
 
 /// The fingerprint the two hosts last agreed on. A model edit that changes any answer moves it, and the
 /// leg says so on both hosts.
-let expected: bigint = 853545560I
+let expected: bigint = 470828170I
 
 let private modulus: bigint = 1000000007I
 
@@ -524,6 +524,119 @@ let private deciderRound (h: bigint) (seed: bigint) : bigint =
 
     fold (fold h3 viewed.second.upto) viewed.second.view
 
+/// The component model's subject: `deciderSubject` behind a gate that parks one key's appends, a store that takes keys and two
+/// more offers.
+let componentSetup: DeciderComponent.setup<bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint> = {
+    DeciderComponent.setup.link = deciderLink
+    DeciderComponent.setup.genesis = 9I
+    DeciderComponent.setup.d = deciderSubject
+    DeciderComponent.setup.actor = 4I
+    DeciderComponent.setup.encode = fun event -> event % 7I
+    DeciderComponent.setup.retries = 2I
+    DeciderComponent.setup.keyed = true
+    DeciderComponent.setup.fuel = 1I
+    DeciderComponent.setup.chain_fuel = 1I
+    DeciderComponent.setup.resources = fun _ -> []
+    DeciderComponent.setup.gate =
+        fun proposal ->
+            match proposal.effects with
+            | [ DeciderComponent.AppendAt(key, _, _) ] when key = 11I -> StepMachine.Park
+            | _ -> StepMachine.Allow
+}
+
+/// A component that has not started, over an empty stream with one other writer.
+let componentWorld: DeciderComponent.world<bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint> = {
+    DeciderComponent.world.shared = {
+        Decider.world.shared = {
+            Decider.store.rows = []
+            Decider.store.receipts = []
+        }
+        Decider.world.writers = [ Decider.initial_of 9I deciderSubject ]
+    }
+    DeciderComponent.world.machine =
+        StepMachine.initial {
+            DeciderComponent.``component``.runs = 0I
+            DeciderComponent.``component``.held = Decider.Nothing
+            DeciderComponent.``component``.in_flight = Decider.Nothing
+            DeciderComponent.``component``.last = Decider.Nothing
+            DeciderComponent.``component``.faulted = false
+        }
+    DeciderComponent.world.items = []
+    DeciderComponent.world.opening = Decider.Nothing
+}
+
+let rec private componentActs
+    (state: bigint)
+    (n: int)
+    (acc: DeciderComponent.act_<bigint, bigint, bigint> list)
+    : DeciderComponent.act_<bigint, bigint, bigint> list =
+    if n = 0 then
+        acc
+    else
+        let s = next state
+        let pick = s % 20I
+        let at = (s / 20I) % 2I
+
+        let act =
+            if pick < 5I then
+                DeciderComponent.Says((s / 100I) % 12I, (s / 1000I) % 50I)
+            elif pick < 9I then
+                DeciderComponent.Performs(
+                    at,
+                    if s % 7I = 0I then DeciderComponent.Unsure(s % 2I = 0I)
+                    elif s % 11I = 0I then DeciderComponent.Fails
+                    else DeciderComponent.Clearly
+                )
+            elif pick < 13I then
+                DeciderComponent.Answers at
+            elif pick = 13I then
+                DeciderComponent.Opens
+            elif pick < 16I then
+                DeciderComponent.IsOpened(Decider.Just((s / 20I) % 40I))
+            elif pick = 16I then
+                DeciderComponent.Restarts(s % 3I = 0I)
+            elif pick = 17I then
+                DeciderComponent.Elsewhere(Decider.Read 0I)
+            else
+                DeciderComponent.Elsewhere(Decider.Ask(0I, true, 5I, (s / 100I) % 12I, (s / 1000I) % 50I))
+
+        componentActs s (n - 1) (act :: acc)
+
+let private componentRound (h: bigint) (seed: bigint) : bigint =
+    let world =
+        DeciderComponent.all_happen componentSetup componentWorld (componentActs (seed + 5I) 60 [])
+
+    let m = world.machine.model
+    let h1 = foldAll recordCode h world.shared.shared.rows
+
+    let held =
+        match m.held with
+        | Decider.Just current -> heldCode current
+        | Decider.Nothing -> 1I
+
+    let flight =
+        match m.in_flight with
+        | Decider.Just flight -> 2I + flight.key * 3I + flight.left * 5I + foldAll id 7I flight.offered
+        | Decider.Nothing -> 1I
+
+    let last =
+        match m.last with
+        | Decider.Nothing -> 1I
+        | Decider.Just last ->
+            last.first
+            + match last.second with
+              | DeciderComponent.OStored records -> 2I + Decider.length records
+              | DeciderComponent.OAlreadyStored first -> 11I + first.first
+              | DeciderComponent.ONothing -> 3I
+              | DeciderComponent.ORejected why -> 13I + why
+              | DeciderComponent.OBusy -> 4I
+              | DeciderComponent.ONotOpen -> 5I
+              | DeciderComponent.OMoved -> 6I
+              | DeciderComponent.ONotStored -> 7I
+              | DeciderComponent.OUnknown -> 8I
+
+    fold (fold (fold (fold h1 held) (flight % modulus)) last) (Decider.length world.items)
+
 let rec private rounds (h: bigint) (seed: bigint) (n: int) : bigint =
     if n = 0 then
         h
@@ -538,8 +651,10 @@ let rec private rounds (h: bigint) (seed: bigint) (n: int) : bigint =
         let h6 = machineRound h5 seed
         let h7 = authorityRound h6 seed
         let h8 = deciderRound h7 seed
-        rounds h8 (seed + 13I) (n - 1)
+        let h9 = componentRound h8 seed
+        rounds h9 (seed + 13I) (n - 1)
 
-/// The fingerprint of the seven models over the fixed corpus: 40 rounds of a drain run, a ring run, a diff
-/// round, a step-machine round (the chain is driven through the machine), a gate round and an event-sourcing round each.
+/// The fingerprint of the eight models over the fixed corpus: 40 rounds of a drain run, a ring run, a diff
+/// round, a step-machine round (the chain is driven through the machine), a gate round, an event-sourcing round and a
+/// round of the component over it each.
 let fingerprint () : bigint = rounds 17I 1I 40

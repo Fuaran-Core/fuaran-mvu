@@ -22,9 +22,9 @@ open Fuaran.MVU.Tests.Rand
 open Fuaran.MVU.Tests.EventSourcingLaws
 open Fuaran.MVU.Tests.EventSourcingLaws.Ledger
 
-type private Kind = Aggregate<Command, Event, State, Short>
-type private Ask = Fuaran.MVU.EventSourcing.Command<Command>
-type private Held = Current<State>
+type Kind = Aggregate<Command, Event, State, Short>
+type Ask = Fuaran.MVU.EventSourcing.Command<Command>
+type Held = Current<State>
 type private Told = Reply<Result<StoredOutcome<Event, State>, StoredRefusal<Short>>>
 type private View = (string * Event) list
 
@@ -38,7 +38,7 @@ type private Subject = {
 }
 
 /// What both sides answer, in one form.
-type private Answer =
+type Answer =
     | Appended of Held * OpRecord<Fact<Event>> list
     | Duplicate of EntryRef
     | AlreadyStored of Head
@@ -47,9 +47,9 @@ type private Answer =
     | Other of string
 
 [<Literal>]
-let private Stream = "ledger"
+let Stream = "ledger"
 
-let private kind: Kind = {
+let kind: Kind = {
     Decider = decider
     Codec = codec
     HashFn = OpStream.defaultHash
@@ -73,7 +73,7 @@ let private shipped: Subject = {
 }
 
 /// The model's side, at the package's own types.
-module private Model =
+module Model =
 
     type Record = Decider.record<Event, string, string, Actor>
     type Store = Decider.store<Event, string, string, Actor>
@@ -206,7 +206,7 @@ let private pureAnswerOf (told: Result<Handled<Event, State>, Refused<Short>>) :
     | Error(Refused.Rejected why) -> Rejected why
     | Error(Refused.Stale(expected, actual)) -> Stale(expected, actual)
 
-let private unwrap (read: Result<'a, 'e>) : 'a =
+let unwrap (read: Result<'a, 'e>) : 'a =
     match read with
     | Ok value -> value
     | Error fault -> failwithf "%A" fault

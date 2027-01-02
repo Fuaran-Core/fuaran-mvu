@@ -24,6 +24,7 @@ let private failed =
     + runAll "oracle" StepDifferential.cases
     + runAll "oracle" GateDifferential.cases
     + runAll "oracle" DeciderDifferential.cases
+    + runAll "oracle" ComponentDifferential.cases
 
 if failed > 0 then
     failwithf "%d case(s) failed under Fable" failed

@@ -3,6 +3,11 @@ module StepChain
 #nowarn "26" "40" "49" "64" "1182" "3220"
 open FStarCustard
 
+type step<'m, 'e> =
+  | Do of 'e
+  | Then of 'm
+
+
 type pair<'a, 'b> = {
   first : 'a;
   second : 'b;
@@ -17,11 +22,6 @@ let rec append (xs : list<'a>) (ys : list<'a>) : list<'a> =
   (match xs with
    | [] -> ys
    | (x :: rest) -> (x :: (append rest ys)))
-
-type step<'m, 'e> =
-  | Do of 'e
-  | Then of 'm
-
 
 type outcome<'md, 'e> =
   | Computed of 'md * list<'e> * bigint

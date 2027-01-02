@@ -3,37 +3,20 @@ module Decider
 #nowarn "26" "40" "49" "64" "1182" "3220"
 open FStarCustard
 
-type fact<'ev, 'k> = {
-  ``event`` : 'ev;
-  key : 'k;
-  place : bigint;
+type anchor<'h> = {
+  at : bigint;
+  tip : 'h;
 }
-
-type linker<'ev, 'k, 'h, 'ac> = (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)
-
-let rec length (xs : list<'a>) : bigint =
-  (match xs with
-   | [] -> (0I)
-   | (tmp :: rest) -> (Prims.op_Plus (1I) (length rest)))
-
-let rec append (xs : list<'a>) (ys : list<'a>) : list<'a> =
-  (match xs with
-   | [] -> ys
-   | (x :: rest) -> (x :: (append rest ys)))
-
-let rec take (n : bigint) (xs : list<'a>) : list<'a> =
-  (match xs with
-   | [] -> []
-   | (x :: rest) -> (if (n = (0I)) then [] else (x :: (take (Prims.op_Minus n (1I)) rest))))
-
-let rec drop (n : bigint) (xs : list<'a>) : list<'a> =
-  (match xs with
-   | [] -> []
-   | (tmp :: rest) -> (if (n = (0I)) then xs else (drop (Prims.op_Minus n (1I)) rest)))
 
 type pair<'a, 'b> = {
   first : 'a;
   second : 'b;
+}
+
+type current<'st, 'k, 'h> = {
+  state : 'st;
+  head : anchor<'h>;
+  keys : list<pair<'k, pair<bigint, 'h>>>;
 }
 
 type opt<'a> =
@@ -41,26 +24,21 @@ type opt<'a> =
   | Just of 'a
 
 
-let rec lookup (key : 'k) (xs : list<pair<'k, 'a>>) : opt<'a> =
-  (match xs with
-   | [] -> Nothing
-   | ({ pair.first = key'; second = value } :: rest) -> 
-       (if (key' = key) then (Just (value)) else (lookup key rest)))
+type fact<'ev, 'k> = {
+  ``event`` : 'ev;
+  key : 'k;
+  place : bigint;
+}
 
-let rec nth (n : bigint) (fallback : 'a) (xs : list<'a>) : 'a =
-  (match xs with
-   | [] -> fallback
-   | (x :: rest) -> (if (n = (0I)) then x else (nth (Prims.op_Minus n (1I)) fallback rest)))
+type record<'ev, 'k, 'h, 'ac> = {
+  seq : bigint;
+  actor : 'ac;
+  op : fact<'ev, 'k>;
+  prev : 'h;
+  hash : 'h;
+}
 
-let rec set (n : bigint) (value : 'a) (xs : list<'a>) : list<'a> =
-  (match xs with
-   | [] -> []
-   | (x :: rest) -> (if (n = (0I)) then (value :: rest) else (x :: (set (Prims.op_Minus n (1I)) value rest))))
-
-let index_add (key : 'k) (value : 'a) (keys : list<pair<'k, 'a>>) : list<pair<'k, 'a>> =
-  (match (lookup key keys) with
-   | (Just (tmp)) -> keys
-   | Nothing -> ({ pair.first = key; second = value } :: keys))
+type linker<'ev, 'k, 'h, 'ac> = (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)
 
 type decision<'ev, 'rj> =
   | Events of list<'ev>
@@ -73,42 +51,18 @@ type decider<'c, 'ev, 'st, 'rj> = {
   evolve : ('st -> 'ev -> 'st);
 }
 
-type anchor<'h> = {
-  at : bigint;
-  tip : 'h;
-}
+type handled<'ev, 'st, 'rj, 'k, 'h, 'ac> =
+  | Appended of current<'st, 'k, 'h> * list<record<'ev, 'k, 'h, 'ac>>
+  | Duplicate of pair<bigint, 'h>
+  | Rejected of 'rj
+  | Stale of 'h * 'h
 
-type current<'st, 'k, 'h> = {
-  state : 'st;
-  head : anchor<'h>;
-  keys : list<pair<'k, pair<bigint, 'h>>>;
-}
 
-type record<'ev, 'k, 'h, 'ac> = {
-  seq : bigint;
-  actor : 'ac;
-  op : fact<'ev, 'k>;
-  prev : 'h;
-  hash : 'h;
-}
-
-let take_record (d : decider<'c, 'ev, 'st, 'rj>) (at : current<'st, 'k, 'h>) (r : record<'ev, 'k, 'h, 'ac>) : current<'st, 'k, 'h> =
-  { current.state = ((d).evolve (at).state ((r).op).``event``);
-    head = { anchor.at = (Prims.op_Plus (r).seq (1I)); tip = (r).hash };
-    keys = (index_add ((r).op).key { pair.first = (r).seq; second = (r).hash } (at).keys) }
-
-let rec advance (d : decider<'c, 'ev, 'st, 'rj>) (at : current<'st, 'k, 'h>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : current<'st, 'k, 'h> =
-  (match rs with
-   | [] -> at
-   | (r :: rest) -> (advance d (take_record d at r) rest))
-
-let initial_of (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) : current<'st, 'k, 'h> =
-  { current.state = (d).initial;
-    head = { anchor.at = (0I); tip = genesis };
-    keys = [] }
-
-let rehydrate (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : current<'st, 'k, 'h> =
-  (advance d (initial_of genesis d) rs)
+let rec lookup (key : 'k) (xs : list<pair<'k, 'a>>) : opt<'a> =
+  (match xs with
+   | [] -> Nothing
+   | ({ pair.first = key'; second = value } :: rest) -> 
+       (if (key' = key) then (Just (value)) else (lookup key rest)))
 
 let rec chain (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (from : anchor<'h>) (actor : 'ac) (key : 'k) (place : bigint) (events : list<'ev>) : list<record<'ev, 'k, 'h, 'ac>> =
   (match events with
@@ -122,12 +76,20 @@ let rec chain (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (from : anch
                         hash = hash } :: (chain link { anchor.at = (Prims.op_Plus (from).at (1I));
                                                        tip = hash } actor key (Prims.op_Plus place (1I)) rest))))
 
-type handled<'ev, 'st, 'rj, 'k, 'h, 'ac> =
-  | Appended of current<'st, 'k, 'h> * list<record<'ev, 'k, 'h, 'ac>>
-  | Duplicate of pair<bigint, 'h>
-  | Rejected of 'rj
-  | Stale of 'h * 'h
+let index_add (key : 'k) (value : 'a) (keys : list<pair<'k, 'a>>) : list<pair<'k, 'a>> =
+  (match (lookup key keys) with
+   | (Just (tmp)) -> keys
+   | Nothing -> ({ pair.first = key; second = value } :: keys))
 
+let take_record (d : decider<'c, 'ev, 'st, 'rj>) (at : current<'st, 'k, 'h>) (r : record<'ev, 'k, 'h, 'ac>) : current<'st, 'k, 'h> =
+  { current.state = ((d).evolve (at).state ((r).op).``event``);
+    head = { anchor.at = (Prims.op_Plus (r).seq (1I)); tip = (r).hash };
+    keys = (index_add ((r).op).key { pair.first = (r).seq; second = (r).hash } (at).keys) }
+
+let rec advance (d : decider<'c, 'ev, 'st, 'rj>) (at : current<'st, 'k, 'h>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : current<'st, 'k, 'h> =
+  (match rs with
+   | [] -> at
+   | (r :: rest) -> (advance d (take_record d at r) rest))
 
 let handle (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (d : decider<'c, 'ev, 'st, 'rj>) (actor : 'ac) (key : 'k) (command : 'c) (read : current<'st, 'k, 'h>) (now : current<'st, 'k, 'h>) : handled<'ev, 'st, 'rj, 'k, 'h, 'ac> =
   (match (lookup key (now).keys) with
@@ -139,22 +101,42 @@ let handle (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (d : decider<'c
                                                                                                                  head = (now).head;
                                                                                                                  keys = (now).keys } records), records))) else (Stale (((read).head).tip, ((now).head).tip)))))
 
-let rec head_of (from : anchor<'h>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : anchor<'h> =
-  (match rs with
-   | [] -> from
-   | (r :: rest) -> (head_of { anchor.at = (Prims.op_Plus (r).seq (1I));
-                               tip = (r).hash } rest))
+let initial_of (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) : current<'st, 'k, 'h> =
+  { current.state = (d).initial;
+    head = { anchor.at = (0I); tip = genesis };
+    keys = [] }
 
 type store<'ev, 'k, 'h, 'ac> = {
   rows : list<record<'ev, 'k, 'h, 'ac>>;
   receipts : list<pair<'k, anchor<'h>>>;
 }
 
+type world<'ev, 'st, 'k, 'h, 'ac> = {
+  shared : store<'ev, 'k, 'h, 'ac>;
+  writers : list<current<'st, 'k, 'h>>;
+}
+
+let rec append (xs : list<'a>) (ys : list<'a>) : list<'a> =
+  (match xs with
+   | [] -> ys
+   | (x :: rest) -> (x :: (append rest ys)))
+
 type kept<'h> =
   | Kept
   | Known of anchor<'h>
   | Moved of anchor<'h> * anchor<'h>
 
+
+let rec head_of (from : anchor<'h>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : anchor<'h> =
+  (match rs with
+   | [] -> from
+   | (r :: rest) -> (head_of { anchor.at = (Prims.op_Plus (r).seq (1I));
+                               tip = (r).hash } rest))
+
+let rec length (xs : list<'a>) : bigint =
+  (match xs with
+   | [] -> (0I)
+   | (tmp :: rest) -> (Prims.op_Plus (1I) (length rest)))
 
 let store_append (keyed : bool) (genesis : 'h) (key : 'k) (expected : anchor<'h>) (rs : list<record<'ev, 'k, 'h, 'ac>>) (s : store<'ev, 'k, 'h, 'ac>) : pair<kept<'h>, store<'ev, 'k, 'h, 'ac>> =
   (match (if keyed then (lookup key (s).receipts) else Nothing) with
@@ -167,6 +149,31 @@ let store_append (keyed : bool) (genesis : 'h) (key : 'k) (expected : anchor<'h>
                                                                                                                                   second = (head_of { anchor.at = (0I);
                                                                                                                                                       tip = genesis } rows) } :: (s).receipts) else (s).receipts) } }) else { pair.first = (Moved (expected, actual));
                                                                                                                                                                                                                               second = s })))
+
+let rec drop (n : bigint) (xs : list<'a>) : list<'a> =
+  (match xs with
+   | [] -> []
+   | (tmp :: rest) -> (if (n = (0I)) then xs else (drop (Prims.op_Minus n (1I)) rest)))
+
+type act<'c, 'k, 'ac> =
+  | Ask of bigint * bool * 'ac * 'k * 'c
+  | Read of bigint
+
+
+let rec take (n : bigint) (xs : list<'a>) : list<'a> =
+  (match xs with
+   | [] -> []
+   | (x :: rest) -> (if (n = (0I)) then [] else (x :: (take (Prims.op_Minus n (1I)) rest))))
+
+let rec set (n : bigint) (value : 'a) (xs : list<'a>) : list<'a> =
+  (match xs with
+   | [] -> []
+   | (x :: rest) -> (if (n = (0I)) then (value :: rest) else (x :: (set (Prims.op_Minus n (1I)) value rest))))
+
+let rec nth (n : bigint) (fallback : 'a) (xs : list<'a>) : 'a =
+  (match xs with
+   | [] -> fallback
+   | (x :: rest) -> (if (n = (0I)) then x else (nth (Prims.op_Minus n (1I)) fallback rest)))
 
 type stored<'ev, 'st, 'rj, 'k, 'h, 'ac> =
   | SAppended of current<'st, 'k, 'h> * list<record<'ev, 'k, 'h, 'ac>>
@@ -201,28 +208,6 @@ let catch_up (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (read : current<'st
    | [] -> (if ((head_of { anchor.at = (0I); tip = genesis } rows) = (read).head) then (Just (read)) else Nothing)
    | (r :: rest) -> (if (((r).seq = ((read).head).at) && ((r).prev = ((read).head).tip)) then (Just ((advance d read (r :: rest)))) else Nothing))
 
-let rec handle_within (keyed : bool) (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (others : (bigint -> store<'ev, 'k, 'h, 'ac> -> store<'ev, 'k, 'h, 'ac>)) (act : bigint) (retries : bigint) (actor : 'ac) (key : 'k) (command : 'c) (read : current<'st, 'k, 'h>) (s : store<'ev, 'k, 'h, 'ac>) : pair<stored<'ev, 'st, 'rj, 'k, 'h, 'ac>, store<'ev, 'k, 'h, 'ac>> =
-  (let tmp = (handle_stored keyed link genesis d actor key command read (others act s)) in
-   (match (tmp).first with
-    | (SStale (tmp1, tmp2)) -> (if (retries = (0I)) then tmp else (let now = (others (Prims.op_Plus act (1I)) (tmp).second) in
-                                                                   (match (catch_up genesis d read (now).rows) with
-                                                                    | Nothing -> 
-                                                                        { pair.first = SDetached;
-                                                                          second = now }
-                                                                    | (Just (current)) -> 
-                                                                        (handle_within keyed link genesis d others (Prims.op_Plus act (2I)) (Prims.op_Minus retries (1I)) actor key command current now))))
-    | tmp1 -> tmp))
-
-type world<'ev, 'st, 'k, 'h, 'ac> = {
-  shared : store<'ev, 'k, 'h, 'ac>;
-  writers : list<current<'st, 'k, 'h>>;
-}
-
-type act<'c, 'k, 'ac> =
-  | Ask of bigint * bool * 'ac * 'k * 'c
-  | Read of bigint
-
-
 let perform (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (w : world<'ev, 'st, 'k, 'h, 'ac>) (a : act<'c, 'k, 'ac>) : world<'ev, 'st, 'k, 'h, 'ac> =
   (match a with
    | (Ask (writer, keyed, actor, key, command)) -> 
@@ -238,6 +223,21 @@ let perform (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (genesis : 'h)
                               { world.shared = (w).shared;
                                 writers = (set writer now (w).writers) }
                           | Nothing -> w)))
+
+let rehydrate (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (rs : list<record<'ev, 'k, 'h, 'ac>>) : current<'st, 'k, 'h> =
+  (advance d (initial_of genesis d) rs)
+
+let rec handle_within (keyed : bool) (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (others : (bigint -> store<'ev, 'k, 'h, 'ac> -> store<'ev, 'k, 'h, 'ac>)) (act : bigint) (retries : bigint) (actor : 'ac) (key : 'k) (command : 'c) (read : current<'st, 'k, 'h>) (s : store<'ev, 'k, 'h, 'ac>) : pair<stored<'ev, 'st, 'rj, 'k, 'h, 'ac>, store<'ev, 'k, 'h, 'ac>> =
+  (let tmp = (handle_stored keyed link genesis d actor key command read (others act s)) in
+   (match (tmp).first with
+    | (SStale (tmp1, tmp2)) -> (if (retries = (0I)) then tmp else (let now = (others (Prims.op_Plus act (1I)) (tmp).second) in
+                                                                   (match (catch_up genesis d read (now).rows) with
+                                                                    | Nothing -> 
+                                                                        { pair.first = SDetached;
+                                                                          second = now }
+                                                                    | (Just (current)) -> 
+                                                                        (handle_within keyed link genesis d others (Prims.op_Plus act (2I)) (Prims.op_Minus retries (1I)) actor key command current now))))
+    | tmp1 -> tmp))
 
 let rec run (link : (bigint -> 'h -> 'ac -> fact<'ev, 'k> -> 'h)) (genesis : 'h) (d : decider<'c, 'ev, 'st, 'rj>) (w : world<'ev, 'st, 'k, 'h, 'ac>) (acts : list<act<'c, 'k, 'ac>>) : world<'ev, 'st, 'k, 'h, 'ac> =
   (match acts with

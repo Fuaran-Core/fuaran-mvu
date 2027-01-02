@@ -40,7 +40,8 @@ let private tests =
             (Differential.cases
              @ StepDifferential.cases
              @ GateDifferential.cases
-             @ DeciderDifferential.cases)
+             @ DeciderDifferential.cases
+             @ ComponentDifferential.cases)
         ofCases "Proofs.Ladder" Ladder.cases
         ofCases "Packages" PackageTests.cases
     ]

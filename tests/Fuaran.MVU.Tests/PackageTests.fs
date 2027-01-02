@@ -3,7 +3,7 @@
 
 /// The eight packages as they ship, read from the nupkg files `run.ps1`'s pack stage writes to `artifacts/pack/`, and
 /// the build settings they ship from (Phase 789, DECISIONS.md D35; the seventh, Phase 851, D36; the eighth,
-/// Phase 874, D53). .NET only: it reads files.
+/// Phase 874, D53; Phase 875, D55). .NET only: it reads files.
 module Fuaran.MVU.Tests.PackageTests
 
 open System
@@ -165,6 +165,24 @@ let cases: Case list = [
                     $"{id} depends on {dependency}"
                     (dependency <> "Fuaran.MVU.EventSourcing"
                      && not (dependency.StartsWith "Fuaran.StreamStore"))
+
+    case "875: the sample is built and never packed, and no package references it"
+    <| fun expect ->
+        let samples =
+            Directory.GetFiles(file "samples", "*.fsproj", SearchOption.AllDirectories)
+
+        expect "a sample's project is found" (samples.Length = 2)
+
+        for path in samples do
+            expect
+                $"{Path.GetFileName path} says it is not packable"
+                (XDocument.Load(path).Descendants(XName.Get "IsPackable")
+                 |> Seq.exists (fun packable -> packable.Value.Trim() = "false"))
+
+        for id in ids do
+            expect
+                $"{id} references a sample"
+                (not ((File.ReadAllText(file $"src/{id}/{id}.fsproj")).Contains "samples/"))
 
     case "t4: the test host, which references the proof oracle, runs on the FSharp.Core the repository pins"
     <| fun expect ->

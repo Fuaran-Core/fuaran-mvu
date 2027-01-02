@@ -36,6 +36,7 @@
     <!-- Event sourcing (Phase 874): its laws, and the differential against its model, which shares their subject. -->
     <Compile Include="Shared/EventSourcingLaws.fs" />
     <Compile Include="Shared/DeciderDifferential.fs" />
+    <Compile Include="Shared/ComponentDifferential.fs" />
     <!-- .NET only: the remote session's laws (Phase 851), whose threads check is .NET's. Before the ladder, which holds its rows to these cases. -->
     <!-- The SeatBooking sample's scenarios (Phase 875): over the memory store here and under Node, and over the SQLite
          store here alone. They live with the sample; it does not compile them. -->

@@ -348,7 +348,7 @@
     {
       "id": "models-fingerprint-across-hosts",
       "level": "tested",
-      "statement": "The seven extracted models, driven over one fixed corpus, fold every answer into one number that is the same on .NET and under Fable: Fable's transpilation of each model is held to the .NET run of it. The step machine's round drives the chain through the machine; the gate's round decides drawn steps under drawn restrictions, under two ceilings, as dispatches and as presentations of drawn grants, with the join written out as Core defines it.",
+      "statement": "The eight extracted models, driven over one fixed corpus, fold every answer into one number that is the same on .NET and under Fable: Fable's transpilation of each model is held to the .NET run of it. The step machine's round drives the chain through the machine; the gate's round decides drawn steps under drawn restrictions, under two ceilings, as dispatches and as presentations of drawn grants, with the join written out as Core defines it.",
       "boundary": "One corpus; a transpilation defect that changes no answer on it is not seen.",
       "phase": "fuaran-core#647",
       "evidence": {
@@ -1608,6 +1608,174 @@
         "cases": [
           "Phase 874: every stored event line decodes, and encodes back to its own bytes",
           "Phase 874: a stream holding an old case verifies from its text and as decoded alike, and folds as the new one"
+        ]
+      }
+    },
+    {
+      "id": "es-component-simulates-decider",
+      "level": "proved",
+      "statement": "An aggregate as a component of the loop is its decider. A command given to an idle component through the step machine hands the store exactly one append, of exactly the events Decide gives on the aggregate held, every one and in order, chained from its head and under the command's key; when Decide refuses or gives none, one read and no append; when the key is known, nothing; and the aggregate held does not move. Performed and answered, that append is one `Decider.handle_stored`: the same store, and the component then holds the aggregate `handle_stored` answers, which is the fold of the whole stream, or the one it held when nothing was stored. An append performed late, whatever was stored before it, is `handle_stored` read at the place it was decided at.",
+      "boundary": "About `AggregateComponent.update` run by the step machine's model (machine-step-whole-or-nothing) over the event-sourcing model's store, both as they stand. That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). The gate is taken to allow the two steps; a step it parks or denies moves nothing and hands nothing over. Nothing is said of who sent a message: that an answer's step offers only what its sender's step offered is the code's rule and a law (es-component-laws-on-both-hosts), not a theorem. Nor that a command is ever settled. The extraction is held to the shipped component by es-component-agrees-with-model.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "theorem": "es_component_simulates_decider",
+        "supporting": [
+          "asking_is_deciding",
+          "performing_is_handling",
+          "decided_is_handled",
+          "dispatch_takes"
+        ],
+        "model": "proofs/DeciderComponent.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-component-run-keeps-the-fold",
+      "level": "proved",
+      "statement": "After ANY run of a component over a stream, with other writers between its acts, its effects performed and answered in any order, answers that say nothing and stores that refuse, openings, restarts that send the outstanding effects again and restarts that do not, and a gate that allows, parks or denies any step: the aggregate it holds is the fold of a prefix of the stream, its place and its key index with it; a command it calls stored is one whose key the stream holds; every append still with the store is its command's decision, whole, on the fold of exactly the records it hangs from; the stream only grew; and nothing was added under a key it held, so a command that landed is never stored twice.",
+      "boundary": "Holds from a component that has not started, over any well-formed stream (`fresh_is_ok`). That the store takes one act on a stream at a time is a premise (es-host-serialises-a-stream), and that `Decide` and `Evolve` are functions is another (es-evolve-is-a-function). An effect is answered at most once, and not after a restart, and the whole stream an opening reads is read after that opening began: both are the runtime's reply and resource tokens, taken as the shape of a run here (machine-revoked-instance-refused; runtime-replies-and-placement). A restart gives the component the model it had: that a session log's replay does is the session package's (session-laws-on-both-hosts), and es-restore-converges tests the two together. A record that does not decode is not in the model (tested).",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "theorem": "every_run_keeps_the_fold",
+        "supporting": [
+          "happening_keeps",
+          "performing_keeps",
+          "deciding_keeps",
+          "answer_keeps",
+          "opened_keeps",
+          "absorb_holds",
+          "fresh_is_ok"
+        ],
+        "model": "proofs/DeciderComponent.fst",
+        "prover": "proofs/proofs-kit.json"
+      }
+    },
+    {
+      "id": "es-component-agrees-with-model",
+      "level": "tested",
+      "statement": "The extracted model and the shipped component, run by the shipped Runtime over the memory store through the shipped performers, agree over generated runs: commands under fresh and repeated keys, effects performed and answered in any order, stores that cannot say or will not, another writer, openings that fail or are overtaken, a gate that denies a key, and restarts of both kinds. After every act the component's whole model, every effect that is with the store, the answer it was given and every row's place and hash are compared. The runs are required to meet every outcome, stage and answer there is. The only evidence that the proved model is about the component that ships. That the comparison can tell is the roster: six variants, each the shipped code with one proved rule broken from outside, and each refused, on .NET and under Fable. Both proved properties have one.",
+      "boundary": "Agreement over the inputs drawn (120 seeds of 80 acts on .NET and under Fable), never over all inputs, and over the memory store alone, with its keyed append and without. A restart here is a second runtime given the first one's model; a restore from a session's log is es-restore-converges. The reasons a store gives are not in the model and are not compared.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Proofs.Oracle",
+        "cases": [
+          "Proofs.Oracle component: the extracted model and the aggregate's component answer alike over generated runs with other writers, failing stores, openings and restarts"
+        ],
+        "roster": {
+          "count": 6,
+          "variants": [
+            {
+              "row": "es-component-simulates-decider",
+              "cases": [
+                "Proofs.Oracle component go-red, es-component-simulates-decider: a model that moves when it asks, and not when it is answered",
+                "Proofs.Oracle component go-red, es-component-simulates-decider: an append of some of the events decided",
+                "Proofs.Oracle component go-red, es-component-simulates-decider: an aggregate that an answered append leaves where it was"
+              ]
+            },
+            {
+              "row": "es-component-run-keeps-the-fold",
+              "cases": [
+                "Proofs.Oracle component go-red, es-component-run-keeps-the-fold: a performer that appends at whatever head the store has",
+                "Proofs.Oracle component go-red, es-component-run-keeps-the-fold: a component that keeps the state it had when it starts again",
+                "Proofs.Oracle component go-red, es-component-run-keeps-the-fold: a component that offers its events without end"
+              ]
+            }
+          ],
+          "without": []
+        }
+      }
+    },
+    {
+      "id": "es-restore-converges",
+      "level": "tested",
+      "statement": "A component restored from its session's log takes its state from the stream and not from the session: until the stream is read it has none and decides nothing. Restored with an append outstanding, by the session package's own restore, it ends with the command's events stored once, whether the append had landed or not, whether another writer came between, whether the host declared the kind idempotent and it was sent again under its first key or did not and the component was told, and whether the store takes keys; and the component knows the command landed. Pass on .NET and under Fable, and in the sample on the SQLite store on .NET.",
+      "boundary": "Tests over every combination of those, with one command in flight, which is all the component has. A process that ends is a second runtime over the same store and the saved log. The host declares `es/append` idempotent; the package does not reference the session package and cannot.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Suite:EventSourcingLaws.cases",
+        "cases": [
+          "Phase 875: a restore reads the stream, and settles the command that was in flight, once",
+          "Phase 875: a restored component has no state until it has read the stream, whatever its session says"
+        ]
+      }
+    },
+    {
+      "id": "es-component-laws-on-both-hosts",
+      "level": "tested",
+      "statement": "The component's laws over its public surface: it asks for one append and moves when the store answers; one command is in flight, and another is turned away and not kept; a refusal decided on an old state is not final until the stream is read; a stale command is decided again on what is there, as often as the host allows and no more, and is offered again only if it decides the very events its sender's step was admitted with, so an agent's command refused on an old state is not stored under the host's name once the state is read; a store that cannot say and one that refuses are told apart, and neither leads to a second copy; a stream that cannot be read opens nothing until it is asked for again; and every message reads back from its text as itself. Pass on .NET and under Fable.",
+      "boundary": "Tests over chosen inputs and one small aggregate, over the memory store with its answers held back by hand.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Suite:EventSourcingLaws.cases",
+        "cases": [
+          "Phase 875: the component asks for one append, and its model moves when the store answers and not before",
+          "Phase 875: a stale head is read up to and the command decided again, on what is there",
+          "Phase 875: a stream that moves every time is tried as often as the host allows, and no more",
+          "Phase 875: deciding again offers only the events the sender's step was admitted with",
+          "Phase 875: an agent's command turned down on an old state is not stored for it once the state is read",
+          "Phase 875: a store that cannot say, and one that refuses, are told apart, and neither stores twice",
+          "Phase 875: a stream that cannot be read opens nothing, and opens when it is asked for again",
+          "Phase 875: every message of the component is read back from its fields as itself"
+        ]
+      }
+    },
+    {
+      "id": "es-reaction-takes-each-record",
+      "level": "tested",
+      "statement": "A reaction takes every record of the streams it follows, once and in the feed's order, in reads of any size and across wakes; a record a full queue turned away is found missing when the next one arrives, and is read again; one it is handed twice, as a restored reaction is, it does not take twice; a record it cannot read, or a feed it cannot, is told and never passed over; and a command it sends under the record's key is stored once however often the record is delivered. Pass on .NET and under Fable.",
+      "boundary": "Tests over the memory store's feed. Delivery is at least once and never exactly once across a restore: the key is what makes the command's effect single. A record turned away with no record after it is not noticed until one comes. The feed is polled: a host wakes it.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Suite:EventSourcingLaws.cases",
+        "cases": [
+          "Phase 875: a reaction takes every record of the streams it follows, once and in order, however it is delivered",
+          "Phase 875: a record a full queue turned away is found missing, and read again",
+          "Phase 875: a restored reaction is handed what it took before, and takes none of it again",
+          "Phase 875: a record that cannot be read, and a feed that cannot, are passed over by no reaction",
+          "Phase 875: a reaction's command is keyed on the record, so a second delivery stores it once"
+        ]
+      }
+    },
+    {
+      "id": "es-runs-on-each-store",
+      "level": "tested",
+      "statement": "The seat-booking sample's scenarios come out alike over two stores: two desks race for one seat and it is sold once; a command sent again is stored once; a process ends between an append and its answer, and the next one stores nothing twice; the rules change and the old stream still reads; an event gains an optional field, another is replaced by a new case, and the stored ones still read; an agent's reservation waits for a person; and a reservation nobody confirms lapses on a timer. Over the memory store on .NET and under Fable, and over the SQLite store, in a file, on .NET. The sample's events are what its declaration generates, and its stored lines pass the corpus laws.",
+      "boundary": "Tests over chosen inputs. The SQLite store is not run under Fable, which it does not support. That a store keeps its port's laws is the stream-store library's claim.",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Suite:SeatBooking.cases",
+        "cases": [
+          "Phase 875: two desks race for one seat, and it is sold once [memory]",
+          "Phase 875: a command sent again under its key is stored once [memory]",
+          "Phase 875: a process ends between an append and its answer, and the next one stores nothing twice [memory]",
+          "Phase 875: the rules change, and what was stored under the old ones still reads [memory]",
+          "Phase 875: an event gains an optional field, another is replaced, and the stored ones still read [memory]",
+          "Phase 875: an agent's reservation waits for a person, and stores nothing until one approves [memory]",
+          "Phase 875: a reservation nobody confirms lapses, and its seat is free [memory]",
+          "Phase 875: two desks race for one seat, and it is sold once [sqlite]",
+          "Phase 875: a command sent again under its key is stored once [sqlite]",
+          "Phase 875: a process ends between an append and its answer, and the next one stores nothing twice [sqlite]",
+          "Phase 875: the rules change, and what was stored under the old ones still reads [sqlite]",
+          "Phase 875: an event gains an optional field, another is replaced, and the stored ones still read [sqlite]",
+          "Phase 875: an agent's reservation waits for a person, and stores nothing until one approves [sqlite]",
+          "Phase 875: a reservation nobody confirms lapses, and its seat is free [sqlite]",
+          "Phase 875: every stored line of the sample decodes, and is written back as its own bytes",
+          "Phase 875: a sailing's rules, as what is given, asked and decided",
+          "Phase 875: the sample's generated events are what its declaration generates"
+        ]
+      }
+    },
+    {
+      "id": "es-agents-command-waits",
+      "level": "tested",
+      "statement": "Under a gate that asks approval for an agent's writes, an agent's command is parked with the records it would store in the approver's sight, and stores nothing and moves nothing until a person approves; an approval is for those records at that place, and one given after the stream moved is refused. The gate is the runtime's and the kind is registered as a write: the package holds no code for it.",
+      "boundary": "Tests over the sample on .NET and under Fable. It is the host's gate that asks: a host that registers none, or trusts an agent, stores its commands at once. The approval covers what was proposed and not a later decision of the same command (es-component-laws-on-both-hosts).",
+      "phase": "fuaran-core#875",
+      "evidence": {
+        "family": "Suite:SeatBooking.cases",
+        "cases": [
+          "Phase 875: an agent's reservation waits for a person, and stores nothing until one approves [memory]",
+          "Phase 875: an agent's reservation waits for a person, and stores nothing until one approves [sqlite]"
         ]
       }
     }

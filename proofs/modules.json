@@ -115,6 +115,21 @@
       "fastestPhase": "fuaran-core#874",
       "phase": "fuaran-core#874",
       "note": "Event sourcing: a decider's fold, the key index, the batch compare-and-append, a store's guarded append plain and keyed, the bounded retry with other writers between its acts, a run of interleaved writers, and a read model caught up over a growing feed. Concrete lists throughout, every theorem by induction at fuel 1 over list lemmas of its own; no hash assumption, because a holder's history is a prefix of the store's. Most of the time is the records' type parameters in the encoding, not any one query. Seeded from two cold runs with --quake 3, 35s and 38s. Three later runs (54s to 74s) fell on passes the leg labelled contended, three to four times over, and are not seeded."
+    },
+    {
+      "module": "DeciderComponent",
+      "kind": "extracted",
+      "opens": [
+        "Decider",
+        "StepChain",
+        "StepMachine"
+      ],
+      "budgetSeconds": 170,
+      "measuredSeconds": 82,
+      "fastestSeconds": 82,
+      "fastestPhase": "fuaran-core#875",
+      "phase": "fuaran-core#875",
+      "note": "An aggregate as a component of the loop: the component's update clause for clause, run through StepMachine's dispatch over Decider's store, with other writers, answers in any order or none, openings, restarts and any gate. The decider, the store and the loop are the two models' own, and the writer lemmas of Decider are reused for a performed append. One invariant over the component and what is between it and the store, kept by each message in a lemma of its own; fuel 1, and 2 or 3 where a one-item list or a whole dispatch is unrolled. Seeded from one cold run with --quake 3, 82s, on a pass where other models ran over their budgets too."
     }
   ]
 }

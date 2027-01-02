@@ -18,6 +18,7 @@
     <Compile Include="Authority.fs" />
     <Compile Include="ArrayRing.fs" />
     <Compile Include="Decider.fs" />
+    <Compile Include="DeciderComponent.fs" />
   </ItemGroup>
 </Project>
 

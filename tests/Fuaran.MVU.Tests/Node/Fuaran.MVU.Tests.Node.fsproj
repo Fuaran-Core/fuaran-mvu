@@ -64,6 +64,7 @@
     <Compile Include="../../../proofs/oracle/StepMachine.fs" />
     <Compile Include="../../../proofs/oracle/Authority.fs" />
     <Compile Include="../../../proofs/oracle/Decider.fs" />
+    <Compile Include="../../../proofs/oracle/DeciderComponent.fs" />
     <Compile Include="../Shared/Check.fs" />
     <Compile Include="../Shared/Rand.fs" />
     <Compile Include="../Shared/Laws.fs" />
@@ -82,6 +83,7 @@
     <Compile Include="../Shared/AuditLaws.fs" />
     <Compile Include="../Shared/EventSourcingLaws.fs" />
     <Compile Include="../Shared/DeciderDifferential.fs" />
+    <Compile Include="../Shared/ComponentDifferential.fs" />
     <Compile Include="../../../samples/SeatBooking/Scenarios.fs" />
     <Compile Include="Main.fs" />
   </ItemGroup>

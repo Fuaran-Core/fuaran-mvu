@@ -3,6 +3,23 @@ module StepMachine
 #nowarn "26" "40" "49" "64" "1182" "3220"
 open FStarCustard
 
+type want = {
+  wkey : bigint;
+  wdesc : bigint;
+}
+
+type decision =
+  | Allow
+  | Park
+  | Deny
+
+
+type proposal<'e> = {
+  effects : list<'e>;
+  starts : list<want>;
+  stops : list<bigint>;
+}
+
 type source =
   | External
   | FromInstance of bigint
@@ -36,80 +53,10 @@ type st<'m, 'md, 'e> = {
   refused : list<bigint>;
 }
 
-let initial (model : 'md) : st<'m, 'md, 'e> =
-  { st.queue = [];
-    terminated = false;
-    model = model;
-    next_seq = (1I);
-    next_tok = (1I);
-    live = [];
-    running = [];
-    parked = [];
-    accepted = [];
-    updated = [];
-    handed = [];
-    renders = (0I);
-    refused = [] }
-
 let rec mem (x : bigint) (xs : list<bigint>) : bool =
   (match xs with
    | [] -> false
    | (y :: rest) -> ((x = y) || (mem x rest)))
-
-let rec remove (x : bigint) (xs : list<bigint>) : list<bigint> =
-  (match xs with
-   | [] -> []
-   | (y :: rest) -> (if (x = y) then (remove x rest) else (y :: (remove x rest))))
-
-let rec remove_all (xs : list<bigint>) (ys : list<bigint>) : list<bigint> =
-  (match xs with
-   | [] -> ys
-   | (x :: rest) -> (remove_all rest (remove x ys)))
-
-let rec all_below (xs : list<bigint>) (n : bigint) : bool =
-  (match xs with
-   | [] -> true
-   | (x :: rest) -> ((Prims.op_Less x n) && (all_below rest n)))
-
-type want = {
-  wkey : bigint;
-  wdesc : bigint;
-}
-
-let rec has_want (key : bigint) (desc : bigint) (ws : list<want>) : bool =
-  (match ws with
-   | [] -> false
-   | (w :: rest) -> ((((w).wkey = key) && ((w).wdesc = desc)) || (has_want key desc rest)))
-
-let rec has_inst (key : bigint) (desc : bigint) (rs : list<inst>) : bool =
-  (match rs with
-   | [] -> false
-   | (r :: rest) -> ((((r).ikey = key) && ((r).idesc = desc)) || (has_inst key desc rest)))
-
-let rec tokens_of_key (key : bigint) (rs : list<inst>) : list<bigint> =
-  (match rs with
-   | [] -> []
-   | (r :: rest) -> (if ((r).ikey = key) then ((r).tok :: (tokens_of_key key rest)) else (tokens_of_key key rest)))
-
-let rec without_key (key : bigint) (rs : list<inst>) : list<inst> =
-  (match rs with
-   | [] -> []
-   | (r :: rest) -> (if ((r).ikey = key) then (without_key key rest) else (r :: (without_key key rest))))
-
-let rec inst_tokens (rs : list<inst>) : list<bigint> =
-  (match rs with
-   | [] -> []
-   | (r :: rest) -> ((r).tok :: (inst_tokens rest)))
-
-let rec stops_of (running : list<inst>) (wanted : list<want>) : list<bigint> =
-  (match running with
-   | [] -> []
-   | (r :: rest) -> (if (has_want (r).ikey (r).idesc wanted) then (stops_of rest wanted) else ((r).ikey :: (stops_of rest wanted))))
-
-let rec starts_of (running : list<inst>) (wanted : list<want>) : list<want> =
-  (match wanted with
-   | [] -> []
-   | (w :: rest) -> (if (has_inst (w).wkey (w).wdesc running) then (starts_of running rest) else (w :: (starts_of running rest))))
 
 let source_live (live : list<bigint>) (src : source) : bool =
   (match src with
@@ -137,25 +84,25 @@ let accept (bounded : bool) (capacity : bigint) (s : st<'m, 'md, 'e>) (msg : 'm)
                                                                                                                                                                                                                                                                                         refused = (s).refused };
                                                                                                                                                                                                                                                                second = true }))))
 
-let stop_key (key : bigint) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
-  { st.queue = (s).queue;
-    terminated = (s).terminated;
-    model = (s).model;
-    next_seq = (s).next_seq;
-    next_tok = (s).next_tok;
-    live = (remove_all (tokens_of_key key (s).running) (s).live);
-    running = (without_key key (s).running);
-    parked = (s).parked;
-    accepted = (s).accepted;
-    updated = (s).updated;
-    handed = (s).handed;
-    renders = (s).renders;
-    refused = (s).refused }
+let rec has_want (key : bigint) (desc : bigint) (ws : list<want>) : bool =
+  (match ws with
+   | [] -> false
+   | (w :: rest) -> ((((w).wkey = key) && ((w).wdesc = desc)) || (has_want key desc rest)))
 
-let rec stop_keys (keys : list<bigint>) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
-  (match keys with
-   | [] -> s
-   | (k :: rest) -> (stop_keys rest (stop_key k s)))
+let rec stops_of (running : list<inst>) (wanted : list<want>) : list<bigint> =
+  (match running with
+   | [] -> []
+   | (r :: rest) -> (if (has_want (r).ikey (r).idesc wanted) then (stops_of rest wanted) else ((r).ikey :: (stops_of rest wanted))))
+
+let rec has_inst (key : bigint) (desc : bigint) (rs : list<inst>) : bool =
+  (match rs with
+   | [] -> false
+   | (r :: rest) -> ((((r).ikey = key) && ((r).idesc = desc)) || (has_inst key desc rest)))
+
+let rec starts_of (running : list<inst>) (wanted : list<want>) : list<want> =
+  (match wanted with
+   | [] -> []
+   | (w :: rest) -> (if (has_inst (w).wkey (w).wdesc running) then (starts_of running rest) else (w :: (starts_of running rest))))
 
 let start_want (w : want) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
   { st.queue = (s).queue;
@@ -178,6 +125,46 @@ let rec start_wants (ws : list<want>) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
   (match ws with
    | [] -> s
    | (w :: rest) -> (start_wants rest (start_want w s)))
+
+let rec remove (x : bigint) (xs : list<bigint>) : list<bigint> =
+  (match xs with
+   | [] -> []
+   | (y :: rest) -> (if (x = y) then (remove x rest) else (y :: (remove x rest))))
+
+let rec remove_all (xs : list<bigint>) (ys : list<bigint>) : list<bigint> =
+  (match xs with
+   | [] -> ys
+   | (x :: rest) -> (remove_all rest (remove x ys)))
+
+let rec tokens_of_key (key : bigint) (rs : list<inst>) : list<bigint> =
+  (match rs with
+   | [] -> []
+   | (r :: rest) -> (if ((r).ikey = key) then ((r).tok :: (tokens_of_key key rest)) else (tokens_of_key key rest)))
+
+let rec without_key (key : bigint) (rs : list<inst>) : list<inst> =
+  (match rs with
+   | [] -> []
+   | (r :: rest) -> (if ((r).ikey = key) then (without_key key rest) else (r :: (without_key key rest))))
+
+let stop_key (key : bigint) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
+  { st.queue = (s).queue;
+    terminated = (s).terminated;
+    model = (s).model;
+    next_seq = (s).next_seq;
+    next_tok = (s).next_tok;
+    live = (remove_all (tokens_of_key key (s).running) (s).live);
+    running = (without_key key (s).running);
+    parked = (s).parked;
+    accepted = (s).accepted;
+    updated = (s).updated;
+    handed = (s).handed;
+    renders = (s).renders;
+    refused = (s).refused }
+
+let rec stop_keys (keys : list<bigint>) (s : st<'m, 'md, 'e>) : st<'m, 'md, 'e> =
+  (match keys with
+   | [] -> s
+   | (k :: rest) -> (stop_keys rest (stop_key k s)))
 
 let commit (s : st<'m, 'md, 'e>) (model : 'md) (effs : list<'e>) (stops : list<bigint>) (starts : list<want>) : st<'m, 'md, 'e> =
   (let s1 = { st.queue = (s).queue;
@@ -207,18 +194,6 @@ let commit (s : st<'m, 'md, 'e>) (model : 'md) (effs : list<'e>) (stops : list<b
      handed = (StepChain.append (s2).handed effs);
      renders = (s2).renders;
      refused = (s2).refused })
-
-type decision =
-  | Allow
-  | Park
-  | Deny
-
-
-type proposal<'e> = {
-  effects : list<'e>;
-  starts : list<want>;
-  stops : list<bigint>;
-}
 
 let ``process`` (fuel : bigint) (update : ('md -> 'm -> StepChain.pair<'md, list<StepChain.step<'m, 'e>>>)) (resources : ('md -> list<want>)) (decide : (proposal<'e> -> decision)) (s : st<'m, 'md, 'e>) (env : envelope<'m>) : st<'m, 'md, 'e> =
   (let s0 = { st.queue = (s).queue;
@@ -325,6 +300,31 @@ let dispatch (bounded : bool) (capacity : bigint) (fuel : bigint) (chain_fuel : 
    (if (tmp).second then { StepChain.pair.first = (drain fuel chain_fuel update resources decide (tmp).first);
                            second = true } else { StepChain.pair.first = (tmp).first;
                                                   second = false }))
+
+let initial (model : 'md) : st<'m, 'md, 'e> =
+  { st.queue = [];
+    terminated = false;
+    model = model;
+    next_seq = (1I);
+    next_tok = (1I);
+    live = [];
+    running = [];
+    parked = [];
+    accepted = [];
+    updated = [];
+    handed = [];
+    renders = (0I);
+    refused = [] }
+
+let rec all_below (xs : list<bigint>) (n : bigint) : bool =
+  (match xs with
+   | [] -> true
+   | (x :: rest) -> ((Prims.op_Less x n) && (all_below rest n)))
+
+let rec inst_tokens (rs : list<inst>) : list<bigint> =
+  (match rs with
+   | [] -> []
+   | (r :: rest) -> ((r).tok :: (inst_tokens rest)))
 
 let rec seqs_of (envs : list<envelope<'m>>) : list<bigint> =
   (match envs with

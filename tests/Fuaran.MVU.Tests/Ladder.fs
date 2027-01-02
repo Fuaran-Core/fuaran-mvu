@@ -69,6 +69,7 @@ let private families: (string * Lazy<string list>) list =
             @ StepDifferential.cases
             @ GateDifferential.cases
             @ DeciderDifferential.cases
+            @ ComponentDifferential.cases
         )
         "Suite:Laws.cases", held Laws.cases
         "Suite:PortLaws.cases", held PortLaws.cases
@@ -77,6 +78,13 @@ let private families: (string * Lazy<string list>) list =
         "Suite:SessionLaws.cases", held (SessionLaws.cases @ SessionLaws.dotnetCases)
         "Suite:AuditLaws.cases", held AuditLaws.cases
         "Suite:EventSourcingLaws.cases", held EventSourcingLaws.cases
+        "Suite:SeatBooking.cases",
+        held (
+            SeatBooking.Scenarios.storeless
+            @ SeatBooking.Scenarios.cases SeatBooking.Scenarios.memory
+            @ SeatBooking.Scenarios.cases SeatBooking.SqliteStorage.sqlite
+            @ SeatBooking.SqliteStorage.cases
+        )
         "Suite:RemoteLaws.cases", held RemoteTests.cases
         "Suite:BrowserLaws.cases", browserLaws
     ]
@@ -88,6 +96,7 @@ let private rosters: Map<string, string list * (string * Case) list> =
         "proofs/StepMachine.fst", ([ "proofs/StepChain.fst"; "proofs/StepMachine.fst" ], StepDifferential.roster)
         "proofs/Authority.fst", ([ "proofs/Authority.fst" ], GateDifferential.roster)
         "proofs/Decider.fst", ([ "proofs/Decider.fst" ], DeciderDifferential.roster)
+        "proofs/DeciderComponent.fst", ([ "proofs/DeciderComponent.fst" ], ComponentDifferential.roster)
     ]
 
 /// Hold a `tested` row's roster, in `evidence`, to the tree's: the failures. `proved` is every proved row with its

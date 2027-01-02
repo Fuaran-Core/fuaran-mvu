@@ -196,6 +196,38 @@ expect
      && (Decider.nth 0I (Decider.initial_of 0I OracleFingerprint.deciderSubject) ledger.writers).head.at = 3I
      && (Decider.nth 1I (Decider.initial_of 0I OracleFingerprint.deciderSubject) ledger.writers).head.at = 0I)
 
+/// The component, outright: a command is asked, performed and answered, and the component moves at the answer and not before;
+/// and a parked one asks the store for nothing.
+let private asking = [
+    DeciderComponent.Opens
+    DeciderComponent.IsOpened(Decider.Just 0I)
+    DeciderComponent.Says(1I, 1I)
+    DeciderComponent.Performs(0I, DeciderComponent.Clearly)
+]
+
+let private after acts =
+    DeciderComponent.all_happen OracleFingerprint.componentSetup OracleFingerprint.componentWorld acts
+
+let private stateOf (w: DeciderComponent.world<bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint>) =
+    w.machine.model.held
+
+expect
+    "DeciderComponent: the store has the events, and the component does not say so until it is told"
+    (let asked = after asking
+
+     Decider.length asked.shared.shared.rows = 3I
+     && stateOf asked = Decider.Just(Decider.initial_of 9I OracleFingerprint.deciderSubject))
+
+expect
+    "DeciderComponent: told, it holds the fold of the stream"
+    (let told = after (asking @ [ DeciderComponent.Answers 0I ])
+
+     stateOf told = Decider.Just(Decider.rehydrate 9I OracleFingerprint.deciderSubject told.shared.shared.rows))
+
+expect
+    "DeciderComponent: a parked command asks the store for nothing"
+    ((after (List.truncate 2 asking @ [ DeciderComponent.Says(11I, 1I) ])).items.IsEmpty)
+
 let private actual = OracleFingerprint.fingerprint ()
 
 expect
