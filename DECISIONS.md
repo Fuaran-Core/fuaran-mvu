@@ -3463,7 +3463,7 @@ rule reads all of them, on both hosts.
 
 **A type is read where it is first met, and named wherever it is met again.** That ends a type that refers to itself and
 two that refer to each other, and it keeps the cost to one reading of each type, however many ways lead to it. The
-depth limit of six is gone: it hid whatever was edited below it. What lost: **a set of the types on the way down only**,
+fixed depth of D29.7, six, is gone: it hid whatever was edited below it. What lost: **a set of the types on the way down only**,
 as before. It ends the same recursions, and without the depth limit it reads a type once for each way to it.
 
 **The set holds a name built here, and not `FullName`.** Under Fable an anonymous record's `FullName` is empty, so two of
