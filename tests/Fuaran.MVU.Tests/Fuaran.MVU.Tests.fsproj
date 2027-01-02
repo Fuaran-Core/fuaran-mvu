@@ -11,6 +11,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <!-- This host references the stream-store library's file store, so the session laws over files are compiled here. The
+         Node project compiles the same file and references no store package. -->
+    <DefineConstants>$(DefineConstants);FILE_STORE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <!-- Shared/: host-neutral, the Node runner compiles these too (a subdirectory, so Fable writes their output under its output directory rather than beside the Node project). -->

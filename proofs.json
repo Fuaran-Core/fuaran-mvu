@@ -1189,7 +1189,7 @@
     {
       "id": "session-laws-on-both-hosts",
       "level": "tested",
-      "statement": "The session log's laws over the shipped runtime and session package: a replay under an interpreter that fails if asked to perform, and with no clock to read, reproduces the model with its ids and its times; a withheld value is absent from the log's bytes, its bare digest too, and two equal withheld values commit differently; a value declared secret is absent from the bytes and from the vault, and its step is recorded as lost; a runtime with no sink attached writes nothing, and Fuaran.MVU references no session code (.NET); every decision and every grant is recorded and replayed without deciding; the log verifies, is attributed and detects tampering through Core's own functions, and compacts and replays from a snapshot through them; a restore sends an idempotent effect again with the same value, answers the rest as interrupted, starts the resources again, cancels a parked step and continues the chain; the disclosure function is handed every field; the commitment's HMAC meets RFC 4231 and, on .NET, the platform's. Pass on .NET and under Fable, from one list run on both hosts; the reference direction, the platform's HMAC and the file store are .NET's.",
+      "statement": "The session log's laws over the shipped runtime and session package: a replay under an interpreter that fails if asked to perform, and with no clock to read, reproduces the model with its ids and its times; a withheld value is absent from the log's bytes, its bare digest too, and two equal withheld values commit differently; a value declared secret is absent from the bytes and from the vault, and its step is recorded as lost; a runtime with no sink attached writes nothing, and Fuaran.MVU references no session code (.NET); every decision and every grant is recorded and replayed without deciding; the log verifies, is attributed and detects tampering through Core's own functions, and compacts and replays from a snapshot through them; a restore sends an idempotent effect again with the same value, answers the rest as interrupted, starts the resources again, cancels a parked step and continues the chain; the disclosure function is handed every field; the commitment's HMAC meets RFC 4231 and, on .NET, the platform's. Those that need a store pass over the store in memory and over a stream of the stream-store library's memory store. Pass on .NET and under Fable, from one list run on both hosts; the reference direction and the platform's HMAC are .NET's.",
       "boundary": "Tests over chosen inputs and one component. Core's op-stream runs under Fable 5 from the package's own sources, in the memory store. That a replay reproduces the model rests on update being a function of its stamp, its message and its model (update-is-total).",
       "phase": "fuaran-core#649",
       "evidence": {
@@ -1980,6 +1980,47 @@
           "a session of 3,000 steps under commitments ends at the head it always did, and replays",
           "an entry is written into one text: writing it allocates a few times its length, and no text for each string",
           "a key's two pads are made with the key: a commitment under it allocates none of them"
+        ]
+      }
+    },
+    {
+      "id": "session-log-in-a-stream",
+      "level": "tested",
+      "statement": "A session log kept in a stream of a stream store holds the records a log in memory and a log of lines hold, its rows are the lines, and the stream's head is the session's. Of two sessions over one stream the second to write is refused as stale each time it tries, the log verifies and holds nothing of the refused steps, and a session restored from the log writes on. Over a store that claims the hold, a second live writer is refused as held and may not read, and is stale once the hold is given up. A log under another hash than its store's is refused at its first step with nothing written. A stream whose first rows, or all of them, were compacted away does not open. Pass on .NET and under Fable, from one list run on both hosts. On .NET, over the library's file store: a log is in its files and replays; while a session holds the log an exclusive open of its lock file is refused, and while another open holds it the session's append is refused as held and no session opens; and a log of lines in a file goes on over the host's own two functions, or is moved record by record with its head unchanged, and is refused by the file store as it stands.",
+      "boundary": "Tests over chosen inputs and one component. That a store makes one of two appends at one head fail, and keeps what it answered, is the store's promise. The host-neutral hold is a wrapper written for the law, since the memory store claims none; the file store's hold is met from one process through a second open of the lock file, which is the open another process makes.",
+      "phase": "fuaran-core#873",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "the log is the same whatever store keeps it, and a stream's rows are Core's lines",
+          "two sessions over one stream: the second to write is refused as stale, each time, and the log still verifies",
+          "a restored session over a store that claims the hold: another live writer is refused, and may not read",
+          "a log under another hash than its store's is refused at its first step, and nothing of it is written",
+          "a stream that lost its first rows, or all of them, is refused and is not taken for a shorter log",
+          "over a stream: t4: restore sends an idempotent effect again under the same key, answers the rest as interrupted, lists the resources again, and continues the log",
+          "over a stream: a session of 3,000 steps under commitments ends at the head it always did, and replays",
+          "t3: a log in the stream-store library's file store is in its files, reads back verified, and replays",
+          "the file store's hold: a restored session refuses another process the log, and is refused it in its turn",
+          "a log kept as lines in a file goes on over the host's own two functions, or is moved into the file store"
+        ]
+      }
+    },
+    {
+      "id": "session-append-fault-typed",
+      "level": "tested",
+      "statement": "An append a store refuses, cannot answer for, answers later or raises from leaves Session.Record as NotRecorded, whose fault is the case of what happened and whose message says it in words. The session's head and count are as they were, a resumed boot keeps its settlements for the boot that is recorded, and the log goes on as one chain. AppendFault.mayHaveLanded is true for Indeterminate and Unanswered alone, and what the step withheld is handed to the vault in those cases and in no other. A record that landed unseen is found by a session opened afresh, and the session that wrote it is then stale. No session opens over a store that answers later. A record with an unpaired surrogate is refused as unwritable and not written, over a stream and over lines. Pass on .NET and under Fable, from one list run on both hosts.",
+      "boundary": "Tests over chosen faults of a wrapped memory store. That a store says Indeterminate when it cannot tell, and never answers an act it did not do, is the store's promise. The runtime installs a step before it records it, so after a fault its model is a step ahead of the log; nothing here says otherwise.",
+      "phase": "fuaran-core#873",
+      "evidence": {
+        "family": "Suite:SessionLaws.cases",
+        "cases": [
+          "a fault of an append is typed, leaves the session as it was, and says whether the record may have landed",
+          "a store that cannot say: the record it kept is found by a restore, and the session that made it is stale",
+          "a store that answers later is refused as unanswered, its record may still land, and no session opens over it",
+          "a store that raises is one that cannot say, over a stream and over lines",
+          "a record no store can keep is refused as unwritable and is not written, over a stream and over lines",
+          "a resumed boot that is not recorded keeps its settlements for the one that is",
+          "a step that is not recorded says so in the exception's message, with the fault in words"
         ]
       }
     }

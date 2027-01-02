@@ -255,8 +255,8 @@ let options =
 let session = Session.Open(options, Store.inMemory ()) |> Result.defaultWith failwith
 let runtime = Runtime(app, interpreter, { host with Record = session.Record }, ())
 
-// Later, over the same store (a durable one, `Store.lines` or `Store.file`, to outlive the process): replay
-// performs nothing, then restore resumes the runtime and the log.
+// Later, over the same store (a durable one, to outlive the process: below): replay performs nothing,
+// then restore resumes the runtime and the log.
 let reveal (field: WithheldField) = match vault.TryGetValue field.Commitment with | true, v -> Some v | _ -> None
 let records = session.Records |> Result.defaultWith failwith
 let folded = Log.replay app () interpreter options reveal records |> Result.defaultWith (failwithf "%A")
@@ -265,6 +265,39 @@ let restored =
     Log.restore app () interpreter host { Idempotent = idempotent; Interrupted = fun e -> Some(Interrupted e) } session folded
 restored.Start()   // re-sends each outstanding save under its first placement; every other is answered `Interrupted`
 ```
+
+**Where the log is kept is the host's choice.** `Store.inMemory` is gone with the process. `Store.ofStreamStore` keeps
+the log in a stream of any store of the `Fuaran.StreamStore` library, and a host that wants files passes the one in
+`Fuaran.StreamStore.Files`. This package references the library's port and no store, and touches no file. A browser
+host that keeps its log in storage of its own passes `Store.lines` two functions, one that appends a line and one that
+reads the text back.
+
+```fsharp
+open Fuaran.StreamStore                                                  // the host references Fuaran.StreamStore.Files
+
+let store = Store.ofStreamStore options.HashFn (FileStore.create "sessions") "session/7"
+let session = Session.Open(options, store) |> Result.defaultWith failwith
+```
+
+Over a stream, every append is made at the head its record hangs from. A second session over the same log is refused at
+its next step and is never interleaved, and while the file store holds a stream no other process reads or writes it. The
+store must answer before its act returns, as the library's memory, file and SQLite stores do.
+
+A step the store did not take raises `NotRecorded` from `Session.Record`, and so out of the call that ran the step. Its
+`Fault` says why, as a case and not as a text, and `AppendFault.mayHaveLanded` whether the log may hold the step all the
+same:
+
+| Fault | In the log? | The session |
+|---|---|---|
+| `Stale` | no: another writer appended first | must be restored |
+| `Indeterminate` | nobody knows: the storage failed after the write was asked for | must be restored |
+| `Unanswered` | not yet: the store answers after the call | must be restored, over a store that answers at once |
+| `Held` | no: another live process holds the log | can record again |
+| `Unavailable` | no: the store could not do it | can record again |
+| `Unwritable` | no: the record cannot be kept as it is | can record again, but not that step |
+
+The **runtime** is another matter. It installs a step before it records it, so after any of the six its model is a step
+ahead of the log. Drop it, and restore from the log.
 
 An approval budget's count is in the log: it is the steps recorded as parked. `Log.restore` puts the session's sink in
 place of the host's own `Record`, so a host with both counts at the store, where every record arrives. A new budget over
@@ -282,7 +315,7 @@ let counting (budget: ApprovalBudget) (store: Store) =
         | _ -> ()
 
     store.Records() |> Result.defaultWith failwith |> List.iter note     // what the log already holds
-    { store with Append = fun record -> store.Append record; note record }
+    { store with Append = fun record -> store.Append record |> Result.map (fun () -> note record) }
 
 let session = Session.Open(options, counting budget store) |> Result.defaultWith failwith
 ```
@@ -769,7 +802,7 @@ the kit's release asset from a local file (its sha256 is verified all the same).
 |---|---|
 | `src/Fuaran.MVU.Kernel/` | The kernel: `Drain.fs`, `Ring.fs` (a shell over `ArrayRing.fs`, the prover's extraction of the proved array ring, with its signature and the name it opens), `Diff.fs`. FSharp.Core only |
 | `src/Fuaran.MVU/` | The runtime: `Step.fs`, `Stamp.fs`, `Envelope.fs`, `Component.fs`, `Interpreter.fs`, `Composition.fs` (erased child composition), `Decision.fs` (the seam, the grant), `Chain.fs`, `Runtime.fs`, `Gate.fs` (the gate over Core's registry, the approval budget). The kernel, FSharp.Core, and the published `Fuaran.Core.Function` and `Fuaran.Core.AiSurface` packages |
-| `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream and the stores), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream` package |
+| `src/Fuaran.MVU.Session/` | The optional session log: `Commitment.fs` (the keyed commitment), `Entry.fs` (the record and its canonical form), `Store.fs` (the log's stream, the faults of an append, and the stores: in memory, as lines, in any stream store), `Session.fs` (the sink, replay, restore). `Fuaran.MVU`, FSharp.Core, and the published `Fuaran.Core.OpStream`, `Fuaran.StreamStore` and `Fuaran.StreamStore.Bound` packages |
 | `src/Fuaran.MVU.React/` | The React adapter: `ElementView.fs` (the bridge, the governed mark), `Store.fs` (the slice of React it calls, the model store, the root, the slice hook), `Scheduler.fs` (timing, the continuation, after the next paint), `Hydration.fs`, `HotReload.fs` (DEBUG only), `Mount.fs` (the mount, the inline live binding). `Fuaran.MVU`, FSharp.Core, Fable.Core and Fable.React.Types |
 | `src/Fuaran.MVU.Browser/` | The browser package: `Kinds.fs` (the standard vocabulary, its kinds and classes, the invocations), `Performers.fs` (the DOM as a value, a performer per kind, the interpreter's line and `embed`), `Host.fs` (the browser host, the inline live binding). `Fuaran.MVU`, FSharp.Core, `Fuaran.ClientEffects` and Fable.Core |
 | `src/Fuaran.MVU.Remote/` | The remote session: `Channel.fs` (the call, the frames, the refusals, the channel's two methods), `Remote.fs` (the session over a runtime it builds on the kernel's fixed ring, the queue its deliveries take turns in, the threads check, the `traceparent`s of its steps). `Fuaran.MVU` and FSharp.Core |

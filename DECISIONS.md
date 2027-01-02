@@ -1096,6 +1096,8 @@ JSONL — each record one line (`Jsonl.tryWrite`), the text read back through Co
 file, compiled on .NET only. `Session.Open` refuses a store whose records do not verify, and continues the chain the
 store holds. A store that cannot write throws to the runtime's caller rather than drop a step silently.
 
+_`Store.file` is removed, and a store answers a fault where it threw: D59._
+
 The alternative, **the line store behind `#if` as a whole**, lost: Core's JSONL compiles and runs under Fable, so the
 format is host-neutral; only the file is not.
 
@@ -3582,3 +3584,79 @@ The laws are in `GateLaws.fs`, `RuntimeLaws.fs`, `SessionLaws.fs` and `ReactLaws
 saving was seen red on the unchanged code. Each that holds a behaviour as it was is green there, and was seen red
 against a wrong version. They are tests, and nothing is proved: no model changed, and the differentials agree as they
 did. Finding a kind by its index and hashing a key once leave nothing to count, so the laws hold only what they answer.
+
+## D59 — A session log is kept in any stream store, and an append that fails says how (2027-01-02)
+
+Phase 873. The session's own store over a file appended text with no flush, held nothing, and let two processes write one
+log. The stream-store library has a file store that does all three properly, and it has a port a host's own store can
+stand behind. This entry records how the session log uses it. What a session records and how it replays is D28's, and
+is unchanged.
+
+### D59.1 — One function, `Store.ofStreamStore`, and no file here
+
+A log is one stream, bound by the library's own binding for a Core op-stream (`Bound.ofStream`), so a row's body is the
+line `Store.lines` writes and the chain is the one a log in memory has. The package references the port and the binding.
+It references no store: which one is trusted with a log is the host's to say. `Store.file` is deleted and not kept
+beside the library's, since a second file store is a second set of promises about a crash.
+
+### D59.2 — Every append is made at the head its record hangs from
+
+The head is in the record: the empty head for the first, and otherwise the record's place and its previous hash. So the
+store holds no state, and no append is unguarded. A refused append is not tried again and not rebuilt against the head
+it was told. A record hangs from a head because the step was taken on the model that head stands for, and after another
+writer's step that model is no longer the log's.
+
+`Records` asks for the head first, and then for every row up to it. A stream whose first rows were compacted away would
+otherwise read as a shorter log, and one compacted to its head as an empty one, over which a session would have opened.
+
+### D59.3 — The fault is a closed union, and two cases say nobody knows
+
+`AppendFault` has six cases. The line that matters runs between the cases that wrote nothing (`Stale`, `Held`,
+`Unavailable`, `Unwritable`) and those after which the log may hold the record (`Indeterminate`, `Unanswered`), and
+`AppendFault.mayHaveLanded` draws it. `Unanswered` is the session's own: the library's replies come through a callback,
+a session records within a call, and a store that answers after it may still write. It is kept apart from
+`Indeterminate` because the remedy differs: that store serves no session at all. An exception out of a store or of a
+host's function is `Indeterminate`, for it says nothing of what was written first.
+
+`Store.Append` answers the fault. `Host.Record` still answers nothing, so `Session.Record` raises it, as the one
+exception `NotRecorded`. That is a class and not an F# exception: under Fable the message an F# exception overrides is not
+the one JavaScript shows, and a law saw it empty.
+
+**A failed append leaves the session as it was:** its head, its count, and the settlements a resumed boot carries. What a
+step withheld is handed to the host's vault when the log may hold the step, and not otherwise. A restore over a row that
+landed unseen asks for those values, and without them the log cannot be replayed.
+
+What lost:
+
+- **A text, or the library's own refusal, as the fault.** A host cannot act on a text. `BoundRefusal` has no case for a
+  store that answers later, and puts the storage's faults and the record's own side by side.
+- **Waiting for a store that answers later.** Nothing waits under JavaScript.
+
+### D59.4 — The record is walked before it is written
+
+`Bound.append` under `Admission.Full` hashes the record again. Counted for each step: in memory one encoding and one
+hash, as lines two and one, in a stream three and two; with `Admission.Off` a stream would cost what lines do.
+
+**`Full` is chosen.** What it buys is a fault at the first step instead of at the restore. The chain hash is given twice,
+in the session's options and to the store. Where the two differ, every record is at the head the store expects, so the
+guard passes it, and the log is refused as broken only when it is next opened, which is when it is needed. A law opens
+a session over such a store, and was seen red under `Off`. The price is one encoding and one hash of one entry.
+
+### D59.5 — `Store.inMemory` and `Store.lines` stay as they are
+
+- **`Store.inMemory`** is a list. Over the library's memory store it would encode, hash and decode every entry to keep it
+  in the same memory, and it would need the chain hash, which its signature does not take. Nobody else can reach it, so
+  there is no second writer to guard against.
+- **`Store.lines`** is how a browser host keeps its log in storage of its own, and how a host with a log written by
+  `Store.file` goes on with it. It guards nothing, and says so.
+
+### D59.6 — What is claimed
+
+The laws are in `SessionLaws.fs`. Those that need a store run twice, over `Store.inMemory` and over a stream of the
+library's memory store, on .NET and under Node. The guard, each fault and the hold have laws of their own on both hosts;
+the memory store claims no hold, so there it is wrapped in one. On .NET the library's file store is run for real, with
+its lock file held by another open, which is what another process has. Each was seen red against a wrong version. They
+are tests, and nothing is proved.
+
+**What this does not settle.** The runtime installs a step before it records it. After any fault its model is a step
+ahead of the log, and the host drops it and restores.

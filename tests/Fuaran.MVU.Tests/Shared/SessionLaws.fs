@@ -1771,7 +1771,7 @@ let private streamLaws: Case list = [
         let shared = MemoryStore.create ()
         let holder = ref None
         let here, there = heldBy holder "here" shared, heldBy holder "there" shared
-        let _, before, _ = start options (streamLog there)
+        let other, before, _ = start options (streamLog there)
         before.Record(noted 1L "there")
         // The process that wrote it gives the stream up, and keeps a session open over it.
         release there
@@ -1779,6 +1779,13 @@ let private streamLaws: Case list = [
         restored.Dispatch(Add "here", User "alice") |> ignore
         let held = Some(AppendFault.Held "held by here")
         same expect "the other's append" (faultOf (fun () -> before.Record(noted 2L "late"))) held
+
+        same
+            expect
+            "and a step of its runtime, out of the call that took it"
+            (faultOf (fun () -> other.Dispatch(Add "late", User "alice") |> ignore))
+            held
+
         same expect "and its read" before.Records (Error "held by here")
 
         expect
@@ -1890,6 +1897,7 @@ let private streamLaws: Case list = [
 let cases: Case list = overEveryStore @ storeless @ streamLaws
 
 #if !FABLE_COMPILER
+#if FILE_STORE
 /// Run `act` with the path of a directory of its own, not made yet, and remove it after.
 let private inDirectory (act: string -> unit) =
     let directory =
@@ -1901,73 +1909,9 @@ let private inDirectory (act: string -> unit) =
         if IO.Directory.Exists directory then
             IO.Directory.Delete(directory, true)
 
-/// The .NET-only cases: what reflection and the platform can check, and files.
-let dotnetCases: Case list = [
-    case "t1: Fuaran.MVU references no session code: a host without a sink takes none"
-    <| fun expect ->
-        let runtimeAssembly = typedefof<Runtime<_, _, _, _, _, _>>.Assembly
-
-        expect
-            "Fuaran.MVU does not reference Fuaran.MVU.Session"
-            (runtimeAssembly.GetReferencedAssemblies()
-             |> Array.forall (fun a -> a.Name <> "Fuaran.MVU.Session"))
-
-        expect
-            "and the session package is a separate assembly that references Fuaran.MVU"
-            (typedefof<Session<_>>.Assembly <> runtimeAssembly
-             && (typedefof<Session<_>>.Assembly.GetReferencedAssemblies()
-                 |> Array.exists (fun a -> a.Name = "Fuaran.MVU")))
-
-    case "t5: the commitment's HMAC agrees with the platform's HMAC-SHA-256"
-    <| fun expect ->
-        let rand = System.Random 649
-
-        for n in [ 0; 1; 55; 64; 65; 200 ] do
-            let k = Array.zeroCreate<byte> (32 + n)
-            let m = Array.zeroCreate<byte> (n * 3)
-            rand.NextBytes k
-            rand.NextBytes m
-            use platform = new System.Security.Cryptography.HMACSHA256(k)
-            expect (sprintf "length %d" n) (Hmac.sha256 k m = platform.ComputeHash m)
-
-    // .NET only: a thread's culture is .NET's, and Fable's integers have one spelling.
-    case "an entry's integers are written and read the same whatever the thread's culture"
-    <| fun expect ->
-        let entry =
-            Entry.Step {
-                Stamp = { At = -5L; Sequence = 3L; Seed = 9UL }
-                Author = Host
-                Source = EntrySource.Resource([ Recorded.Clear "ticker" ], -2)
-                Cause = Some -7L
-                Message = [ "n", Recorded.Clear "1" ]
-                Boot = None
-                Outcome = EntryOutcome.Parked -4
-                Grant = None
-            }
-
-        let text = EntryCodec.encode entry
-        let before = Globalization.CultureInfo.CurrentCulture
-
-        try
-            // The minus sign of most cultures that have one of their own, which .NET reads a hyphen for; the marked
-            // hyphens of the Arabic and the Hebrew cultures, and a sign of nobody's, for which it does not.
-            for sign in [ "\u2212"; "\u061c-"; "\u200e-"; "~" ] do
-                let culture =
-                    Globalization.CultureInfo.InvariantCulture.Clone() :?> Globalization.CultureInfo
-
-                culture.NumberFormat.NegativeSign <- sign
-                Globalization.CultureInfo.CurrentCulture <- culture
-                expect (sprintf "%A is in force" sign) ((-5L).ToString() = sign + "5")
-                expect (sprintf "under %A the text is the one written before" sign) (EntryCodec.encode entry = text)
-                let read = EntryCodec.decode text
-                expect (sprintf "under %A it reads back, and not as %A" sign read) (read = Ok entry)
-
-                expect
-                    (sprintf "%A is no sign of a canonical integer" sign)
-                    (Result.isError (EntryCodec.decode (text.Replace("\"-5\"", "\"" + sign + "5\""))))
-        finally
-            Globalization.CultureInfo.CurrentCulture <- before
-
+/// The laws over files. Compiled where the library's file store is referenced, which is the .NET test host alone: the Node
+/// project compiles this file too, and is built on .NET by the solution.
+let private fileCases: Case list = [
     case "t3: a log in the stream-store library's file store is in its files, reads back verified, and replays"
     <| fun expect ->
         inDirectory (fun directory ->
@@ -2080,6 +2024,77 @@ let dotnetCases: Case list = [
                  | Ok _ -> false)
 
             expect "and changes nothing in it" (IO.File.ReadAllText asJournal = IO.File.ReadAllText path))
+]
+#else
+let private fileCases: Case list = []
+#endif
+
+/// What reflection and the platform can check, on .NET only.
+let private platformCases: Case list = [
+    case "t1: Fuaran.MVU references no session code: a host without a sink takes none"
+    <| fun expect ->
+        let runtimeAssembly = typedefof<Runtime<_, _, _, _, _, _>>.Assembly
+
+        expect
+            "Fuaran.MVU does not reference Fuaran.MVU.Session"
+            (runtimeAssembly.GetReferencedAssemblies()
+             |> Array.forall (fun a -> a.Name <> "Fuaran.MVU.Session"))
+
+        expect
+            "and the session package is a separate assembly that references Fuaran.MVU"
+            (typedefof<Session<_>>.Assembly <> runtimeAssembly
+             && (typedefof<Session<_>>.Assembly.GetReferencedAssemblies()
+                 |> Array.exists (fun a -> a.Name = "Fuaran.MVU")))
+
+    case "t5: the commitment's HMAC agrees with the platform's HMAC-SHA-256"
+    <| fun expect ->
+        let rand = System.Random 649
+
+        for n in [ 0; 1; 55; 64; 65; 200 ] do
+            let k = Array.zeroCreate<byte> (32 + n)
+            let m = Array.zeroCreate<byte> (n * 3)
+            rand.NextBytes k
+            rand.NextBytes m
+            use platform = new System.Security.Cryptography.HMACSHA256(k)
+            expect (sprintf "length %d" n) (Hmac.sha256 k m = platform.ComputeHash m)
+
+    // .NET only: a thread's culture is .NET's, and Fable's integers have one spelling.
+    case "an entry's integers are written and read the same whatever the thread's culture"
+    <| fun expect ->
+        let entry =
+            Entry.Step {
+                Stamp = { At = -5L; Sequence = 3L; Seed = 9UL }
+                Author = Host
+                Source = EntrySource.Resource([ Recorded.Clear "ticker" ], -2)
+                Cause = Some -7L
+                Message = [ "n", Recorded.Clear "1" ]
+                Boot = None
+                Outcome = EntryOutcome.Parked -4
+                Grant = None
+            }
+
+        let text = EntryCodec.encode entry
+        let before = Globalization.CultureInfo.CurrentCulture
+
+        try
+            // The minus sign of most cultures that have one of their own, which .NET reads a hyphen for; the marked
+            // hyphens of the Arabic and the Hebrew cultures, and a sign of nobody's, for which it does not.
+            for sign in [ "\u2212"; "\u061c-"; "\u200e-"; "~" ] do
+                let culture =
+                    Globalization.CultureInfo.InvariantCulture.Clone() :?> Globalization.CultureInfo
+
+                culture.NumberFormat.NegativeSign <- sign
+                Globalization.CultureInfo.CurrentCulture <- culture
+                expect (sprintf "%A is in force" sign) ((-5L).ToString() = sign + "5")
+                expect (sprintf "under %A the text is the one written before" sign) (EntryCodec.encode entry = text)
+                let read = EntryCodec.decode text
+                expect (sprintf "under %A it reads back, and not as %A" sign read) (read = Ok entry)
+
+                expect
+                    (sprintf "%A is no sign of a canonical integer" sign)
+                    (Result.isError (EntryCodec.decode (text.Replace("\"-5\"", "\"" + sign + "5\""))))
+        finally
+            Globalization.CultureInfo.CurrentCulture <- before
 
     case "an entry is written into one text: writing it allocates a few times its length, and no text for each string"
     <| fun expect ->
@@ -2133,4 +2148,7 @@ let dotnetCases: Case list = [
             let held, anew = allocatedBy underKey, allocatedBy byHand
             expect (sprintf "%d bytes under the key, and %d by hand" held anew) (held + 192L <= anew)
 ]
+
+/// The .NET-only cases.
+let dotnetCases: Case list = platformCases @ fileCases
 #endif

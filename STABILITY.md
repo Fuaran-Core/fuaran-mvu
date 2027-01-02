@@ -339,6 +339,61 @@ let restrictions principal =
     | _ -> []
 ```
 
+### `Fuaran.MVU.Session` — a log in any stream store, and the fault of an append is typed (Phase 873, `DECISIONS.md` D59) — breaking
+
+- **New: `Store.ofStreamStore: HashFn -> StreamStore -> string -> Store`.** The log is kept in one stream of any store of
+  the `Fuaran.StreamStore` library that answers before its act returns. Every append is made at the head its record
+  hangs from: a second writer is refused, and never interleaved. `Records` refuses a stream that lost its first rows.
+- **Removed: `Store.file`.** The package touches no file. It wrote with no flush and no hold.
+- **Changed: `Store.Append` answers `Result<unit, AppendFault>`**, and answered `unit`. It no longer raises for a record
+  the store did not keep. An exception of the function handed to `Store.lines` is answered as `Indeterminate`.
+- **New: `AppendFault`**, with the cases `Stale`, `Held`, `Indeterminate`, `Unanswered`, `Unavailable` and `Unwritable`,
+  and `AppendFault.mayHaveLanded` and `AppendFault.toString`. Two cases say the log may hold the record; the others say
+  it does not.
+- **New: `NotRecorded`**, the exception `Session.Record` raises with the `Fault`. In 0.6.0 what left it was whatever
+  the store raised. A session whose append failed is as it was: its head, its count, and the settlements a resumed boot
+  carries, which 0.6.0 lost.
+- **`OnWithheld` is also called for a step that may be in the log**, after `Indeterminate` and `Unanswered`: a restore
+  would ask for the value. It is not called for a step that is not in the log.
+- **New dependencies:** `Fuaran.StreamStore` and `Fuaran.StreamStore.Bound`, at 0.1.0, and no store package.
+- **Unchanged:** `Store.inMemory`, `Store.lines` and the lines it writes, `Session.Open`, the type of `Session.Record`,
+  what an entry holds and how it replays. A log written by 0.6.0 reads and continues.
+- **Claim level: tested** (`session-log-in-a-stream` and `session-append-fault-typed` in `proofs.json`), on .NET and
+  under Fable; the file store and its hold on .NET.
+
+**What a consumer does.** A host that wrapped a store's `Append` maps its answer, and a store of the host's own answers
+`Ok()` or a fault:
+
+```fsharp
+{ store with Append = fun record -> store.Append record |> Result.map (fun () -> note record) }
+```
+
+A host that used `Store.file` chooses one of two. The file it has is Core's JSONL, and the library's file store does not
+read that: it refuses it as damaged, and changes nothing in it.
+
+1. **Keep the file**, through `Store.lines` over the host's own two functions, which is what `Store.file` was. It is as
+   careless as it was: no flush, and nothing stops a second writer.
+
+   ```fsharp
+   let store =
+       Store.lines options.HashFn (fun line -> File.AppendAllText(path, line)) (fun () ->
+           if File.Exists path then File.ReadAllText path else "")
+   ```
+
+2. **Move it**, once, with no session open over it. Each record is appended as it is, so the chain and its head are the
+   ones they were. `store` is the one above; the host references `Fuaran.StreamStore.Files`.
+
+   ```fsharp
+   let moved = Store.ofStreamStore options.HashFn (FileStore.create "sessions") "session/7"
+
+   for record in store.Records() |> Result.defaultWith failwith do
+       moved.Append record |> Result.defaultWith (AppendFault.toString >> failwith)
+
+   let session = Session.Open(options, moved) |> Result.defaultWith failwith
+   ```
+
+   Check that `session.Head` is the head of a session opened over the old file, then keep the old file aside.
+
 ## 0.6.0 — released 2027-01-01 as `v0.6.0`
 
 **Class: breaking in behaviour.** 0.5.1 is released as `v0.5.1`. This slot was opened as 0.5.2, which was never
@@ -799,9 +854,10 @@ References `Fuaran.MVU`, FSharp.Core and the published `Fuaran.Core.OpStream` pa
 | `EntryCodec.encode`, `EntryCodec.decode` | The canonical form `{"f":[…]}`, written with Core's string spelling and read with Core's line reader |
 | `Hmac.sha256`, `Hmac.hex`, `CommitmentKey`, `Commitment` | HMAC-SHA-256 over Core's SHA-256; `CommitmentKey.OfBytes: byte[] -> Result<CommitmentKey, string>` (at least 32 bytes; never printed); `Commitment.take: CommitmentKey -> int64 -> string -> string -> string`, `Commitment.opens`, `Commitment.tag` |
 | `LogStream` | `witness: StreamWitness<Entry, unit, unit>`, `create: HashFn -> Stream<Entry, unit, unit>`, `verify: HashFn -> OpRecord<Entry> list -> bool` (Core's `OpStream.verifyChain`) |
-| `Store` | `{ Append: OpRecord<Entry> -> unit; Records: unit -> Result<OpRecord<Entry> list, string> }`; `Store.inMemory` (the default; the browser's), `Store.lines: HashFn -> (string -> unit) -> (unit -> string) -> Store` (Core's JSONL, read back verified), `Store.file: HashFn -> string -> Store` (.NET only) |
+| `Store` | `{ Append: OpRecord<Entry> -> Result<unit, AppendFault>; Records: unit -> Result<OpRecord<Entry> list, string> }`; `Store.inMemory` (the default; the browser's), `Store.lines: HashFn -> (string -> unit) -> (unit -> string) -> Store` (Core's JSONL, read back verified), `Store.ofStreamStore: HashFn -> StreamStore -> string -> Store` (a stream of any `Fuaran.StreamStore` store, each append guarded by the head). `Append` answered `unit` until 0.7.0, which also removed `Store.file` |
+| `AppendFault`, `NotRecorded` (0.7.0) | `Stale of expected: Head * actual: Head` / `Held of detail` / `Indeterminate of reason` / `Unanswered` / `Unavailable of reason` / `Unwritable of reason`; `AppendFault.mayHaveLanded`, `AppendFault.toString`; the exception `Session.Record` raises, with its `Fault` |
 | `SessionOptions<'msg>` | `{ Name; Version; Codec; Disclose: string -> string -> Disclosure; Key; OnWithheld: WithheldField -> string -> unit; HashFn }`; `SessionOptions.create name version codec key` (every field shown, no vault, SHA-256) |
-| `Session<'msg>` | `Session.Open: SessionOptions * Store -> Result<Session, string>` (continues the store's chain; refuses one that does not verify); `Record: StepRecord -> unit` (the sink: `{ host with Record = session.Record }`), `Records`, `Head`, `Count`, `Options` |
+| `Session<'msg>` | `Session.Open: SessionOptions * Store -> Result<Session, string>` (continues the store's chain; refuses one that does not verify); `Record: StepRecord -> unit` (the sink: `{ host with Record = session.Record }`; raises `NotRecorded`), `Records`, `Head`, `Count`, `Options` |
 | `Paths` | The paths the disclosure function is handed: `message`, `answerKind`, `resourceKey`, `reason`, `grantRequest`, `settled` |
 | `Folded<'model, 'effect>`, `ReplayFault` | `{ Model; Outstanding: Map<int64 * int, 'effect>; Parked: Map<int64, int>; Last: int64 }`; `Lost` / `Withheld` / `RevealMismatch` / `Unreadable` / `UpdateThrew` / `NotOutstanding` |
 | `RestoreOptions<'msg, 'effect>` | `{ Idempotent: Set<string>; Interrupted: 'effect -> 'msg option }` |
