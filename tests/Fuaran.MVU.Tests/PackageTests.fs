@@ -157,14 +157,30 @@ let cases: Case list = [
                 "Fuaran.StreamStore.Bound"
             ])
 
-    case "874: no other package of this repository depends on Fuaran.MVU.EventSourcing or on the stream-store library"
+    case
+        "the session log depends on the runtime, Core's op-stream, the stream-store library's port and binding and FSharp.Core, and on no store package"
+    <| fun expect ->
+        let named = dependencies (nuspec "Fuaran.MVU.Session") |> List.map fst |> Set.ofList
+
+        expect
+            $"the dependencies are {named}"
+            (named = set [
+                "FSharp.Core"
+                "Fuaran.MVU"
+                "Fuaran.Core.OpStream"
+                "Fuaran.StreamStore"
+                "Fuaran.StreamStore.Bound"
+            ])
+
+    case
+        "874: no other package of this repository depends on Fuaran.MVU.EventSourcing, and none but it and the session log on the stream-store library"
     <| fun expect ->
         for id in ids |> List.except [ "Fuaran.MVU.EventSourcing" ] do
             for dependency, _ in dependencies (nuspec id) do
                 expect
                     $"{id} depends on {dependency}"
                     (dependency <> "Fuaran.MVU.EventSourcing"
-                     && not (dependency.StartsWith "Fuaran.StreamStore"))
+                     && (id = "Fuaran.MVU.Session" || not (dependency.StartsWith "Fuaran.StreamStore")))
 
     case "875: the sample is built and never packed, and no package references it"
     <| fun expect ->

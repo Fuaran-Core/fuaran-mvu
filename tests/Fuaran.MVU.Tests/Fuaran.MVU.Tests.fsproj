@@ -61,6 +61,8 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Fuaran.StreamStore.Sqlite" />
+    <!-- The session laws over files, and the hold a file store takes. -->
+    <PackageReference Include="Fuaran.StreamStore.Files" />
     <PackageReference Include="Expecto" />
   </ItemGroup>
 </Project>

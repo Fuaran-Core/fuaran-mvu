@@ -18,7 +18,8 @@ type SessionOptions<'msg> = {
     Disclose: string -> string -> Disclosure
     Key: CommitmentKey
     /// Called once for each withheld value of a step that is recorded, with its place in the log: the host's
-    /// vault, which a replay's `Reveal` reads back. Never called for a secret.
+    /// vault, which a replay's `Reveal` reads back. Called too when the log may hold the step and nobody knows
+    /// (`AppendFault.mayHaveLanded`), for a restore may read it. Never called for a secret.
     OnWithheld: WithheldField -> string -> unit
     HashFn: HashFn
 }
@@ -70,6 +71,18 @@ module Paths =
     let settled (i: int) (path: string) = "settled/" + string i + "/" + path
 
 exception internal LostStep of LostReason
+
+/// A step the session could not record, raised by `Session.Record` to the caller of the runtime. `Fault` says why, and
+/// whether the log may hold the step all the same. The session is as it was: its head, its count, and the settlements a
+/// resumed boot carries.
+///
+/// A runtime that installs a step before it records it is then a step ahead of its log, whatever the fault: drop it,
+/// and restore from the log.
+// A class and not an F# exception: under Fable an exception's overridden `Message` is not the message JavaScript shows.
+[<Sealed>]
+type NotRecorded(fault: AppendFault) =
+    inherit Exception("the step was not recorded: " + AppendFault.toString fault)
+    member _.Fault = fault
 
 /// The session sink (DECISIONS.md D28.6). Attach it as the host's `Record` (`{ host with Record = session.Record }`):
 /// each step the runtime decides is recorded, under disclosure, as one op of a Core op-stream whose actor is the
@@ -196,7 +209,8 @@ type Session<'msg> private (options: SessionOptions<'msg>, store: Store, existin
             Error "the store's records do not verify as a chain"
         | Ok records -> Ok(Session(options, store, records))
 
-    /// The sink: record one decided step. The runtime calls it through the host's `Record`.
+    /// The sink: record one decided step. The runtime calls it through the host's `Record`. Raises `NotRecorded` when
+    /// the store answers a fault.
     member _.Record(record: StepRecord<'msg>) : unit =
         let author =
             match record.Of with
@@ -205,27 +219,38 @@ type Session<'msg> private (options: SessionOptions<'msg>, store: Store, existin
 
         let entry, withheld = entryOf record
 
-        match record.Of with
-        | BootStep _ -> pending <- None
-        | Step _ -> ()
+        let keepWithheld () =
+            for field, value in withheld do
+                options.OnWithheld field value
 
         let actor = Principal.toActor options.Name options.Version author
         let encoded = stream.Witness.Encode entry
         let hash = OpStream.chainHashOf stream.Config stream.HashFn next actor encoded head
 
-        store.Append {
-            Seq = next
-            Actor = actor
-            Op = entry
-            PrevHash = head
-            Hash = hash
-        }
+        let appended =
+            store.Append {
+                Seq = next
+                Actor = actor
+                Op = entry
+                PrevHash = head
+                Hash = hash
+            }
 
-        next <- next + 1
-        head <- hash
+        match appended with
+        | Error fault ->
+            if AppendFault.mayHaveLanded fault then
+                keepWithheld ()
 
-        for field, value in withheld do
-            options.OnWithheld field value
+            raise (NotRecorded fault)
+        | Ok() ->
+            next <- next + 1
+            head <- hash
+
+            match record.Of with
+            | BootStep _ -> pending <- None
+            | Step _ -> ()
+
+            keepWithheld ()
 
     /// The records the store holds.
     member _.Records: Result<OpRecord<Entry> list, string> = store.Records()

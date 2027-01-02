@@ -5,7 +5,9 @@
 /// under Node. A replay performs nothing and reads no clock and still reproduces the model, its ids and its times;
 /// a withheld value and a secret are searched for in the log's bytes; the log is a Core op-stream, verified,
 /// snapshotted and compacted by Core's own functions; a restore sends an idempotent effect again and answers the
-/// rest as interrupted. The .NET-only cases (the reference direction, the platform's HMAC, a file) are
+/// rest as interrupted. The laws of a session run over the store in memory and over a stream of the stream-store
+/// library's memory store, where an append is guarded by the head and its faults are typed (DECISIONS.md D59). The
+/// .NET-only cases (the reference direction, the platform's HMAC, the library's file store and its hold) are
 /// `dotnetCases`, in `Program.fs`'s host.
 module Fuaran.MVU.Tests.SessionLaws
 
@@ -14,6 +16,7 @@ open System.Collections.Generic
 open Fuaran.Core
 open Fuaran.MVU
 open Fuaran.MVU.Session
+open Fuaran.StreamStore
 open Fuaran.MVU.Tests.Check
 
 type Msg =
@@ -323,6 +326,13 @@ let bytesOf (rs: OpRecord<Entry> list) : string = Jsonl.write LogStream.witness 
 
 let private noReveal: WithheldField -> string option = fun _ -> None
 
+/// The answer of an act that succeeds at once.
+let private expectNow (reply: Reply<Result<'a, string>>) : 'a =
+    match Reply.tryNow reply with
+    | Some(Ok value) -> value
+    | Some(Error reason) -> failwith reason
+    | None -> failwith "the store answers later"
+
 /// An expectation that names what it saw.
 let private same (expect: string -> bool -> unit) (label: string) (actual: 'a) (expected: 'a) =
     expect (sprintf "%s: got %A" label actual) (actual = expected)
@@ -378,10 +388,7 @@ let private counting (budget: ApprovalBudget) (store: Store) : Store =
 
     {
         store with
-            Append =
-                fun record ->
-                    store.Append record
-                    note record
+            Append = fun record -> store.Append record |> Result.map (fun () -> note record)
     }
 
 /// The canonical text of an entry's items.
@@ -423,11 +430,12 @@ let private settling (parked: (int64 * int) list) (settled: Settled list) =
             Parked = Map.ofList parked
     }
 
-let cases: Case list = [
+/// The laws of a session over whatever store `fresh` makes: a new, empty one at each call.
+let private lawsOver (fresh: unit -> Store) : Case list = [
     case
         "t1: a replay under an interpreter that fails if asked to perform, and no clock, reproduces the model, its ids and its times"
     <| fun expect ->
-        let runtime, session, _ = busy options (Store.inMemory ())
+        let runtime, session, _ = busy options (fresh ())
 
         match replayed options noReveal (records session) with
         | Ok folded ->
@@ -446,7 +454,7 @@ let cases: Case list = [
                 Disclose = fun path _ -> if path = Paths.message "text" then Withheld else Shown
         }
 
-        let runtime, session, _ = start opts (Store.inMemory ())
+        let runtime, session, _ = start opts (fresh ())
         runtime.Dispatch(Add "private-note-31337", User "alice") |> ignore
         runtime.Dispatch(Add "private-note-31337", User "alice") |> ignore
         let rs = records session
@@ -484,7 +492,7 @@ let cases: Case list = [
                 OnWithheld = fun _ value -> vault.Add value
         }
 
-        let runtime, session, _ = start opts (Store.inMemory ())
+        let runtime, session, _ = start opts (fresh ())
         runtime.Dispatch(Add "tok-5ecret-99", User "alice") |> ignore
         let rs = records session
         expect "the value is absent from the bytes" (not (contains "tok-5ecret-99" (bytesOf rs)))
@@ -500,7 +508,7 @@ let cases: Case list = [
 
     case "t1: a runtime with no sink attached writes nothing"
     <| fun expect ->
-        let store = Store.inMemory ()
+        let store = fresh ()
         let _session = openSession options store
         let live = Live()
         let host = hostFor ignore
@@ -524,7 +532,7 @@ let cases: Case list = [
                         Shown
         }
 
-        busy opts (Store.inMemory ()) |> ignore
+        busy opts (fresh ()) |> ignore
 
         for path in
             [
@@ -549,7 +557,7 @@ let cases: Case list = [
                 OnWithheld = fun field value -> vault.[field.Commitment] <- value
         }
 
-        let runtime, session, _ = busy opts (Store.inMemory ())
+        let runtime, session, _ = busy opts (fresh ())
         let rs = records session
         expect "the notes are absent" (not (contains "second" (bytesOf rs)))
 
@@ -572,7 +580,7 @@ let cases: Case list = [
 
     case "t2: every decision and every grant is recorded, and a replay replays them without deciding"
     <| fun expect ->
-        let runtime, session, _ = busy options (Store.inMemory ())
+        let runtime, session, _ = busy options (fresh ())
         let es = steps (records session)
 
         expect
@@ -607,53 +615,9 @@ let cases: Case list = [
             expect "nothing is left parked" (folded.Parked.IsEmpty)
         | Error(i, f) -> expect (sprintf "stopped at %d: %A" i f) false
 
-    case
-        "t3: the log is a Core op-stream: verified by Core, each record attributed by the principal's mapping, tampering detected"
-    <| fun expect ->
-        let text = Text.StringBuilder()
-
-        let store =
-            Store.lines options.HashFn (fun line -> text.Append line |> ignore) (fun () -> string text)
-
-        let _, session, _ = busy options store
-        let rs = records session
-        expect "Core verifies the chain" (LogStream.verify options.HashFn rs)
-        expect "the head is the last record's hash" (session.Head = (List.last rs).Hash)
-
-        let authors =
-            rs
-            |> List.map (fun r ->
-                match r.Op with
-                | Entry.Step e -> Principal.toActor "journal" "1.0" e.Author = r.Actor
-                | Entry.Lost _ -> false)
-
-        expect "every actor is its author's mapping" (List.forall id authors)
-
-        expect
-            "an agent's step carries the agent's actor"
-            (rs
-             |> List.exists (fun r -> r.Actor = Fuaran.Core.Actor.Agent("model", "7", "agent:helper")))
-
-        let tampered =
-            rs
-            |> List.mapi (fun i r ->
-                if i = 1 then
-                    {
-                        r with
-                            Actor = Fuaran.Core.Actor.Human "user:mallory"
-                    }
-                else
-                    r)
-
-        expect "a re-attributed record breaks the chain" (not (LogStream.verify options.HashFn tampered))
-
-        match Jsonl.readVerified (LogStream.create options.HashFn) (string text) with
-        | Ok read -> expect "the lines read back as the same records" (read = rs)
-        | Error f -> expect (StreamLoadFault.toString f) false
-
     case "t3: the entry's canonical form reads back exactly, and refuses anything left over"
     <| fun expect ->
-        let _, session, _ = busy options (Store.inMemory ())
+        let _, session, _ = busy options (fresh ())
 
         for r in records session do
             let text = EntryCodec.encode r.Op
@@ -667,7 +631,7 @@ let cases: Case list = [
 
     case "t3: snapshots and compaction are Core's: a compacted log replays from its snapshot to the same model"
     <| fun expect ->
-        let runtime, session, _ = busy options (Store.inMemory ())
+        let runtime, session, _ = busy options (fresh ())
         let rs = records session
         let stream = Log.stream journal () failing options noReveal
         let encodeState (_: Folded<Model, Effect>) = "null"
@@ -687,7 +651,7 @@ let cases: Case list = [
     case
         "t4: restore sends an idempotent effect again under the same key, answers the rest as interrupted, lists the resources again, and continues the log"
     <| fun expect ->
-        let store = Store.inMemory ()
+        let store = fresh ()
         let runtime, session, live = start options store
         runtime.Dispatch(Watch true, User "alice") |> ignore
         runtime.Dispatch(Add "x", User "alice") |> ignore
@@ -750,7 +714,7 @@ let cases: Case list = [
     case
         "t4: an effect sent again on restore is handed the placement it was first emitted under, its answer names it, and a restore of the restored log keeps it (Phase 789)"
     <| fun expect ->
-        let store = Store.inMemory ()
+        let store = fresh ()
         let runtime, session, live = start options store
         runtime.Dispatch(Add "x", User "alice") |> ignore
         let xId, _, _ = List.head runtime.Model.Notes
@@ -832,7 +796,7 @@ let cases: Case list = [
 
     case "t4: a step left parked when the session stopped is cancelled on restore, and the component is told"
     <| fun expect ->
-        let store = Store.inMemory ()
+        let store = fresh ()
         let runtime, session, _ = start options store
         runtime.Dispatch(Add "ask-later", User "alice") |> ignore
         expect "parked" (runtime.Parked.Length = 1)
@@ -863,71 +827,6 @@ let cases: Case list = [
                 expect "the log replays to the restored model" (again.Model = restored.Model && again.Parked.IsEmpty)
             | Error(i, f) -> expect (sprintf "stopped at %d: %A" i f) false
 
-    case
-        "t4: an idempotency declaration is checked against the registration: a kind not registered, or not call-shaped, is refused"
-    <| fun expect ->
-        expect "save is declarable" (Log.declareIdempotent failing [ "save" ] = Ok(set [ "save" ]))
-
-        expect
-            "a signal and an unknown kind are refused, by name"
-            (Log.declareIdempotent failing [ "save"; "note"; "nope" ] = Error [ "note"; "nope" ])
-
-    case "t5: the commitment's HMAC-SHA-256 meets RFC 4231, and a short key is refused"
-    <| fun expect ->
-        let ascii (s: string) = s |> Seq.map byte |> Array.ofSeq
-        let mac k m = Hmac.hex (Hmac.sha256 k m)
-
-        expect
-            "test case 1"
-            (mac (Array.create 20 0x0buy) (ascii "Hi There") = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
-
-        expect
-            "test case 2"
-            (mac (ascii "Jefe") (ascii "what do ya want for nothing?") = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
-
-        expect
-            "test case 6 (a key longer than the block)"
-            (mac (Array.create 131 0xaauy) (ascii "Test Using Larger Than Block-Size Key - Hash Key First") = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
-
-        expect
-            "a key shorter than 32 bytes is refused"
-            (match CommitmentKey.OfBytes(Array.create 31 1uy) with
-             | Error _ -> true
-             | Ok _ -> false)
-
-        expect "the key prints nothing of itself" (not (contains "3" (string key)))
-
-    case "t5: a commitment opens only as `take` wrote it, compared as bytes (Phase 778)"
-    <| fun expect ->
-        let path = Paths.message "text"
-        let c = Commitment.take key 7L path "value"
-
-        let flip (i: int) =
-            let swapped = if c.[i] = '0' then '1' else '0'
-            c.Substring(0, i) + string swapped + c.Substring(i + 1)
-
-        expect "its own commitment opens" (Commitment.opens key 7L path "value" c)
-        expect "another value does not" (not (Commitment.opens key 7L path "other" c))
-        expect "another sequence does not" (not (Commitment.opens key 8L path "value" c))
-
-        for i in [ 0; 31; 63 ] do
-            expect
-                (sprintf "one character changed at %d does not" i)
-                (not (Commitment.opens key 7L path "value" (flip i)))
-
-        for presented in
-            [
-                c.ToUpperInvariant()
-                c.Substring 1
-                c + "0"
-                ""
-                String.replicate 64 "g"
-                null
-            ] do
-            expect
-                (sprintf "a malformed commitment %A does not" presented)
-                (not (Commitment.opens key 7L path "value" presented))
-
     case "Phase 960: a session restored from its log holds the approval count it had, and goes on counting from it"
     <| fun expect ->
         let helper = Agent("model", "7", "helper")
@@ -955,7 +854,7 @@ let cases: Case list = [
             | true, value -> Some value
             | _ -> None
 
-        let durable = Store.inMemory ()
+        let durable = fresh ()
         let budget = ApprovalBudget limitOf
         let session = openSession opts (counting budget durable)
         // Attached to the host as well as counted at the store: each step is noted twice and counted once.
@@ -1028,6 +927,190 @@ let cases: Case list = [
             | Ok folded ->
                 expect "and it replays, the denial with it, to the restored model" (folded.Model = restored.Model)
             | Error(i, f) -> expect (sprintf "the whole log stopped at %d: %A" i f) false
+
+    case
+        "a replay reads a kind registered twice as the first registered, so an effect of it is owed an answer or is not"
+    <| fun expect ->
+        let runtime, session, _ = start options (fresh ())
+        runtime.Dispatch(Add "x", User "alice") |> ignore
+
+        let owed (registered: EffectKind list) =
+            let interpreter = { failing with Kinds = registered }
+
+            match Log.replay journal () interpreter options noReveal (records session) with
+            | Ok folded -> folded.Outstanding |> Map.toList |> List.map snd
+            | Error(_, fault) -> failwithf "%A" fault
+
+        let id = (List.head runtime.Model.Notes) |> fun (id, _, _) -> id
+        let save, ping, note = Save(id, "x"), Ping 0, Note "x"
+        let twice = [ kind "save" Shape.Signal; kind "ping" Shape.Call; kind "note" Shape.Call ]
+        same expect "as registered" (owed kinds) [ save; ping ]
+        same expect "registered again behind" (owed (kinds @ twice)) [ save; ping ]
+        same expect "and before" (owed (twice @ kinds)) [ ping; note ]
+        same expect "and not at all" (owed []) []
+
+    case "a session of 3,000 steps under commitments ends at the head it always did, and replays"
+    <| fun expect ->
+        let vault = Dictionary<string, string>()
+
+        let opts = {
+            options with
+                Disclose = fun _ path -> if path = Paths.message "text" then Withheld else Shown
+                OnWithheld = fun field value -> vault.[field.Commitment] <- value
+        }
+
+        let counter: Component<unit, int, Msg, Effect, Resource, int> =
+            Component.plain
+                (fun () -> 0, [])
+                (fun msg count ->
+                    (match msg with
+                     | Add text -> count + text.Length
+                     | _ -> count),
+                    [])
+                (fun _ -> Map.empty)
+                id
+
+        let session = openSession opts (fresh ())
+        let mutable now = 0L
+
+        let host = {
+            Host.create
+                Decide.allowAll
+                (fun () ->
+                    now <- now + 1L
+                    now)
+                7UL
+                ignore with
+                Record = session.Record
+        }
+
+        let runtime = Runtime(counter, failing, host, ())
+        runtime.Start()
+
+        for i in 1..3_000 do
+            runtime.Dispatch(Add(sprintf "note %d" i), User "alice") |> ignore
+
+        same
+            expect
+            "the records and the head"
+            (session.Count, session.Head)
+            (3_001, "67130c93eac85542ad321606ef6c3d126fbad4db919bf2061eadb7312e9ba89c")
+
+        match Log.replay counter () failing opts (fun field -> Some vault.[field.Commitment]) (records session) with
+        | Ok folded -> same expect "the replayed model" folded.Model runtime.Model
+        | Error(i, fault) -> expect (sprintf "stopped at %d: %A" i fault) false
+]
+
+/// The laws that need no store, or bring their own.
+let private storeless: Case list = [
+    case
+        "t3: the log is a Core op-stream: verified by Core, each record attributed by the principal's mapping, tampering detected"
+    <| fun expect ->
+        let text = Text.StringBuilder()
+
+        let store =
+            Store.lines options.HashFn (fun line -> text.Append line |> ignore) (fun () -> string text)
+
+        let _, session, _ = busy options store
+        let rs = records session
+        expect "Core verifies the chain" (LogStream.verify options.HashFn rs)
+        expect "the head is the last record's hash" (session.Head = (List.last rs).Hash)
+
+        let authors =
+            rs
+            |> List.map (fun r ->
+                match r.Op with
+                | Entry.Step e -> Principal.toActor "journal" "1.0" e.Author = r.Actor
+                | Entry.Lost _ -> false)
+
+        expect "every actor is its author's mapping" (List.forall id authors)
+
+        expect
+            "an agent's step carries the agent's actor"
+            (rs
+             |> List.exists (fun r -> r.Actor = Fuaran.Core.Actor.Agent("model", "7", "agent:helper")))
+
+        let tampered =
+            rs
+            |> List.mapi (fun i r ->
+                if i = 1 then
+                    {
+                        r with
+                            Actor = Fuaran.Core.Actor.Human "user:mallory"
+                    }
+                else
+                    r)
+
+        expect "a re-attributed record breaks the chain" (not (LogStream.verify options.HashFn tampered))
+
+        match Jsonl.readVerified (LogStream.create options.HashFn) (string text) with
+        | Ok read -> expect "the lines read back as the same records" (read = rs)
+        | Error f -> expect (StreamLoadFault.toString f) false
+
+    case
+        "t4: an idempotency declaration is checked against the registration: a kind not registered, or not call-shaped, is refused"
+    <| fun expect ->
+        expect "save is declarable" (Log.declareIdempotent failing [ "save" ] = Ok(set [ "save" ]))
+
+        expect
+            "a signal and an unknown kind are refused, by name"
+            (Log.declareIdempotent failing [ "save"; "note"; "nope" ] = Error [ "note"; "nope" ])
+
+    case "t5: the commitment's HMAC-SHA-256 meets RFC 4231, and a short key is refused"
+    <| fun expect ->
+        let ascii (s: string) = s |> Seq.map byte |> Array.ofSeq
+        let mac k m = Hmac.hex (Hmac.sha256 k m)
+
+        expect
+            "test case 1"
+            (mac (Array.create 20 0x0buy) (ascii "Hi There") = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+
+        expect
+            "test case 2"
+            (mac (ascii "Jefe") (ascii "what do ya want for nothing?") = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+
+        expect
+            "test case 6 (a key longer than the block)"
+            (mac (Array.create 131 0xaauy) (ascii "Test Using Larger Than Block-Size Key - Hash Key First") = "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+
+        expect
+            "a key shorter than 32 bytes is refused"
+            (match CommitmentKey.OfBytes(Array.create 31 1uy) with
+             | Error _ -> true
+             | Ok _ -> false)
+
+        expect "the key prints nothing of itself" (not (contains "3" (string key)))
+
+    case "t5: a commitment opens only as `take` wrote it, compared as bytes (Phase 778)"
+    <| fun expect ->
+        let path = Paths.message "text"
+        let c = Commitment.take key 7L path "value"
+
+        let flip (i: int) =
+            let swapped = if c.[i] = '0' then '1' else '0'
+            c.Substring(0, i) + string swapped + c.Substring(i + 1)
+
+        expect "its own commitment opens" (Commitment.opens key 7L path "value" c)
+        expect "another value does not" (not (Commitment.opens key 7L path "other" c))
+        expect "another sequence does not" (not (Commitment.opens key 8L path "value" c))
+
+        for i in [ 0; 31; 63 ] do
+            expect
+                (sprintf "one character changed at %d does not" i)
+                (not (Commitment.opens key 7L path "value" (flip i)))
+
+        for presented in
+            [
+                c.ToUpperInvariant()
+                c.Substring 1
+                c + "0"
+                ""
+                String.replicate 64 "g"
+                null
+            ] do
+            expect
+                (sprintf "a malformed commitment %A does not" presented)
+                (not (Commitment.opens key 7L path "value" presented))
 
     case "a list's count below zero, or above what the entry has left, is refused at once, and the refusal names it"
     <| fun expect ->
@@ -1283,82 +1366,542 @@ let cases: Case list = [
                 "and the key prints nothing"
                 printed
                 "CommitmentKey(held by the host) CommitmentKey(held by the host)"
+]
 
-    case
-        "a replay reads a kind registered twice as the first registered, so an effect of it is owed an answer or is not"
+/// A new session log in a new memory store of the stream-store library.
+let private inStream () : Store =
+    Store.ofStreamStore options.HashFn (MemoryStore.create ()) "session"
+
+/// The session's laws over both stores: in memory, and in a stream.
+let private overEveryStore: Case list =
+    lawsOver Store.inMemory
+    @ (lawsOver inStream
+       |> List.map (fun law -> {
+           law with
+               Name = "over a stream: " + law.Name
+       }))
+
+// ---------------------------------------------------------------------------------------------------------------------
+//  The log in a stream: the guard, and each fault of an append.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The fault `act` is stopped by, when it is stopped by one.
+let private faultOf (act: unit -> unit) : AppendFault option =
+    try
+        act ()
+        None
+    with :? NotRecorded as stopped ->
+        Some stopped.Fault
+
+let private streamLog (store: StreamStore) : Store =
+    Store.ofStreamStore options.HashFn store "session"
+
+/// A committed note, as the runtime hands a step to the sink.
+let private noted (sequence: int64) (text: string) : StepRecord<Msg> = {
+    Of =
+        Step {
+            Sequence = sequence
+            Msg = Add text
+            Author = User "alice"
+            Source = External
+            Cause = None
+            Stamp = {
+                At = 1000L + sequence
+                Sequence = sequence
+                Seed = 7UL
+            }
+        }
+    Outcome = StepOutcome.Committed
+    Grant = None
+}
+
+/// Where a stream of a store that answers at once stands.
+let private headOf (store: StreamStore) : Head =
+    match Reply.tryNow ((StreamStore.streams store).Head "session") with
+    | Some(Ok head) -> head
+    | other -> failwithf "the head was not answered: %A" other
+
+/// `store`, its appends put through `through`, which is handed the act it may ask for.
+let private appending
+    (through: Reply<Result<Head, AppendRefusal>> -> Reply<Result<Head, AppendRefusal>>)
+    (store: StreamStore)
+    : StreamStore =
+    let streams = StreamStore.streams store
+
+    StreamStore.create {
+        streams with
+            Append = fun stream head rows -> through (streams.Append stream head rows)
+    }
+
+/// `store` as the process `who` has it, one process at a time by what `holder` says: a store that claims a hold, as
+/// `Hold` describes one. The first act a process makes takes the stream; until it is given up, another process's append
+/// is refused as held, and its reads are refused.
+let private heldBy (holder: string option ref) (who: string) (store: StreamStore) : StreamStore =
+    let streams = StreamStore.streams store
+
+    let taking (refusal: string -> 'e) (act: Reply<Result<'a, 'e>>) : Reply<Result<'a, 'e>> =
+        fun answer ->
+            match holder.Value with
+            | Some other when other <> who -> answer (Error(refusal ("held by " + other)))
+            | _ ->
+                holder.Value <- Some who
+                act answer
+
+    StreamStore.create {
+        streams with
+            Append = fun stream head rows -> taking AppendRefusal.Held (streams.Append stream head rows)
+            Read = fun stream from upTo -> taking id (streams.Read stream from upTo)
+            Head = fun stream -> taking id (streams.Head stream)
+    }
+    |> StreamStore.withHold {
+        Release =
+            fun _ ->
+                if holder.Value = Some who then
+                    holder.Value <- None
+
+                Reply.now (Ok())
+    }
+
+let private release (store: StreamStore) =
+    match StreamStore.hold store with
+    | Some hold -> expectNow (hold.Release "session")
+    | None -> failwith "the store claims no hold"
+
+/// Restore a session's runtime from `store`, every effect in flight answered as interrupted, and start it.
+let private restoreFrom (store: Store) =
+    let session = openSession options store
+
+    match replayed options noReveal (records session) with
+    | Error(i, fault) -> failwithf "stopped at %d: %A" i fault
+    | Ok folded ->
+        let restored =
+            Log.restore
+                journal
+                ()
+                (Live().Interpreter)
+                (hostFor ignore)
+                {
+                    Idempotent = Set.empty
+                    Interrupted = fun _ -> Some(Interrupted "stopped")
+                }
+                session
+                folded
+
+        restored.Start()
+        restored, session
+
+let private streamLaws: Case list = [
+    case "the log is the same whatever store keeps it, and a stream's rows are Core's lines"
     <| fun expect ->
-        let runtime, session, _ = start options (Store.inMemory ())
-        runtime.Dispatch(Add "x", User "alice") |> ignore
+        let text = Text.StringBuilder()
 
-        let owed (registered: EffectKind list) =
-            let interpreter = { failing with Kinds = registered }
+        let lines =
+            Store.lines options.HashFn (fun line -> text.Append line |> ignore) (fun () -> string text)
 
-            match Log.replay journal () interpreter options noReveal (records session) with
-            | Ok folded -> folded.Outstanding |> Map.toList |> List.map snd
-            | Error(_, fault) -> failwithf "%A" fault
+        let streams = MemoryStore.create ()
+        let _, inMemory, _ = busy options (Store.inMemory ())
+        let _, inLines, _ = busy options lines
+        let _, inRows, _ = busy options (streamLog streams)
+        same expect "the records in lines" (records inLines) (records inMemory)
+        same expect "the records in a stream" (records inRows) (records inMemory)
 
-        let id = (List.head runtime.Model.Notes) |> fun (id, _, _) -> id
-        let save, ping, note = Save(id, "x"), Ping 0, Note "x"
-        let twice = [ kind "save" Shape.Signal; kind "ping" Shape.Call; kind "note" Shape.Call ]
-        same expect "as registered" (owed kinds) [ save; ping ]
-        same expect "registered again behind" (owed (kinds @ twice)) [ save; ping ]
-        same expect "and before" (owed (twice @ kinds)) [ ping; note ]
-        same expect "and not at all" (owed []) []
-
-    case "a session of 3,000 steps under commitments ends at the head it always did, and replays"
-    <| fun expect ->
-        let vault = Dictionary<string, string>()
-
-        let opts = {
-            options with
-                Disclose = fun _ path -> if path = Paths.message "text" then Withheld else Shown
-                OnWithheld = fun field value -> vault.[field.Commitment] <- value
+        same expect "the stream's head" (headOf streams) {
+            Seq = inMemory.Count
+            Hash = inMemory.Head
         }
 
-        let counter: Component<unit, int, Msg, Effect, Resource, int> =
-            Component.plain
-                (fun () -> 0, [])
-                (fun msg count ->
-                    (match msg with
-                     | Add text -> count + text.Length
-                     | _ -> count),
-                    [])
-                (fun _ -> Map.empty)
-                id
+        match Reply.tryNow ((StreamStore.streams streams).Read "session" 1 inMemory.Count) with
+        | Some(Ok rows) ->
+            same
+                expect
+                "the rows' bodies"
+                (rows |> List.map (fun row -> row.Body + "\n") |> String.concat "")
+                (string text)
+        | other -> expect (sprintf "the rows were not read: %A" other) false
 
-        let session = openSession opts (Store.inMemory ())
-        let mutable now = 0L
+    case "two sessions over one stream: the second to write is refused as stale, each time, and the log still verifies"
+    <| fun expect ->
+        let store = MemoryStore.create ()
+        let runtime, first, _ = start options (streamLog store)
+        let second = openSession options (streamLog store)
+        let before = { Seq = first.Count; Hash = first.Head }
+        runtime.Dispatch(Add "first", User "alice") |> ignore
+        let after = { Seq = first.Count; Hash = first.Head }
 
-        let host = {
-            Host.create
-                Decide.allowAll
-                (fun () ->
-                    now <- now + 1L
-                    now)
-                7UL
-                ignore with
-                Record = session.Record
-        }
+        for text in [ "second"; "again" ] do
+            let fault = faultOf (fun () -> second.Record(noted 1L text))
+            same expect text fault (Some(AppendFault.Stale(before, after)))
 
-        let runtime = Runtime(counter, failing, host, ())
-        runtime.Start()
+        runtime.Dispatch(Add "more", User "alice") |> ignore
+        let rs = records first
+        expect "the log verifies" (LogStream.verify options.HashFn rs)
+        same expect "it holds the first writer's steps alone" rs.Length 3
+        expect "and nothing of the second's" (not (contains "second" (bytesOf rs)))
 
-        for i in 1..3_000 do
-            runtime.Dispatch(Add(sprintf "note %d" i), User "alice") |> ignore
+        // Restored from the log, the second writes after the first.
+        let again, resumed = restoreFrom (streamLog store)
+        again.Dispatch(Add "restored", User "alice") |> ignore
+        expect "the log of both verifies" (LogStream.verify options.HashFn (records resumed))
 
         same
             expect
-            "the records and the head"
-            (session.Count, session.Head)
-            (3_001, "67130c93eac85542ad321606ef6c3d126fbad4db919bf2061eadb7312e9ba89c")
+            "and the first is now the stale one"
+            (faultOf (fun () -> first.Record(noted 9L "late"))
+             |> Option.map AppendFault.mayHaveLanded)
+            (Some false)
 
-        match Log.replay counter () failing opts (fun field -> Some vault.[field.Commitment]) (records session) with
-        | Ok folded -> same expect "the replayed model" folded.Model runtime.Model
+    case "a fault of an append is typed, leaves the session as it was, and says whether the record may have landed"
+    <| fun expect ->
+        let stood: Head = { Seq = 9; Hash = "elsewhere" }
+
+        let faults = [
+            AppendRefusal.Held "by another", AppendFault.Held "by another", false
+            AppendRefusal.Unavailable "the disk is full", AppendFault.Unavailable "the disk is full", false
+            AppendRefusal.Unkeepable "row 2's body", AppendFault.Unwritable "row 2's body", false
+            AppendRefusal.Indeterminate "the flush failed", AppendFault.Indeterminate "the flush failed", true
+            AppendRefusal.Stale(Head.empty, stood), AppendFault.Stale(Head.empty, stood), false
+        ]
+
+        for refusal, fault, mayHaveLanded in faults do
+            let refusing = ref false
+            let vault = ResizeArray<string>()
+
+            let store =
+                MemoryStore.create ()
+                |> appending (fun act -> if refusing.Value then Reply.now (Error refusal) else act)
+
+            let opts = {
+                options with
+                    Disclose = fun path _ -> if path = Paths.message "text" then Withheld else Shown
+                    OnWithheld = fun _ value -> vault.Add value
+            }
+
+            let session = openSession opts (streamLog store)
+            session.Record(noted 1L "kept")
+            let head, count = session.Head, session.Count
+            refusing.Value <- true
+            let label = sprintf "%A" refusal
+            same expect label (faultOf (fun () -> session.Record(noted 2L "lost"))) (Some fault)
+            same expect (label + ": the head and the count") (session.Head, session.Count) (head, count)
+            same expect (label + ": whether it may have landed") (AppendFault.mayHaveLanded fault) mayHaveLanded
+
+            // What was withheld is handed to the vault when the log may hold it: a restore would ask for it.
+            same
+                expect
+                (label + ": the vault")
+                (List.ofSeq vault)
+                (if mayHaveLanded then [ "kept"; "lost" ] else [ "kept" ])
+
+            refusing.Value <- false
+            session.Record(noted 2L "after")
+            expect (label + ": the log goes on as one chain") (LogStream.verify opts.HashFn (records session))
+            same expect (label + ": with the steps that were kept") session.Count 2
+
+    case "a store that cannot say: the record it kept is found by a restore, and the session that made it is stale"
+    <| fun expect ->
+        let breaking = ref false
+
+        let store =
+            MemoryStore.create ()
+            |> appending (fun act answer ->
+                act (fun answered ->
+                    answer (
+                        if breaking.Value then
+                            Error(AppendRefusal.Indeterminate "the connection dropped")
+                        else
+                            answered
+                    )))
+
+        let session = openSession options (streamLog store)
+        session.Record(noted 1L "kept")
+        breaking.Value <- true
+
+        same
+            expect
+            "the fault"
+            (faultOf (fun () -> session.Record(noted 2L "landed unseen")))
+            (Some(AppendFault.Indeterminate "the connection dropped"))
+
+        breaking.Value <- false
+        let restored = openSession options (streamLog store)
+        same expect "the log holds the record" restored.Count 2
+
+        expect
+            "the session that wrote it is refused as stale, and writes it twice nowhere"
+            (match faultOf (fun () -> session.Record(noted 3L "next")) with
+             | Some(AppendFault.Stale _) -> true
+             | _ -> false)
+
+    case "a store that answers later is refused as unanswered, its record may still land, and no session opens over it"
+    <| fun expect ->
+        let waiting = Queue<unit -> unit>()
+        let slow = ref false
+
+        let later (act: Reply<'a>) : Reply<'a> =
+            fun answer ->
+                if slow.Value then
+                    waiting.Enqueue(fun () -> act answer)
+                else
+                    act answer
+
+        let store =
+            let streams = StreamStore.streams (MemoryStore.create ())
+
+            StreamStore.create {
+                streams with
+                    Append = fun stream head rows -> later (streams.Append stream head rows)
+                    Read = fun stream from upTo -> later (streams.Read stream from upTo)
+                    Head = fun stream -> later (streams.Head stream)
+            }
+
+        let session = openSession options (streamLog store)
+        session.Record(noted 1L "kept")
+        let head, count = session.Head, session.Count
+        slow.Value <- true
+        same expect "the fault" (faultOf (fun () -> session.Record(noted 2L "late"))) (Some AppendFault.Unanswered)
+        expect "it may still land" (AppendFault.mayHaveLanded AppendFault.Unanswered)
+        same expect "the head and the count" (session.Head, session.Count) (head, count)
+
+        expect
+            "no session opens over a store that answers later"
+            (match Session.Open(options, streamLog store) with
+             | Error reason -> contains "answers after the call" reason
+             | Ok _ -> false)
+
+        // The store answers, after everyone has stopped listening.
+        while waiting.Count > 0 do
+            waiting.Dequeue () ()
+
+        slow.Value <- false
+        same expect "the record landed" (openSession options (streamLog store)).Count 2
+
+    case "a store that raises is one that cannot say, over a stream and over lines"
+    <| fun expect ->
+        let text = Text.StringBuilder()
+
+        let half =
+            Store.lines
+                options.HashFn
+                (fun line ->
+                    text.Append(line.Substring(0, 10)) |> ignore
+                    failwith "the disk went away")
+                (fun () -> "")
+
+        let raising =
+            MemoryStore.create ()
+            |> appending (fun _ _ -> failwith "the disk went away")
+            |> streamLog
+
+        for store in [ half; raising ] do
+            let session = openSession options store
+
+            same
+                expect
+                "the fault"
+                (faultOf (fun () -> session.Record(noted 1L "x")))
+                (Some(AppendFault.Indeterminate "the disk went away"))
+
+            same expect "the count" session.Count 0
+
+    case "a record no store can keep is refused as unwritable and is not written, over a stream and over lines"
+    <| fun expect ->
+        let unpaired = "half " + string (char 0xD83D)
+        let text = Text.StringBuilder()
+
+        let lines =
+            Store.lines options.HashFn (fun line -> text.Append line |> ignore) (fun () -> string text)
+
+        for store in [ lines; inStream () ] do
+            let session = openSession options store
+            session.Record(noted 1L "kept")
+
+            expect
+                "the fault is the record's"
+                (match faultOf (fun () -> session.Record(noted 2L unpaired)) with
+                 | Some(AppendFault.Unwritable _ as fault) -> not (AppendFault.mayHaveLanded fault)
+                 | _ -> false)
+
+            session.Record(noted 2L "next")
+            same expect "the log holds the rest" (records session).Length 2
+
+    case "a log under another hash than its store's is refused at its first step, and nothing of it is written"
+    <| fun expect ->
+        let store = MemoryStore.create ()
+        let other: HashFn = fun previous payload -> OpStream.sha256Hash payload previous
+        let session = openSession options (Store.ofStreamStore other store "session")
+
+        expect
+            "the fault is the record's"
+            (match faultOf (fun () -> session.Record(noted 1L "x")) with
+             | Some(AppendFault.Unwritable _) -> true
+             | _ -> false)
+
+        same expect "the stream" (headOf store) Head.empty
+
+    case "a stream that lost its first rows, or all of them, is refused and is not taken for a shorter log"
+    <| fun expect ->
+        for through in [ 2; 3 ] do
+            let store = MemoryStore.create ()
+            let session = openSession options (streamLog store)
+
+            for i in 1L .. 3L do
+                session.Record(noted i "x")
+
+            let checkpoints = (StreamStore.checkpoints store).Value
+            let hash = (records session).[through - 1].Hash
+
+            expectNow (
+                checkpoints.Save "session" {
+                    Seq = through
+                    Hash = hash
+                    Body = ""
+                }
+            )
+
+            expectNow (checkpoints.Compact "session" through |> Reply.map (Result.map ignore))
+
+            expect
+                (sprintf "compacted through %d, it does not open" through)
+                (match Session.Open(options, streamLog store) with
+                 | Error reason -> contains "of its 3 rows" reason
+                 | Ok _ -> false)
+
+    case "a restored session over a store that claims the hold: another live writer is refused, and may not read"
+    <| fun expect ->
+        let shared = MemoryStore.create ()
+        let holder = ref None
+        let here, there = heldBy holder "here" shared, heldBy holder "there" shared
+        let _, before, _ = start options (streamLog there)
+        before.Record(noted 1L "there")
+        // The process that wrote it gives the stream up, and keeps a session open over it.
+        release there
+        let restored, session = restoreFrom (streamLog here)
+        restored.Dispatch(Add "here", User "alice") |> ignore
+        let held = Some(AppendFault.Held "held by here")
+        same expect "the other's append" (faultOf (fun () -> before.Record(noted 2L "late"))) held
+        same expect "and its read" before.Records (Error "held by here")
+
+        expect
+            "no session of its opens"
+            (match Session.Open(options, streamLog there) with
+             | Error reason -> reason = "held by here"
+             | Ok _ -> false)
+
+        let rs = records session
+        expect "the log verifies" (LogStream.verify options.HashFn rs)
+        expect "and holds nothing of the refused step" (not (contains "late" (bytesOf rs)))
+
+        // Given up, the stream is the other's to hold, and the head still guards it.
+        release here
+
+        expect
+            "the other is stale then, and not held"
+            (match faultOf (fun () -> before.Record(noted 2L "late")) with
+             | Some(AppendFault.Stale _) -> true
+             | _ -> false)
+
+    case "a resumed boot that is not recorded keeps its settlements for the one that is"
+    <| fun expect ->
+        let failing = ref false
+
+        let store =
+            MemoryStore.create ()
+            |> appending (fun act ->
+                if failing.Value then
+                    Reply.now (Error(AppendRefusal.Unavailable "once"))
+                else
+                    act)
+            |> streamLog
+
+        let runtime, session, _ = start options store
+        runtime.Dispatch(Add "x", User "alice") |> ignore
+        failing.Value <- true
+
+        match faultOf (fun () -> restoreFrom store |> ignore) with
+        | Some(AppendFault.Unavailable "once") -> ()
+        | other -> expect (sprintf "the boot is stopped by the store's fault, and not by %A" other) false
+
+        // The same boot handed to the sink twice: refused, then kept.
+        let resumed = openSession options store
+
+        match replayed options noReveal (records session) with
         | Error(i, fault) -> expect (sprintf "stopped at %d: %A" i fault) false
+        | Ok folded ->
+            let restoring =
+                Log.restore
+                    journal
+                    ()
+                    (Live().Interpreter)
+                    (hostFor ignore)
+                    {
+                        Idempotent = Set.empty
+                        Interrupted = fun _ -> Some(Interrupted "stopped")
+                    }
+                    resumed
+                    folded
+
+            faultOf restoring.Start |> ignore
+
+            let boot =
+                restoring.Log
+                |> List.find (fun record ->
+                    match record.Of with
+                    | BootStep _ -> true
+                    | Step _ -> false)
+
+            failing.Value <- false
+            resumed.Record boot
+
+            expect
+                "the boot recorded settles what was in flight"
+                (match (List.last (records resumed)).Op with
+                 | Entry.Step {
+                                  Boot = Some(EntryBoot.Resumed settled)
+                              } -> settled.Length = 2
+                 | _ -> false)
+
+    case "a step that is not recorded says so in the exception's message, with the fault in words"
+    <| fun expect ->
+        let message (fault: AppendFault) = (NotRecorded fault :> exn).Message
+
+        same
+            expect
+            "held"
+            (message (AppendFault.Held "by 7"))
+            "the step was not recorded: the log is held by another process: by 7"
+
+        let words = [
+            AppendFault.Stale(Head.empty, { Seq = 2; Hash = "h" })
+            AppendFault.Held "d"
+            AppendFault.Indeterminate "d"
+            AppendFault.Unanswered
+            AppendFault.Unavailable "d"
+            AppendFault.Unwritable "d"
+        ]
+
+        same
+            expect
+            "each has its own"
+            (words |> List.map AppendFault.toString |> List.distinct |> List.length)
+            words.Length
 ]
 
+/// The host-neutral laws, run on .NET and under Node.
+let cases: Case list = overEveryStore @ storeless @ streamLaws
+
 #if !FABLE_COMPILER
-/// The .NET-only cases: what reflection and the platform can check, and a file.
+/// Run `act` with the path of a directory of its own, not made yet, and remove it after.
+let private inDirectory (act: string -> unit) =
+    let directory =
+        IO.Path.Combine(IO.Path.GetTempPath(), "fuaran-mvu-session-" + Guid.NewGuid().ToString "N")
+
+    try
+        act directory
+    finally
+        if IO.Directory.Exists directory then
+            IO.Directory.Delete(directory, true)
+
+/// The .NET-only cases: what reflection and the platform can check, and files.
 let dotnetCases: Case list = [
     case "t1: Fuaran.MVU references no session code: a host without a sink takes none"
     <| fun expect ->
@@ -1425,28 +1968,118 @@ let dotnetCases: Case list = [
         finally
             Globalization.CultureInfo.CurrentCulture <- before
 
-    case "t3: the line store persists to a file on .NET and reads back verified"
+    case "t3: a log in the stream-store library's file store is in its files, reads back verified, and replays"
     <| fun expect ->
-        let path =
-            IO.Path.Combine(IO.Path.GetTempPath(), sprintf "fuaran-mvu-session-%d.jsonl" (System.Random().Next()))
+        inDirectory (fun directory ->
+            let log () =
+                Store.ofStreamStore options.HashFn (FileStore.create directory) "notes"
 
-        try
-            let store = Store.file options.HashFn path
-            let runtime, session, _ = start options store
-            runtime.Dispatch(Add "on disk", User "alice") |> ignore
-            let fromFile = Store.file options.HashFn path
+            let runtime, session, _ = busy options (log ())
+            expect "the files are there" (IO.Directory.GetFiles(directory, "*.journal").Length = 1)
 
-            match fromFile.Records() with
+            match (log ()).Records() with
             | Ok rs ->
-                expect "the file holds the log" (rs = records session && not rs.IsEmpty)
+                expect "they hold the log" (rs = records session && rs.Length = session.Count)
+                expect "which verifies" (LogStream.verify options.HashFn rs)
 
                 match replayed options noReveal rs with
                 | Ok folded -> expect "and replays to the model" (folded.Model = runtime.Model)
                 | Error(i, f) -> expect (sprintf "stopped at %d: %A" i f) false
-            | Error e -> expect e false
-        finally
-            if IO.File.Exists path then
-                IO.File.Delete path
+            | Error e -> expect e false)
+
+    case "the file store's hold: a restored session refuses another process the log, and is refused it in its turn"
+    <| fun expect ->
+        inDirectory (fun directory ->
+            let store = FileStore.create directory
+            let log = Store.ofStreamStore options.HashFn store "session"
+            let _, first, _ = start options log
+            first.Record(noted 1L "before")
+            release store
+            let _, restored = restoreFrom log
+            let head, count = restored.Head, restored.Count
+
+            // The store's hold is an exclusive open of the stream's lock file. Another process asks for the same open.
+            let lockFile = IO.Directory.GetFiles(directory, "*.lock") |> Array.exactlyOne
+
+            let another () =
+                new IO.FileStream(lockFile, IO.FileMode.OpenOrCreate, IO.FileAccess.ReadWrite, IO.FileShare.None)
+
+            expect
+                "while the session holds the log, another is refused the lock file"
+                (try
+                    (another ()).Dispose()
+                    false
+                 with :? IO.IOException ->
+                     true)
+
+            release store
+
+            (use _ = another ()
+
+             expect
+                 "while another holds it, the session's append is refused as held"
+                 (match faultOf (fun () -> restored.Record(noted 9L "late")) with
+                  | Some(AppendFault.Held _) -> true
+                  | _ -> false)
+
+             expect "and no session opens" (Result.isError (Session.Open(options, log))))
+
+            same expect "the session is as it was" (restored.Head, restored.Count) (head, count)
+            restored.Record(noted 9L "after")
+
+            expect
+                "given up, the log is the session's again, as one chain"
+                (LogStream.verify options.HashFn (records restored))
+
+            same expect "with nothing of the refused step" (records restored).Length (count + 1))
+
+    case "a log kept as lines in a file goes on over the host's own two functions, or is moved into the file store"
+    <| fun expect ->
+        inDirectory (fun directory ->
+            IO.Directory.CreateDirectory directory |> ignore
+            let path = IO.Path.Combine(directory, "session.jsonl")
+
+            /// What the store this package had over a file did.
+            let lines () =
+                Store.lines options.HashFn (fun line -> IO.File.AppendAllText(path, line)) (fun () ->
+                    if IO.File.Exists path then IO.File.ReadAllText path else "")
+
+            let runtime, session, _ = busy options (lines ())
+            let kept = records session
+            same expect "it goes on where it was" (openSession options (lines ())).Head session.Head
+
+            // Moved: each record appended as it is, so the chain and its head are the ones they were.
+            let streams = FileStore.create (IO.Path.Combine(directory, "streams"))
+            let moved = Store.ofStreamStore options.HashFn streams "session"
+
+            for record in kept do
+                same expect (sprintf "record %d" record.Seq) (moved.Append record) (Ok())
+
+            let resumed = openSession options moved
+            same expect "the head moved with it" (resumed.Head, resumed.Count) (session.Head, session.Count)
+
+            match replayed options noReveal (records resumed) with
+            | Ok folded -> expect "and it replays to the model" (folded.Model = runtime.Model)
+            | Error(i, f) -> expect (sprintf "stopped at %d: %A" i f) false
+
+            // The file itself is not one of the file store's: put where the store would look, it is refused and kept.
+            let inPlace = IO.Path.Combine(directory, "in-place")
+            IO.Directory.CreateDirectory inPlace |> ignore
+
+            let asJournal =
+                IO.Path.Combine(inPlace, FileStore.stemOf "session" + FileStore.DataExtension)
+
+            IO.File.Copy(path, asJournal)
+
+            expect
+                "as it stands the file store does not read it"
+                (match
+                    Session.Open(options, Store.ofStreamStore options.HashFn (FileStore.create inPlace) "session")
+                 with
+                 | Error reason -> contains "is damaged at line 1" reason
+                 | Ok _ -> false)
+
+            expect "and changes nothing in it" (IO.File.ReadAllText asJournal = IO.File.ReadAllText path))
 
     case "an entry is written into one text: writing it allocates a few times its length, and no text for each string"
     <| fun expect ->
