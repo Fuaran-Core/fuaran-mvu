@@ -28,14 +28,17 @@ type ChainOutcome<'model, 'effect> =
 /// replay compute exactly the step the runtime commits.
 module Chain =
 
-    /// The follow-ups a step list emits, each with the seed it will read.
-    let private followUps (seed: uint64) (steps: Step<'msg, 'effect> list) : ('msg * uint64) list =
-        steps
-        |> List.indexed
-        |> List.choose (fun (position, step) ->
-            match step with
-            | Then msg -> Some(msg, Seed.forFollowUp seed position)
-            | Do _ -> None)
+    /// The follow-ups a step list emits, each with the seed it will read, put on `back`: newest first.
+    let rec private queue
+        (seed: uint64)
+        (position: int)
+        (steps: Step<'msg, 'effect> list)
+        (back: ('msg * uint64) list)
+        : ('msg * uint64) list =
+        match steps with
+        | [] -> back
+        | Then msg :: rest -> queue seed (position + 1) rest ((msg, Seed.forFollowUp seed position) :: back)
+        | Do _ :: rest -> queue seed (position + 1) rest back
 
     /// Continue a chain from a model and the steps already emitted (by `Init` at boot, or by the first
     /// `update`): process the follow-ups first-in first-out, counting every message against `fuel`,
@@ -48,16 +51,19 @@ module Chain =
         (model: 'model)
         (steps: Step<'msg, 'effect> list)
         : ChainOutcome<'model, 'effect> =
-        // The pending follow-ups, oldest first, and the effects so far, newest first.
-        let rec go pending (effects: 'effect list) (count: int) (model: 'model) =
-            match pending with
-            | [] ->
+        // The pending follow-ups are a queue of two lists: `front` oldest first, and behind it `back`, newest first, which
+        // is turned over when `front` runs out. Each follow-up is so moved once, however many wait. The effects so far are
+        // newest first.
+        let rec go front back (effects: 'effect list) (count: int) (model: 'model) =
+            match front, back with
+            | [], [] ->
                 Computed {
                     Model = model
                     Effects = List.rev effects
                     Messages = count
                 }
-            | (msg, seed) :: rest ->
+            | [], _ -> go (List.rev back) [] effects count model
+            | (msg, seed) :: rest, _ ->
                 if count >= fuel then
                     TooLong fuel
                 else
@@ -70,12 +76,12 @@ module Chain =
                     | Choice2Of2 ex -> Threw ex
                     | Choice1Of2(model', steps') ->
                         let effects' = List.fold (fun acc e -> e :: acc) effects (Step.effects steps')
-                        go (rest @ followUps seed steps') effects' (count + 1) model'
+                        go rest (queue seed 0 steps' back) effects' (count + 1) model'
 
         if already > fuel then
             TooLong fuel
         else
-            go (followUps stamp.Seed steps) (List.rev (Step.effects steps)) already model
+            go [] (queue stamp.Seed 0 steps []) (List.rev (Step.effects steps)) already model
 
     /// The chain of a message: `update` on it, then its follow-ups.
     let compute

@@ -1751,6 +1751,114 @@ let private lifts: Case list = [
                     ]))
 ]
 
+/// The order a chain runs in, held to the rule as it is written: a queue, and nothing else.
+let private chains: Case list =
+    /// The rule with a list for its queue: take the first message, and put what it emits behind the rest.
+    let rule
+        (update: Stamp -> int -> int list -> int list * Step<int, int> list)
+        (stamp: Stamp)
+        (fuel: int)
+        (model: int list)
+        (msg: int)
+        : ChainOutcome<int list, int> =
+        let rec go (queue: (int * uint64) list) effects count model =
+            match queue with
+            | [] ->
+                Computed {
+                    Model = model
+                    Effects = effects
+                    Messages = count
+                }
+            | _ when count >= fuel -> TooLong fuel
+            | (msg, seed) :: rest ->
+                let model', steps = update { stamp with Seed = seed } msg model
+
+                let emitted =
+                    steps
+                    |> List.indexed
+                    |> List.collect (fun (position, step) ->
+                        match step with
+                        | Then next -> [ next, Seed.forFollowUp seed position ]
+                        | Do _ -> [])
+
+                go (rest @ emitted) (effects @ Step.effects steps) (count + 1) model'
+
+        go [ msg, stamp.Seed ] [] 0 model
+
+    /// The first message sends `width` more, and each of those one.
+    let wide (width: int) (_: Stamp) (msg: int) (count: int) : int * Step<int, int> list =
+        count + 1,
+        (if msg = 2 then List.init width (fun _ -> Then 1)
+         elif msg = 1 then [ Then 0; Do 1 ]
+         else [])
+
+    [
+        case "a chain runs each message after every one sent before it, under the seed of its place" (fun expect ->
+            for round in 1..200 do
+                let rand = Rand.Rand(round * 7919)
+
+                // What each message sends, fixed before the run: the same message sends the same again, so some end and
+                // some meet their fuel.
+                let sends = [|
+                    for _ in 0..9 ->
+                        [
+                            for _ in 1 .. rand.Next 4 ->
+                                if rand.Chance(1, 3) then
+                                    Do(rand.Next 100)
+                                else
+                                    Then(rand.Next 14)
+                        ]
+                |]
+
+                // The model is the seeds read and the messages run, newest first.
+                let update (stamp: Stamp) (msg: int) (model: int list) =
+                    int (stamp.Seed &&& 0xFFFFFUL) :: msg :: model, (if msg < 10 then sends.[msg] else [])
+
+                let stamp = {
+                    At = 1L
+                    Sequence = 1L
+                    Seed = Seed.mix (uint64 round)
+                }
+
+                for fuel in [ 1; 5; 40 ] do
+                    let ran = Chain.compute update stamp fuel [] (round % 10)
+                    let ruled = rule update stamp fuel [] (round % 10)
+
+                    expect
+                        (sprintf "round %d under a fuel of %d: %A, and the rule %A" round fuel ran ruled)
+                        (ran = ruled))
+        case "a chain of thousands runs to its end, long or wide, in bounded stack space" (fun expect ->
+            let stamp = Stamp.forTest 1L
+
+            match Chain.compute (wide 4000) stamp 8001 0 2 with
+            | Computed chain ->
+                same expect "wide" (chain.Model, chain.Messages, chain.Effects.Length) (8001, 8001, 4000)
+            | other -> expect (sprintf "wide: %A" other) false
+
+            same expect "wide, one message past the fuel" (Chain.compute (wide 4000) stamp 8000 0 2) (TooLong 8000)
+
+            let long (_: Stamp) (msg: int) (count: int) : int * Step<int, int> list =
+                count + 1, (if msg > 0 then [ Then(msg - 1) ] else [])
+
+            match Chain.compute long stamp 20_001 0 20_000 with
+            | Computed chain -> same expect "long" (chain.Model, chain.Messages) (20_001, 20_001)
+            | other -> expect (sprintf "long: %A" other) false)
+#if !FABLE_COMPILER
+        // .NET only: what is counted is the bytes a chain allocates, which Node does not report.
+        case "a chain twice as wide copies twice as much, and not four times" (fun expect ->
+            let allocatedBy (width: int) =
+                let before = GC.GetAllocatedBytesForCurrentThread()
+
+                Chain.compute (wide width) (Stamp.forTest 1L) Int32.MaxValue 0 2 |> ignore
+
+                GC.GetAllocatedBytesForCurrentThread() - before
+
+            allocatedBy 10 |> ignore
+            let once, twice = allocatedBy 1000, allocatedBy 2000
+            expect (sprintf "%d bytes at 1000 wide, and %d at 2000" once twice) (twice < once * 5L / 2L))
+#endif
+    ]
+
 let cases: Case list =
     surface
     @ namedDecisions
@@ -1764,6 +1872,7 @@ let cases: Case list =
     @ repeatedKinds
     @ views
     @ lifts
+    @ chains
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
         case "rule 1-2: a reply is authored from its kind's Answers, never by the performer" (fun expect ->
