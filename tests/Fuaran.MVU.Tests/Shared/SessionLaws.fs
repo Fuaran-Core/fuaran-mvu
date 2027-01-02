@@ -1119,6 +1119,221 @@ let cases: Case list = [
         match settling parked (parked |> List.map (fun (s, _) -> Settled.Cancelled(s, None))) with
         | Ok folded -> expect "every one is settled" folded.Parked.IsEmpty
         | Error f -> expect (sprintf "refused as %A" f) false
+
+    case "an entry of every form is written as it always was, byte for byte"
+    <| fun expect ->
+        // The texts below are stored, and not computed here. A record hashes its text, so a byte that moves breaks every
+        // log written before it moved.
+        let stamp = {
+            At = -5L
+            Sequence = 3L
+            Seed = 0x0123456789ABCDEFUL
+        }
+
+        let plain = {
+            Stamp = stamp
+            Author = User "alice"
+            Source = EntrySource.External
+            Cause = None
+            Message = []
+            Boot = None
+            Outcome = EntryOutcome.Committed
+            Grant = None
+        }
+
+        for name, entry, text in
+            [
+                "nothing to spell",
+                Entry.Step plain,
+                "{\"f\":[\"step\",\"-5\",\"3\",\"0123456789abcdef\",\"user\",\"alice\",\"\",\"\",\"external\",\"\",\"0\",\"none\",\"committed\",\"none\"]}"
+                "every character that is escaped, and some that are not",
+                Entry.Step {
+                    plain with
+                        Author = Agent("model \"7\"", "", "a\\b")
+                        Source = EntrySource.Answer(Recorded.Clear "save", 2)
+                        Cause = Some 9L
+                        Message = [
+                            "", Recorded.Clear ""
+                            "text", Recorded.Clear "\u0000\b\t\n\u000b\f\r\u001f\u007f\u2028/\"\\caf\u00e9 \U0001F600"
+                            "\"", Recorded.Committed "00ff"
+                        ]
+                },
+                "{\"f\":[\"step\",\"-5\",\"3\",\"0123456789abcdef\",\"agent\",\"model \\\"7\\\"\",\"\",\"a\\\\b\",\"answer\",\"=\",\"save\",\"2\",\"9\",\"3\",\"\",\"=\",\"\",\"text\",\"=\",\"\\u0000\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u001f\u007f\u2028/\\\"\\\\caf\u00e9 \U0001F600\",\"\\\"\",\"#\",\"00ff\",\"none\",\"committed\",\"none\"]}"
+                "a resource's event, parked",
+                Entry.Step {
+                    plain with
+                        Author = Foreign "feed"
+                        Source = EntrySource.Resource([ Recorded.Clear "ticker"; Recorded.Committed "ab" ], -2)
+                        Outcome = EntryOutcome.Parked 4
+                },
+                "{\"f\":[\"step\",\"-5\",\"3\",\"0123456789abcdef\",\"foreign\",\"feed\",\"\",\"\",\"resource\",\"2\",\"=\",\"ticker\",\"#\",\"ab\",\"-2\",\"\",\"0\",\"none\",\"parked\",\"4\",\"none\"]}"
+                "a boot, and what a restore settled",
+                Entry.Step {
+                    plain with
+                        Author = Host
+                        Source = EntrySource.Boot
+                        Boot =
+                            Some(
+                                EntryBoot.Resumed [
+                                    Settled.Resent(1L, 0)
+                                    Settled.Interrupted(2L, 1, None)
+                                    Settled.Cancelled(3L, Some [ "case", Recorded.Clear "cancelled" ])
+                                ]
+                            )
+                },
+                "{\"f\":[\"step\",\"-5\",\"3\",\"0123456789abcdef\",\"host\",\"\",\"\",\"\",\"boot\",\"\",\"0\",\"resumed\",\"3\",\"resent\",\"1\",\"0\",\"interrupted\",\"2\",\"1\",\"none\",\"cancelled\",\"3\",\"some\",\"1\",\"case\",\"=\",\"cancelled\",\"committed\",\"none\"]}"
+                "the runtime's own, refused under a grant",
+                Entry.Step {
+                    plain with
+                        Author = Host
+                        Source = EntrySource.Runtime
+                        Boot = Some EntryBoot.Init
+                        Outcome = EntryOutcome.Refused(Recorded.Clear "denied: \"no\"")
+                        Grant =
+                            Some {
+                                Parked = 1
+                                Request = Recorded.Committed "cd"
+                                Approver = User "bob"
+                                ExpiresAt = 5000L
+                                Generation = 2
+                            }
+                },
+                "{\"f\":[\"step\",\"-5\",\"3\",\"0123456789abcdef\",\"host\",\"\",\"\",\"\",\"runtime\",\"\",\"0\",\"init\",\"refused\",\"=\",\"denied: \\\"no\\\"\",\"grant\",\"1\",\"#\",\"cd\",\"user\",\"bob\",\"\",\"\",\"5000\",\"2\"]}"
+                "a step not recorded", Entry.Lost(7L, LostReason.Secret), "{\"f\":[\"lost\",\"7\",\"secret\"]}"
+            ] do
+            same expect name (EntryCodec.encode entry) text
+            same expect (name + ", read back") (EntryCodec.decode text) (Ok entry)
+
+        let long =
+            Entry.Step {
+                plain with
+                    Message = [
+                        for i in 1..5_000 ->
+                            sprintf "path/%d" i,
+                            (if i % 2 = 0 then
+                                 Recorded.Clear(sprintf "a \"value\" %d\n" i)
+                             else
+                                 Recorded.Committed(string i))
+                    ]
+            }
+
+        let text = EntryCodec.encode long
+
+        same
+            expect
+            "5,000 fields, by length and digest"
+            (text.Length, Hash.sha256Hex text)
+            (157_896, "feb347fa6ddb4d04d794c5bb176b746ecf36e8ff92a98843263b2d23d671757c")
+
+        expect "and read back" (EntryCodec.decode text = Ok long)
+
+    case "a commitment is the one it always was, whatever the length of its key, and a key serves any number of them"
+    <| fun expect ->
+        // The commitments below are stored, and not computed here. A log holds them, and a vault is keyed by them.
+        let keyOf (length: int) =
+            match CommitmentKey.OfBytes(Array.init length (fun i -> byte (i * 5 + 1))) with
+            | Ok key -> key
+            | Error e -> failwith e
+
+        for length, short, long in
+            [
+                32,
+                "c286466d1046c83783f5ac80f13e9d142cf28f4fdee271f705196bfb4451e80d",
+                "50cc77b3edee9d130847220245f220b94d87e208415b8d570aebef77e7da2ce0"
+                63,
+                "ea55fc67a40b7cde097098a50c8de94115e8265002a716e807f017a4c7c8420f",
+                "22d4b77b103ef95987d0448976d844cc4de49583d63316e53830af98985f9314"
+                64,
+                "bffe770ae7ca0b11b61c36f909db04a843058983c7528d8e77ee45d3fa14acef",
+                "59aca125acd8ac67a9a5cbebf27d98f5670d7dc37434047e2437a4ad5a854d35"
+                65,
+                "5aeaca402a1da7a92bca3fb1fe32fb2d178fc51e0d789a0feec755454bb6b3fe",
+                "97756068ea55676040e7af1144de8af1b5e38d20aada71206aa40168f8344e08"
+                200,
+                "e4d9d136e912a4b0097f302f070f09031f27ad05c4a4fa344aceffac2505a6ab",
+                "5893417acd5afa6358e8db4585278135f2a5ae2e8cbe88c4eee6bd41435f83c5"
+            ] do
+            let key = keyOf length
+            let value = String.replicate 100 "caf\u00e9 "
+
+            // Twice each, in turn: one commitment leaves nothing behind that the next would read.
+            for round in 1..2 do
+                same expect (sprintf "%d bytes, round %d" length round) (Commitment.take key 7L "msg/a" "") short
+                same expect (sprintf "%d bytes, long, round %d" length round) (Commitment.take key -1L "" value) long
+
+                expect
+                    "it opens"
+                    (Commitment.opens key 7L "msg/a" "" short
+                     && Commitment.opens key -1L "" value long)
+
+                expect "and the other does not" (not (Commitment.opens key 7L "msg/a" "" long))
+
+        let bytes = Array.init 32 (fun i -> byte (i * 5 + 1))
+
+        match CommitmentKey.OfBytes bytes with
+        | Error e -> expect e false
+        | Ok key ->
+            let before = Commitment.take key 1L "p" "v"
+            Array.fill bytes 0 32 0uy
+            same expect "the host's array is its own again once the key is made" (Commitment.take key 1L "p" "v") before
+            let printed = sprintf "%A %O" key key
+
+            same
+                expect
+                "and the key prints nothing"
+                printed
+                "CommitmentKey(held by the host) CommitmentKey(held by the host)"
+
+    case "a session of 3,000 steps under commitments ends at the head it always did, and replays"
+    <| fun expect ->
+        let vault = Dictionary<string, string>()
+
+        let opts = {
+            options with
+                Disclose = fun _ path -> if path = Paths.message "text" then Withheld else Shown
+                OnWithheld = fun field value -> vault.[field.Commitment] <- value
+        }
+
+        let counter: Component<unit, int, Msg, Effect, Resource, int> =
+            Component.plain
+                (fun () -> 0, [])
+                (fun msg count ->
+                    (match msg with
+                     | Add text -> count + text.Length
+                     | _ -> count),
+                    [])
+                (fun _ -> Map.empty)
+                id
+
+        let session = openSession opts (Store.inMemory ())
+        let mutable now = 0L
+
+        let host = {
+            Host.create
+                Decide.allowAll
+                (fun () ->
+                    now <- now + 1L
+                    now)
+                7UL
+                ignore with
+                Record = session.Record
+        }
+
+        let runtime = Runtime(counter, failing, host, ())
+        runtime.Start()
+
+        for i in 1..3_000 do
+            runtime.Dispatch(Add(sprintf "note %d" i), User "alice") |> ignore
+
+        same
+            expect
+            "the records and the head"
+            (session.Count, session.Head)
+            (3_001, "67130c93eac85542ad321606ef6c3d126fbad4db919bf2061eadb7312e9ba89c")
+
+        match Log.replay counter () failing opts (fun field -> Some vault.[field.Commitment]) (records session) with
+        | Ok folded -> same expect "the replayed model" folded.Model runtime.Model
+        | Error(i, fault) -> expect (sprintf "stopped at %d: %A" i fault) false
 ]
 
 #if !FABLE_COMPILER

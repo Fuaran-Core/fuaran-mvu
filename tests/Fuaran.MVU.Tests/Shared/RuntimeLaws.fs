@@ -1382,6 +1382,122 @@ let private namedDecisions: Case list =
             under "startWith" (fun decide -> Harness.startWith (HarnessOptions.defaults decide) comp ()))
     ]
 
+/// Of two kinds registered with one id the first is the kind, for every question the runtime asks of it.
+let private repeatedKinds: Case list = [
+    case "of two kinds registered with one id, the runtime reads the first" (fun expect ->
+        let first = {
+            registered.[1] with
+                Id = "twice"
+                Answers = Untrusted "first"
+        }
+
+        let second = {
+            first with
+                Answers = Untrusted "second"
+                Replies = [ "other" ]
+        }
+
+        for name, kinds, author, accepted in
+            [
+                "first then second", [ first; second ], "first", true
+                "second then first", [ second; first ], "second", false
+            ] do
+            let interpreter = {
+                Probe(
+                    answer = (fun n -> Fuaran.MVU.Reply(fun deliver -> deliver Replied (Reply n))),
+                    kindOf = (fun _ -> "twice")
+                )
+                    .Interpreter with
+                    Kinds = registered @ kinds
+            }
+
+            let records = ResizeArray<StepRecord<Msg>>()
+            let reports = ResizeArray<Report<Msg, Eff, Res>>()
+
+            let host = {
+                Host.create Decide.allowAll (fun () -> 1L) 1UL ignore with
+                    Record = records.Add
+                    Report = reports.Add
+            }
+
+            let runtime = Runtime(echo, interpreter, host, ())
+            runtime.Start()
+            runtime.Dispatch(M 1, user) |> ignore
+
+            same expect (name + ": the model") runtime.Model.Seen (if accepted then [ 1; 1001 ] else [ 1 ])
+
+            let refusedAuthors =
+                reports
+                |> Seq.choose (fun r ->
+                    match r with
+                    | EnvelopeNotAccepted(ReplyUndeclared _, who, _) -> Some who
+                    | _ -> None)
+                |> List.ofSeq
+
+            let authors =
+                refusedAuthors
+                @ (records |> Seq.map (fun r -> StepOf.author r.Of) |> List.ofSeq)
+
+            expect
+                (sprintf "%s: the answer's author is %s's, among %A" name author authors)
+                (List.contains (Foreign author) authors)
+
+            expect
+                (sprintf "%s: and as Interpreter.tryKind reads it" name)
+                ((Interpreter.tryKind "twice" interpreter |> Option.map (fun k -> k.Answers)) = Some(Untrusted author)))
+]
+
+/// A lifted child's seed is in every id it minted, and a log is replayed from it: it is the one its key always gave.
+let private lifts: Case list = [
+    case
+        "a lifted child reads the seed Stamp.forChild gives for its key, and its parent's time and sequence"
+        (fun expect ->
+            let child: Component<unit, Stamp option, int, NoEffect, int, unit> = {
+                Init = fun () -> None, []
+                Update = fun stamp _ _ -> Some stamp, []
+                Resources =
+                    fun model ->
+                        match model with
+                        | None -> Map.empty
+                        | Some _ -> Map.ofList [ ResourceKey.named "timer" "1", 5; ResourceKey.constant "feed", 6 ]
+                View = ignore
+            }
+
+            for key, id in
+                [
+                    "", "02bd0b4f191757fa"
+                    "notes", "022c3ec7e35746b3"
+                    "settings/portfolio-analytics", "a74d9ceedeab61f4"
+                    "caf\u00e9 \U0001F600", "8f649d43992dadef"
+                ] do
+                let lifted =
+                    Component.lift key (fun (m: int) -> m) (fun (e: NoEffect) -> e) (fun (r: int) -> r + 1) child
+
+                for sequence in [ 1L; 2L; 900L ] do
+                    let stamp = {
+                        At = 1000L + sequence
+                        Sequence = sequence
+                        Seed = Seed.ofSequence 42UL sequence
+                    }
+
+                    let model, _ = lifted.Update stamp 0 None
+
+                    same expect (sprintf "under %A at %d" key sequence) model (Some(Stamp.forChild key stamp))
+
+                let first = Stamp.freshId 0 (Stamp.forChild key (Stamp.forTest 1L))
+                same expect (sprintf "the first id under %A is the one it always was" key) first id
+                expect "no resource is none under any key" (lifted.Resources None).IsEmpty
+
+                same
+                    expect
+                    (sprintf "the resources under %A, each below the key" key)
+                    (lifted.Resources(Some(Stamp.forTest 1L)))
+                    (Map.ofList [
+                        ResourceKey.prefix key (ResourceKey.named "timer" "1"), 6
+                        ResourceKey.prefix key (ResourceKey.constant "feed"), 7
+                    ]))
+]
+
 let cases: Case list =
     surface
     @ namedDecisions
@@ -1392,6 +1508,8 @@ let cases: Case list =
     @ descriptions
     @ valueModels
     @ placements
+    @ repeatedKinds
+    @ lifts
     @ [
         // ---- 8.1 Envelopes and acceptance -----------------------------------------------------------------
         case "rule 1-2: a reply is authored from its kind's Answers, never by the performer" (fun expect ->

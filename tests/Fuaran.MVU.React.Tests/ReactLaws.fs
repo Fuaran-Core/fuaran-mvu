@@ -784,6 +784,60 @@ let cases: Case list = [
         expect "the child read three times" (reads.Count = 3)
         expect "an unrelated change answered the same slice" (obj.ReferenceEquals(reads[0], reads[1]))
         expect "a change to the slice answered a new one" (not (obj.ReferenceEquals(reads[1], reads[2]))))
+
+    case "a slice read with a selector made at every render keeps its one subscription" (fun expect ->
+        let s = StandIn()
+        // React attaches a listener when a component mounts, and again at a render that hands it another `subscribe`:
+        // the subscriptions it makes are the changes counted here, the first included.
+        let handed = ResizeArray<Func<Action, Action>>()
+
+        let api = {
+            s.Api with
+                UseSyncExternalStore =
+                    fun subscribe getSnapshot getServerSnapshot ->
+                        handed.Add subscribe
+                        s.Api.UseSyncExternalStore subscribe getSnapshot getServerSnapshot
+        }
+
+        let store = ModelStore<Model, ElementView<Msg>>()
+        let mutable rendered = 0
+
+        let child =
+            Func<obj, ReactElement>(fun _ ->
+                rendered <- rendered + 1
+                let render = rendered
+                // Another function at every render: it holds the render it was made in.
+                let parity =
+                    ModelStore.useSelector api store (fun (m: Model) -> if render < 0 then -1 else m.Count % 2) (=)
+
+                Text(string parity) :> ReactElement)
+
+        let m =
+            mountOn s (Container "") {
+                plain with
+                    View = fun _ -> ElementView(fun _ -> Composite(child, null) :> ReactElement)
+                    Store = Some store
+            }
+
+        s.RunTasks()
+        let held = store.Subscribers
+
+        for _ in 1..20 do
+            m.Dispatch Inc |> ignore
+
+        let attached =
+            handed
+            |> Seq.fold
+                (fun (count, last: Func<Action, Action>) next ->
+                    (if obj.ReferenceEquals(last, next) then count else count + 1), next)
+                (0, null)
+            |> fst
+
+        expect (sprintf "the child rendered %d times" rendered) (rendered = 21 && handed.Count = 21)
+        expect (sprintf "and was subscribed %d times" attached) (attached = 1)
+        expect "the store holds the subscribers it held at the mount" (held = 2 && store.Subscribers = held)
+        m.Unmount()
+        expect "and none once it is unmounted" (store.Subscribers = 0))
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
