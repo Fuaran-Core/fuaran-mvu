@@ -1447,5 +1447,28 @@ let dotnetCases: Case list = [
         finally
             if IO.File.Exists path then
                 IO.File.Delete path
+
+    case "an entry is written into one text: writing it allocates a few times its length, and no text for each string"
+    <| fun expect ->
+        // .NET only: what is counted is the bytes the codec allocates, which Node does not report.
+        let entry =
+            Entry.Step {
+                Stamp = { At = 1L; Sequence = 1L; Seed = 1UL }
+                Author = Host
+                Source = EntrySource.Runtime
+                Cause = None
+                Message = [ for i in 1..5_000 -> string i, Recorded.Clear "\"" ]
+                Boot = None
+                Outcome = EntryOutcome.Committed
+                Grant = None
+            }
+
+        let length = int64 (EntryCodec.encode entry).Length
+        let before = GC.GetAllocatedBytesForCurrentThread()
+        EntryCodec.encode entry |> ignore
+        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+
+        // Two bytes to a character, once in the builder and once in the text it answers, and room for both to grow.
+        expect (sprintf "%d characters allocate %d bytes" length allocated) (allocated < 6L * length)
 ]
 #endif

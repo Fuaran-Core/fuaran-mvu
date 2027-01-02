@@ -142,8 +142,8 @@ module EntryCodec =
             else
                 Error("a seed is sixteen hexadecimal characters: " + s)
 
-    let private encodeTo (out: ResizeArray<string>) (entry: Entry) =
-        let add (s: string) = out.Add s
+    /// The entry's strings, each handed to `add` in order.
+    let private encodeTo (add: string -> unit) (entry: Entry) =
         let num (n: int64) = add (string n)
         let count (n: int) = add (string n)
 
@@ -258,9 +258,18 @@ module EntryCodec =
 
     /// The entry's canonical JSON text: the op a record hashes.
     let encode (entry: Entry) : string =
-        let out = ResizeArray<string>()
-        encodeTo out entry
-        "{\"f\":[" + (out |> Seq.map Jsonl.quote |> String.concat ",") + "]}"
+        // One text, written as the strings come. Each is as `Jsonl.quote` writes it: Core's escapes between quotes.
+        let out = System.Text.StringBuilder()
+        let before = ref "{\"f\":["
+
+        let add (s: string) =
+            out.Append(before.Value).Append('"') |> ignore
+            JsonString.escapeInto out s
+            out.Append '"' |> ignore
+            before.Value <- ","
+
+        encodeTo add entry
+        out.Append("]}").ToString()
 
     /// A cursor over the entry's strings; every read answers the next item or refuses.
     type private Cursor(items: string[]) =
