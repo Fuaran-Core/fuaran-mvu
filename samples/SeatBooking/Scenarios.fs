@@ -614,10 +614,16 @@ let cases (storage: unit -> Storage) : Case list = [
 
             // What was approved is that record at that place: if the stream moves first, the approval is for something else.
             tell dover agent (reserve "1B" "ada")
-            let parked = List.head dover.Runtime.Parked
-            let grant = Gate.grant gate parked (User "supervisor") (clock.Now + 5000L)
+
+            let grants =
+                dover.Runtime.Parked
+                |> List.map (fun parked -> Gate.grant gate parked (User "supervisor") (clock.Now + 5000L))
+
             tell dover (User "bob") (reserve "2A" "bob")
-            dover.Runtime.Approve grant |> ignore
+
+            for grant in grants do
+                dover.Runtime.Approve grant |> ignore
+
             expect "it is not stored" ((storedEvents store).Length = 2)
             expect "and the host is told why" (List.contains Refusal.Stale dover.Runtime.Refusals))
 

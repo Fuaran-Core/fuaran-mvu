@@ -1012,8 +1012,10 @@ type Slow(store: StreamStore) =
 
     member _.Waiting = waiting.Count
 
-    /// Let the oldest answer go.
-    member _.Next() = waiting.Dequeue () ()
+    /// Let the oldest answer go, if there is one: a law that waits for one that never came fails on what it expects next.
+    member _.Next() =
+        if waiting.Count > 0 then
+            waiting.Dequeue () ()
 
     /// Let every answer go, those that follow from them included.
     member this.Settle() =
@@ -1306,9 +1308,8 @@ let private looping = [
             slow.Settle()
             expect "asked again, it waits for a person" (runtime.Parked.Length = 1 && (recordsOf store "s").Length = 1)
 
-            let parked = List.head runtime.Parked
-
-            expect "who approves" (runtime.Approve(Gate.grant gate parked (User "ada") 100000L))
+            for parked in runtime.Parked do
+                expect "it is approved" (runtime.Approve(Gate.grant gate parked (User "ada") 100000L))
 
             slow.Settle()
             expect "and is then stored" (wasStored runtime && (recordsOf store "s").Length = 2))
@@ -1555,12 +1556,12 @@ type private Seen = {
 }
 
 /// A started reaction that keeps what it takes, over a feed it is handed. `queue` bounds what may wait for it.
-let private following (feed: Feed) batch queue (wake: (unit -> unit) -> IDisposable) =
-    let comp: Component<int64, Seen, FeedMsg<Event>, int, FeedSubscription, Seen> =
+let private followingFrom (reading: Reading) (feed: Feed) batch queue (wake: (unit -> unit) -> IDisposable) =
+    let comp: Component<Reading, Seen, FeedMsg<Event>, int, FeedSubscription, Seen> =
         Component.plain
-            (fun from ->
+            (fun reading ->
                 {
-                    Reading = Reaction.start "seen" from
+                    Reading = reading
                     Took = []
                     Faults = 0
                     Repeats = 0
@@ -1605,7 +1606,10 @@ let private following (feed: Feed) batch queue (wake: (unit -> unit) -> IDisposa
             Queue = queue
     }
 
-    Runtime(comp, interpreter, host, 0L)
+    Runtime(comp, interpreter, host, reading)
+
+let private following feed batch queue wake =
+    followingFrom (Reaction.start "seen" 0L) feed batch queue wake
 
 let private noQueue () = Queue.growing 16
 
@@ -1690,6 +1694,26 @@ let private reacting = [
         expect
             (sprintf "each once, in order, and none passed over: %A" took)
             (took = [ 1L .. int64 took.Length ] && took.Length > 9))
+    case "Phase 875: a restored reaction is handed what it took before, and takes none of it again" (fun expect ->
+        let store = MemoryStore.create ()
+        let feed = (StreamStore.feed store).Value
+        tell store "s" (ask "w" 1 (Split 3)) |> ignore
+
+        let nothing _ =
+            { new IDisposable with
+                member _.Dispose() = ()
+            }
+
+        let first = following feed 100 (noQueue ()) nothing
+        first.Start()
+        expect "three taken" (first.Model.Took.Length = 3)
+        tell store "s" (ask "w" 2 (Pay 1)) |> ignore
+
+        // A restore lists the same resource over the model it folded, and the resource starts where it always did.
+        let again = followingFrom first.Model.Reading feed 100 (noQueue ()) nothing
+        again.Start()
+        expect "three handed over again" (again.Model.Repeats = 3)
+        expect (sprintf "the fourth taken: %A" again.Model.Took) (again.Model.Took |> List.map fst = [ 4L ]))
     case
         "Phase 875: a record that cannot be read, and a feed that cannot, are passed over by no reaction"
         (fun expect ->
