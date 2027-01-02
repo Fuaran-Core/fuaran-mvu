@@ -134,14 +134,14 @@ module Gate =
         |> Option.map (fun k -> k.Classes)
         |> Option.defaultValue Set.empty
 
-    /// Whether a kind is registered with one of `classes`.
-    let private carries (kinds: EffectKind list) (classes: Set<string>) (kind: string) : bool =
-        not (Set.isEmpty (Set.intersect (classesOf kinds kind) classes))
+    /// Whether a kind is registered with one of `classes`, `registered` answering the classes of a kind.
+    let private carries (registered: string -> Set<string>) (classes: Set<string>) (kind: string) : bool =
+        not (Set.isEmpty (Set.intersect (registered kind) classes))
 
     /// A gate over a kind's REGISTERED classes: `verdict` when the capability's kind carries one of `classes`,
     /// allow otherwise. The classes are read from the registration, never from the invocation.
     let private classGate
-        (kinds: EffectKind list)
+        (registered: string -> Set<string>)
         (name: string)
         (verdict: PolicyDecision)
         (classes: Set<string>)
@@ -150,7 +150,7 @@ module Gate =
             Policy = name
             Decide =
                 fun _ capability _ ->
-                    if carries kinds classes capability.Id then
+                    if carries registered classes capability.Id then
                         verdict
                     else
                         PolicyDecision.Allow
@@ -208,29 +208,73 @@ module Gate =
     /// A policy that allows every step: the registries alone decide.
     let allowAll (_: Principal) (_: Proposal<'effect, 'resource>) : PolicyDecision = PolicyDecision.Allow
 
-    /// The registry a principal acts through (DECISIONS.md D27.2): the host's, tightened by each of the principal's
-    /// restrictions in order — `restrict` for `Only`, `withGate` for the rest. Core proves a gate added never lowers
-    /// a decision (`with_gate_tightens_in_context`), so no restriction can give a principal what the host refuses.
-    let registryOf (gate: Gate<'effect, 'resource>) (principal: Principal) : CapabilityRegistry<DecisionContext> =
-        gate.Restrictions principal
+    /// The host's registry tightened by each of `restrictions` in order, `registered` answering the classes of a kind.
+    let private tighten
+        (registered: string -> Set<string>)
+        (host: CapabilityRegistry<DecisionContext>)
+        (restrictions: Restriction list)
+        : CapabilityRegistry<DecisionContext> =
+        restrictions
         |> List.fold
             (fun registry restriction ->
                 match restriction with
                 | Only kinds -> CapabilityRegistry.restrict kinds registry
                 | ApprovalFor classes ->
                     CapabilityRegistry.withGate
-                        (classGate gate.Kinds "approval-for-class" PolicyDecision.NeedsApproval classes)
+                        (classGate registered "approval-for-class" PolicyDecision.NeedsApproval classes)
                         registry
                 | Refusing classes ->
                     CapabilityRegistry.withGate
                         (classGate
-                            gate.Kinds
+                            registered
                             "refusing-class"
                             (PolicyDecision.deny "the kind's class is refused for this principal")
                             classes)
                         registry
                 | Gated g -> CapabilityRegistry.withGate g registry)
-            gate.Host
+            host
+
+    /// The registry a principal acts through (DECISIONS.md D27.2): the host's, tightened by each of the principal's
+    /// restrictions in order — `restrict` for `Only`, `withGate` for the rest. Core proves a gate added never lowers
+    /// a decision (`with_gate_tightens_in_context`), so no restriction can give a principal what the host refuses.
+    let registryOf (gate: Gate<'effect, 'resource>) (principal: Principal) : CapabilityRegistry<DecisionContext> =
+        tighten (classesOf gate.Kinds) gate.Host (gate.Restrictions principal)
+
+    /// How many restricted registries a decision function keeps (DECISIONS.md D58).
+    [<Literal>]
+    let private KeptRegistries = 8
+
+    /// What a decision reads of its gate besides the step: the classes of a kind, and the registry of a principal.
+    type private Reading = {
+        ClassesOf: string -> Set<string>
+        RegistryOf: Principal -> CapabilityRegistry<DecisionContext>
+    }
+
+    /// A gate's reading, whose `RegistryOf` answers what `registryOf` does (DECISIONS.md D58). The host is asked for the
+    /// principal's restrictions every time, so one it changes decides the next step. Only the registry built from the
+    /// list it answers is kept, and it is answered again for that same list, by reference: a registry is a function of
+    /// the gate and the list, and of no principal. At most `KeptRegistries` are kept, the newest.
+    let private readingOf (gate: Gate<'effect, 'resource>) : Reading =
+        let registered = classesOf gate.Kinds
+        // Replaced whole, never written in place: two threads deciding at once cost a registry built twice, no more.
+        let kept = ref List.empty<Restriction list * CapabilityRegistry<DecisionContext>>
+
+        {
+            ClassesOf = registered
+            RegistryOf =
+                fun principal ->
+                    match gate.Restrictions principal with
+                    | [] -> gate.Host
+                    | restrictions ->
+                        let held = kept.Value
+
+                        match held |> List.tryFind (fun (from, _) -> obj.ReferenceEquals(from, restrictions)) with
+                        | Some(_, registry) -> registry
+                        | None ->
+                            let registry = tighten registered gate.Host restrictions
+                            kept.Value <- (restrictions, registry) :: List.truncate (KeptRegistries - 1) held
+                            registry
+        }
 
     /// The kinds of `kinds` the gate's host registry does not hold: what the mount check refuses on.
     let uncovered (gate: Gate<'effect, 'resource>) (kinds: EffectKind list) : string list =
@@ -282,13 +326,21 @@ module Gate =
     /// Core's decision for a step through `principal`'s registry under `ctx`, the surface reading the policy of
     /// `policyOf` the proposal: `decideFor`'s body, and a ceiling's reading as itself acting (D43.1).
     let private decideIn
+        (reading: Reading)
         (gate: Gate<'effect, 'resource>)
         (principal: Principal)
         (ctx: DecisionContext)
         (policyOf: Proposal<'effect, 'resource> -> Principal)
         (proposal: Proposal<'effect, 'resource>)
         : PolicyDecision =
-        let registry = registryOf gate principal
+        // Core reads the registry once for each invocation, so a step with none is given none to read: an empty one, which
+        // would refuse any kind asked of it. The policy, the grant and the staging below are decided all the same.
+        let registry =
+            if List.isEmpty (Proposal.invocations proposal) then
+                CapabilityRegistry.empty<DecisionContext>
+            else
+                reading.RegistryOf principal
+
         let witness = witness gate policyOf
         let at = string proposal.At
         let author = Principal.actorId proposal.Author
@@ -330,6 +382,15 @@ module Gate =
                    | Error(Proposals.StagedApprovalFailure.StaleEffects _) ->
                        PolicyDecision.deny "the step's invocations moved since it was parked"
 
+    /// `decideFor` under a reading the caller holds.
+    let private decideAs
+        (reading: Reading)
+        (gate: Gate<'effect, 'resource>)
+        (principal: Principal)
+        (proposal: Proposal<'effect, 'resource>)
+        : PolicyDecision =
+        decideIn reading gate principal (contextOf gate proposal) acting proposal
+
     /// Core's decision for a step through `principal`'s registry (DECISIONS.md D27.3). Without a grant it is
     /// `Proposals.decideGuardedIn`: the policy for the author joined with the registry's decision, under the
     /// context, for every invocation of the step — an unregistered kind is a denial, a class gate answers as
@@ -342,20 +403,22 @@ module Gate =
         (principal: Principal)
         (proposal: Proposal<'effect, 'resource>)
         : PolicyDecision =
-        decideIn gate principal (contextOf gate proposal) acting proposal
+        decideAs (readingOf gate) gate principal proposal
 
     /// A ceiling's decision (DECISIONS.md D43.1): `decideFor` through its registry, joined with the same registry
     /// decided as the ceiling itself acting — the context naming it as `Actor`, the surface reading its own policy.
     /// The first reading keeps every gate that reads who wrote the step; the second holds the step to every rule the
     /// ceiling's own policy and gates set for it acting. The stricter of the two, so never looser than either.
     let private ceilingFor
+        (reading: Reading)
         (gate: Gate<'effect, 'resource>)
         (principal: Principal)
         (proposal: Proposal<'effect, 'resource>)
         : PolicyDecision =
         PolicyDecision.join
-            (decideFor gate principal proposal)
+            (decideAs reading gate principal proposal)
             (decideIn
+                reading
                 gate
                 principal
                 {
@@ -382,6 +445,7 @@ module Gate =
     /// gate on `Host` or from the `Policy` is not among them. Each restriction is read alone: joined, a restriction
     /// that refuses an ungranted step would hide the ask of another.
     let private asksOfItself
+        (reading: Reading)
         (gate: Gate<'effect, 'resource>)
         (approver: Principal)
         (proposal: Proposal<'effect, 'resource>)
@@ -394,37 +458,40 @@ module Gate =
 
         let invocations = Proposal.invocations proposal
 
-        gate.Restrictions approver
-        |> List.exists (fun restriction ->
-            match restriction with
-            // Neither ever asks: each refuses, or adds nothing.
-            | Only _
-            | Refusing _ -> false
-            | ApprovalFor classes ->
-                invocations
-                |> List.exists (fun invocation -> carries gate.Kinds classes invocation.Kind)
-            | Gated own ->
-                invocations
-                |> List.exists (fun invocation ->
-                    match CapabilityRegistry.tryFind invocation.Kind gate.Host with
-                    | Some capability -> (own.Decide ctx capability (bindings invocation)).IsNeedsApproval
-                    // An unregistered kind is refused by every registry, grant or none.
-                    | None -> false))
+        // No restriction asks anything of a step with no invocation, so none is asked for.
+        not (List.isEmpty invocations)
+        && gate.Restrictions approver
+           |> List.exists (fun restriction ->
+               match restriction with
+               // Neither ever asks: each refuses, or adds nothing.
+               | Only _
+               | Refusing _ -> false
+               | ApprovalFor classes ->
+                   invocations
+                   |> List.exists (fun invocation -> carries reading.ClassesOf classes invocation.Kind)
+               | Gated own ->
+                   invocations
+                   |> List.exists (fun invocation ->
+                       match CapabilityRegistry.tryFind invocation.Kind gate.Host with
+                       | Some capability -> (own.Decide ctx capability (bindings invocation)).IsNeedsApproval
+                       // An unregistered kind is refused by every registry, grant or none.
+                       | None -> false))
 
     /// A presented grant's approver as one more ceiling (DECISIONS.md D34.1): its registry's decision, and a refusal
     /// where its own restrictions ask approval for the step. Every denial is prefixed `ApproverCeilingRefuses`.
     let private approverFor
+        (reading: Reading)
         (gate: Gate<'effect, 'resource>)
         (approver: Principal)
         (proposal: Proposal<'effect, 'resource>)
         : PolicyDecision =
         let own =
-            if asksOfItself gate approver proposal then
+            if asksOfItself reading gate approver proposal then
                 PolicyDecision.deny "the approver would itself need approval to take it"
             else
                 PolicyDecision.Allow
 
-        match PolicyDecision.join (ceilingFor gate approver proposal) own with
+        match PolicyDecision.join (ceilingFor reading gate approver proposal) own with
         | PolicyDecision.Deny guidance ->
             PolicyDecision.Deny {
                 guidance with
@@ -438,6 +505,25 @@ module Gate =
         | PolicyDecision.NeedsApproval -> NeedsApproval
         | PolicyDecision.Deny guidance -> Deny guidance.Message
 
+    /// `decideUnder` under a reading the caller holds.
+    let private decideWith
+        (reading: Reading)
+        (gate: Gate<'effect, 'resource>)
+        (ceilings: Principal list)
+        (proposal: Proposal<'effect, 'resource>)
+        : Decision =
+        let approver =
+            proposal.Grant
+            |> Option.map (fun grant -> approverFor reading gate grant.Approver proposal)
+            |> Option.toList
+
+        decideAs reading gate proposal.Author proposal
+        :: (ceilings
+            |> List.map (fun principal -> ceilingFor reading gate principal proposal))
+        @ approver
+        |> PolicyDecision.all
+        |> toDecision
+
     /// The decision for a step under several ceilings (DECISIONS.md D27.10): the author's registry decides, joined
     /// with each further principal's — the stricter of them all, which is how an effect a hosted program lowers to
     /// is decided under the program's author as well as the message's. With a grant presented the approver's
@@ -447,21 +533,14 @@ module Gate =
     /// step, as it does the author's. Every principal but the author is read as itself acting too, under its own
     /// policy (D43.1). With no further principal and no grant it is `decide`.
     let decideUnder (gate: Gate<'effect, 'resource>) (ceilings: Principal list) : Decide<'effect, 'resource> =
-        fun proposal ->
-            let approver =
-                proposal.Grant
-                |> Option.map (fun grant -> approverFor gate grant.Approver proposal)
-                |> Option.toList
-
-            decideFor gate proposal.Author proposal
-            :: (ceilings |> List.map (fun principal -> ceilingFor gate principal proposal))
-            @ approver
-            |> PolicyDecision.all
-            |> toDecision
+        fun proposal -> decideWith (readingOf gate) gate ceilings proposal
 
     /// The runtime's `Decide` through Core: `decideFor` through the author's registry, and with a grant presented
-    /// the approver's too.
-    let decide (gate: Gate<'effect, 'resource>) : Decide<'effect, 'resource> = decideUnder gate []
+    /// the approver's too. The function it answers keeps the registries it builds (DECISIONS.md D58), so a host applies
+    /// it to its gate once and decides every step through what it was given.
+    let decide (gate: Gate<'effect, 'resource>) : Decide<'effect, 'resource> =
+        let reading = readingOf gate
+        fun proposal -> decideWith reading gate [] proposal
 
     /// The mount check (DECISIONS.md D27.7): the host covers every kind the component can ask for — every kind
     /// the interpreter registers is in the gate's host registry — or the mount is refused, naming the kinds it does

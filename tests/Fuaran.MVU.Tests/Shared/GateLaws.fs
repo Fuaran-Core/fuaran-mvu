@@ -303,7 +303,7 @@ let private asking (run: BudgetRun) (author: Principal) (n: int) =
 
 let private spent: Refusal<Eff> = Denied Gate.ApprovalBudgetSpent
 
-let cases: Case list = [
+let private decisions: Case list = [
     case
         "t1: a reply to a model call is the agent's, and the step it causes is decided under the agent's registry though a user asked"
         (fun expect ->
@@ -1091,4 +1091,255 @@ let cases: Case list = [
         expect "counted once" (budget.Count(agent, run.Now.Value) = 1)
         expect "so the second still parks" (asking run agent 2 = (2, []))
         expect "and the third does not" (asking run agent 3 = (2, [ spent ])))
+    case
+        "a step with no invocation asks the host for no restriction, and every other part of its decision stands"
+        (fun expect ->
+            let mallory = User "mallory"
+            let carol = User "carol"
+            let mutable asked = 0
+
+            // Every principal is restricted to nothing: an invocation of any kind would be refused.
+            let counted (_: Principal) =
+                asked <- asked + 1
+                [ Only Set.empty; ApprovalFor(Set.ofList [ writes; egress ]) ]
+
+            let policy (principal: Principal) (_: Proposal<Eff, NoResource>) =
+                if principal = mallory then
+                    PolicyDecision.deny "mallory takes no step"
+                elif principal = carol then
+                    PolicyDecision.NeedsApproval
+                else
+                    PolicyDecision.Allow
+
+            let g = gateWith counted [] policy
+            let idle (author: Principal) = proposal author []
+
+            // With a grant from `who`, for the step of `author`.
+            let granted author who = {
+                idle author with
+                    Grant = Some(Grant.mint 1 (idle author) who 5000L g.Generation)
+            }
+
+            let withGrant (change: Grant -> Grant) =
+                let p = granted carol approver
+
+                {
+                    p with
+                        Grant = Option.map change p.Grant
+                }
+
+            let refusal (d: Decision) =
+                match d with
+                | Deny reason -> reason
+                | other -> sprintf "%A" other
+
+            let stopping = {
+                idle user with
+                    Stops = [ ResourceKey.constant "gone" ]
+            }
+
+            for name, decided, wanted in
+                [
+                    "no policy against it", Gate.decide g (idle user), "Allow"
+                    "a step that only stops", Gate.decide g stopping, "Allow"
+                    "the policy refuses the author", Gate.decide g (idle mallory), "mallory takes no step"
+                    "the policy asks approval", Gate.decide g (idle carol), "NeedsApproval"
+                    "a grant lifts the ask", Gate.decide g (granted carol approver), "Allow"
+                    "an expired grant",
+                    Gate.decide g (withGrant (fun grant -> { grant with ExpiresAt = 1000L })),
+                    "the grant has expired"
+                    "a grant of another generation",
+                    Gate.decide g (withGrant (fun grant -> { grant with Generation = 7 })),
+                    "the grant was minted under an earlier registry generation"
+                    "the author approves its own step",
+                    Gate.decide g (granted carol carol),
+                    "the author of a step cannot approve it"
+                    "the policy refuses the approver", Gate.decide g (granted carol mallory), "mallory takes no step"
+                    "the policy refuses a ceiling",
+                    Gate.decideUnder g [ user; mallory ] (idle user),
+                    "mallory takes no step"
+                    "the policy asks approval of a ceiling", Gate.decideUnder g [ carol ] (idle user), "NeedsApproval"
+                    "a ceiling and a grant", Gate.decideUnder g [ carol ] (granted carol approver), "Allow"
+                ] do
+                expect (sprintf "%s: %A" name decided) (refusal decided = wanted)
+
+            // The approver's own policy is read apart from the author's: it refuses a step the author's allows.
+            let byApprover = Gate.decide g (granted user mallory)
+            expect (sprintf "an approver the policy refuses: %A" byApprover) (byApprover <> Allow)
+            expect (sprintf "the host was asked for no restriction, and was asked %d times" asked) (asked = 0)
+
+            let run = start (Gate.decide g)
+            run.SendAs(Nop, agent) |> ignore
+            expect (sprintf "nor by a runtime's step with no effect: %d" asked) (asked = 0)
+
+            expect "an effect is refused" (Gate.decide g (proposal user [ Call 1 ]) <> Allow)
+            expect "and for that the host was asked" (asked > 0)
+            asked <- 0
+
+            let starting = {
+                idle user with
+                    Starts = [ ResourceKey.constant "new", describe (Call 1), NoResource ]
+            }
+
+            expect "a start is an invocation, and is refused" (Gate.decide g starting <> Allow)
+            expect "and for that the host was asked too" (asked > 0))
+    case "a restriction the host changes between two steps decides the second" (fun expect ->
+        let saved (author: Principal) n = proposal author [ Save n ]
+        let none: Restriction list = []
+        let approval = [ ApprovalFor(Set.singleton writes) ]
+        let refusing = [ Refusing(Set.singleton writes) ]
+        let without = [ Only(Set.singleton "model-call") ]
+        let gated = [ Gated asksOfSaves ]
+        let mutable answer = none
+
+        // What each answer decides, one decision function held throughout, as a runtime holds it.
+        let g = gateWith (fun _ -> answer) [] Gate.allowAll
+        let decide = Gate.decide g
+        let under = Gate.decideUnder g [ agent ]
+
+        let steps =
+            [
+                "none", none, 0
+                "approval for the class", approval, 1
+                "the class refused", refusing, 2
+                "none again", none, 0
+                "the same list as before", approval, 1
+                "an equal list, made anew", [ ApprovalFor(Set.singleton writes) ], 1
+                "the kind unregistered", without, 2
+                "a gate of the host's", gated, 1
+                "the first list again", approval, 1
+                "lifted", none, 0
+            ]
+            // More lists than are kept, each refusing or allowing in turn.
+            @ [
+                for i in 1..30 ->
+                    if i % 2 = 0 then
+                        sprintf "list %d" i, [ Only(Set.ofList [ "save"; string i ]) ], 0
+                    else
+                        sprintf "list %d" i, [ Only(Set.ofList [ "model-call"; string i ]) ], 2
+            ]
+            @ [ "the class refused, long after", refusing, 2; "and lifted", none, 0 ]
+
+        for name, now, wanted in steps do
+            answer <- now
+
+            for author in [ user; agent ] do
+                let decided = decide (saved author 1)
+                expect (sprintf "%s, for %A: %A" name author decided) (rank decided = wanted)
+                let ceiling = under (saved author 1)
+                expect (sprintf "%s, for %A under a ceiling: %A" name author ceiling) (rank ceiling = wanted)
+
+        // Through a runtime: the same change, between two messages of one author.
+        answer <- none
+        let run = start (Gate.decide g)
+        run.SendAs(Write 1, agent) |> ignore
+        answer <- refusing
+        run.SendAs(Write 2, agent) |> ignore
+        answer <- approval
+        run.SendAs(Write 3, agent) |> ignore
+        answer <- none
+        run.SendAs(Write 4, agent) |> ignore
+        expect (sprintf "the runtime committed %A" run.Model) (run.Model = [ 1; 4 ])
+        expect "and parked the one that needed approval" (parkedAuthor run = [ agent ]))
+    case "two principals given one list, and one given two, are each decided by the list given" (fun expect ->
+        let approval = [ ApprovalFor(Set.singleton writes) ]
+        let refusing = [ Refusing(Set.singleton writes) ]
+        let mutable asks = 0
+
+        let restrictions (principal: Principal) =
+            match principal with
+            | Agent(_, _, "assistant") -> approval
+            | Agent _ -> refusing
+            | Foreign _ -> approval
+            | _ ->
+                asks <- asks + 1
+                if asks % 2 = 0 then refusing else approval
+
+        let decide = Gate.decide (gateWith restrictions [] Gate.allowAll)
+
+        for _ in 1..3 do
+            let ranks =
+                [ agent; secondAgent; Foreign "feed"; agent; user; user ]
+                |> List.map (fun author -> rank (decide (proposal author [ Save 1 ])))
+
+            expect (sprintf "the ranks are %A" ranks) (ranks = [ 1; 2; 1; 1; 1; 2 ]))
+    case "of two kinds with one id, a gate reads the classes of the first" (fun expect ->
+        // `Gate.create` refuses a repeated id; a gate is a record, and a host can write one that holds two.
+        let harmless = { save with Classes = Set.empty }
+
+        for name, held, wanted in
+            [
+                "the writing one first", [ modelCall; save; harmless ], NeedsApproval
+                "the harmless one first", [ modelCall; harmless; save ], Allow
+            ] do
+            let g = {
+                gateWith (fun _ -> [ ApprovalFor(Set.singleton writes) ]) [] Gate.allowAll with
+                    Kinds = held
+            }
+
+            let decide = Gate.decide g
+
+            for n in 1..2 do
+                let decided = decide (proposal user [ Save n ])
+                expect (sprintf "%s: %A" name decided) (decided = wanted)
+
+            expect
+                (sprintf "%s, as Gate.classesOf reads it" name)
+                ((Gate.classesOf held "save").IsEmpty = (wanted = Allow)))
 ]
+
+/// What a decision builds, counted.
+let private allocations: Case list =
+#if FABLE_COMPILER
+    []
+#else
+    [
+        // .NET only: what is counted is the bytes a decision allocates, which Node does not report.
+        case "a list of restrictions answered again is not turned into a registry again" (fun expect ->
+            let many = [
+                for i in 1..400 ->
+                    {
+                        modelCall with
+                            Id = "module/effect-" + string i
+                    }
+            ]
+
+            let ids = Set.ofList [ for k in many.Tail -> k.Id ]
+            let held = [ Only ids ]
+
+            let decideOver (restrictions: Principal -> Restriction list) : Decide<Eff, NoResource> =
+                match Gate.create many [] restrictions Gate.allowAll with
+                | Ok g -> Gate.decide g
+                | Error why -> failwith why
+
+            let step = {
+                proposal user [] with
+                    Effects = [
+                        {
+                            Kind = many.[1].Id
+                            Args = None
+                            Destination = Local
+                        },
+                        Call 1
+                    ]
+            }
+
+            let allocatedBy (decide: Decide<Eff, NoResource>) =
+                expect "the step is allowed" (decide step = Allow)
+                let before = System.GC.GetAllocatedBytesForCurrentThread()
+
+                for _ in 1..50 do
+                    decide step |> ignore
+
+                System.GC.GetAllocatedBytesForCurrentThread() - before
+
+            let again = allocatedBy (decideOver (fun _ -> held))
+            let anew = allocatedBy (decideOver (fun _ -> [ Only ids ]))
+
+            expect
+                (sprintf "fifty steps allocate %d bytes under one list, and %d under one made for each" again anew)
+                (again * 10L < anew))
+    ]
+#endif
+
+let cases: Case list = decisions @ allocations
